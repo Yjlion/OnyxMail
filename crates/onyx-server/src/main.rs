@@ -67,6 +67,10 @@ enum UserCmd {
     Disable { address: String },
     /// Re-enable a user.
     Enable { address: String },
+    /// Turn off two-factor authentication for a user who lost their
+    /// authenticator and recovery codes.
+    #[command(name = "reset-2fa")]
+    Reset2fa { address: String },
     /// Reset a user who forgot their password. Their keys and ALL their mail are
     /// deleted (nobody, including the server, can decrypt it), and a new signup link is printed.
     Reset {
@@ -210,11 +214,12 @@ async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {
             println!("{:<40} {:<10} {:>8}", "ADDRESS", "STATE", "MESSAGES");
             for u in admin::list_users(&pool).await? {
                 println!(
-                    "{:<40} {:<10} {:>8}{}",
+                    "{:<40} {:<10} {:>8}{}{}",
                     u.address,
                     u.state,
                     u.messages,
-                    if u.is_admin { "  (admin)" } else { "" }
+                    if u.is_admin { "  (admin)" } else { "" },
+                    if u.totp { "  (2fa)" } else { "" }
                 );
             }
         }
@@ -227,6 +232,11 @@ async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {
             let u = admin::find_user(&pool, &address).await?;
             admin::set_disabled(&pool, u.id, false).await?;
             println!("enabled {}", u.username);
+        }
+        UserCmd::Reset2fa { address } => {
+            let u = admin::find_user(&pool, &address).await?;
+            admin::reset_2fa(&pool, u.id).await?;
+            println!("two-factor authentication turned off for {}", u.username);
         }
         UserCmd::Reset { address, yes } => {
             if !yes {

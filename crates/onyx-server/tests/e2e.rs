@@ -600,3 +600,140 @@ async fn admin_api() {
     assert!(root.admin_queue().await.unwrap().is_empty());
     assert_eq!(root.admin_queue_retry().await.unwrap(), 0);
 }
+
+/// TOTP code for the earliest step still accepted after `last`.
+fn totp_code(secret: &[u8], last: &mut i64) -> String {
+    let now = onyx_server::totp::step_of(onyx_server::util::now());
+    let step = (now - 1).max(*last + 1);
+    *last = step;
+    format!("{:06}", onyx_server::totp::hotp(secret, step as u64))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_factor_and_prefs() {
+    use onyx_client::SecondFactor;
+    use onyx_proto::Prefs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_text = format!(
+        "hostname = \"mail.onyx.test\"\ndomains = [\"onyx.test\"]\ndata_dir = \"{}\"\n\
+         [http]\nlisten = \"127.0.0.1:0\"\ntls = false\n",
+        dir.path().display()
+    );
+    let mut cfg: Config = toml::from_str(&cfg_text).unwrap();
+    cfg.normalize();
+    cfg.validate().unwrap();
+    let st = server::build_state(cfg, false).await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", http.local_addr().unwrap());
+    tokio::spawn(server::serve_http(st.clone(), http, None));
+
+    const PW: &str = "two factor password";
+    let mut s = Client::new(&base)
+        .signup(&invite(&st, "tess@onyx.test").await, PW, None)
+        .await
+        .unwrap();
+
+    // Preferences round-trip and are validated.
+    let p = Prefs {
+        lang: Some("he".into()),
+        theme: Some("dark".into()),
+        accent: Some("teal".into()),
+        compose_html: Some(false),
+    };
+    s.set_prefs(&p).await.unwrap();
+    let bad = Prefs {
+        lang: Some("xx".into()),
+        ..Default::default()
+    };
+    assert!(s.set_prefs(&bad).await.is_err());
+    let bad = Prefs {
+        accent: Some("chartreuse".into()),
+        ..Default::default()
+    };
+    assert!(s.set_prefs(&bad).await.is_err());
+    let again = Client::new(&base)
+        .login("tess@onyx.test", PW, "t")
+        .await
+        .unwrap();
+    assert_eq!(again.account.prefs.lang.as_deref(), Some("he"));
+    assert_eq!(again.account.prefs.accent.as_deref(), Some("teal"));
+    assert_eq!(again.account.prefs.compose_html, Some(false));
+    assert!(!again.account.totp_enabled);
+
+    // Enrol.
+    let setup = s.totp_setup().await.unwrap();
+    assert!(setup.uri.starts_with("otpauth://totp/"));
+    let secret = onyx_server::totp::base32_decode(&setup.secret).unwrap();
+    assert!(s.totp_enable("000000x").await.is_err());
+    let mut last = 0;
+    let codes = s.totp_enable(&totp_code(&secret, &mut last)).await.unwrap();
+    assert_eq!(codes.len(), 10);
+    assert!(s.account.totp_enabled);
+
+    // Password alone is no longer enough, and no session is created.
+    let err = Client::new(&base)
+        .login("tess@onyx.test", PW, "t")
+        .await
+        .err()
+        .unwrap();
+    assert!(err.needs_totp(), "{err:?}");
+
+    let pending = Client::new(&base)
+        .prepare_login("tess@onyx.test", PW)
+        .await
+        .unwrap();
+    let err = pending
+        .finish("t", Some(SecondFactor::Totp("123456x")))
+        .await
+        .err()
+        .unwrap();
+    assert!(err.bad_totp(), "{err:?}");
+    let code = totp_code(&secret, &mut last);
+    let ok = pending
+        .finish("t", Some(SecondFactor::Totp(&code)))
+        .await
+        .unwrap();
+    assert!(ok.mailboxes().await.is_ok());
+    // The same code cannot be replayed.
+    let err = pending
+        .finish("t", Some(SecondFactor::Totp(&code)))
+        .await
+        .err()
+        .unwrap();
+    assert!(err.bad_totp(), "{err:?}");
+
+    // A recovery code works exactly once.
+    pending
+        .finish("t", Some(SecondFactor::RecoveryCode(&codes[0])))
+        .await
+        .unwrap();
+    assert!(
+        pending
+            .finish("t", Some(SecondFactor::RecoveryCode(&codes[0])))
+            .await
+            .err()
+            .unwrap()
+            .bad_totp()
+    );
+
+    // Regenerating invalidates the old codes.
+    let fresh = ok
+        .regenerate_recovery_codes(&totp_code(&secret, &mut last))
+        .await
+        .unwrap();
+    assert!(
+        pending
+            .finish("t", Some(SecondFactor::RecoveryCode(&codes[1])))
+            .await
+            .is_err()
+    );
+
+    // Disabling with a recovery code turns 2FA off again.
+    s.totp_disable(&fresh[0]).await.unwrap();
+    assert!(!s.account.totp_enabled);
+    Client::new(&base)
+        .login("tess@onyx.test", PW, "t")
+        .await
+        .unwrap();
+}

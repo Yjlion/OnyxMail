@@ -131,6 +131,10 @@ pub async fn user_action(
             guard_self(&a, id, "reset")?;
             Some(admin::reset_user(&st.db, &st.cfg, id).await?)
         }
+        "reset-2fa" => {
+            admin::reset_2fa(&st.db, id).await?;
+            None
+        }
         "invite" => {
             if u.public_key.is_some() {
                 return Err(Error::Conflict(

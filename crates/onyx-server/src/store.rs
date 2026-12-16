@@ -23,6 +23,11 @@ pub struct User {
     pub locked_key: Option<Vec<u8>>,
     pub is_admin: bool,
     pub disabled: bool,
+    /// JSON, see `onyx_proto::Prefs`.
+    pub prefs: String,
+    /// Sealed TOTP secret (see `totp::seal`) when 2FA is enabled.
+    pub totp_secret: Option<Vec<u8>>,
+    pub totp_last_step: i64,
 }
 
 impl User {
@@ -30,9 +35,13 @@ impl User {
     pub fn is_active(&self) -> bool {
         !self.disabled && self.public_key.is_some() && self.auth_hash.is_some()
     }
+
+    pub fn prefs(&self) -> onyx_proto::Prefs {
+        serde_json::from_str(&self.prefs).unwrap_or_default()
+    }
 }
 
-const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled";
+const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_last_step";
 
 pub async fn user_by_id(db: &SqlitePool, id: i64) -> Result<Option<User>> {
     Ok(sqlx::query_as::<_, User>(AssertSqlSafe(format!(

@@ -17,5 +17,6 @@ pub mod smtp;
 pub mod state;
 pub mod store;
 pub mod tls;
+pub mod totp;
 pub mod util;
 pub mod web;

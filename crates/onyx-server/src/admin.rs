@@ -136,10 +136,21 @@ pub async fn user_by_id(pool: &SqlitePool, id: i64) -> anyhow::Result<store::Use
 }
 
 pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
-    type Row = (i64, String, Option<String>, bool, bool, bool, i64, i64, i64);
+    type Row = (
+        i64,
+        String,
+        Option<String>,
+        bool,
+        bool,
+        bool,
+        i64,
+        i64,
+        i64,
+        bool,
+    );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.public_key IS NOT NULL,
-                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at
+                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL
          FROM users u LEFT JOIN messages m ON m.user_id = u.id
          GROUP BY u.id ORDER BY u.username",
     )
@@ -152,7 +163,18 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
     Ok(rows
         .into_iter()
         .map(
-            |(id, address, display_name, is_admin, disabled, has_key, messages, bytes, created)| {
+            |(
+                id,
+                address,
+                display_name,
+                is_admin,
+                disabled,
+                has_key,
+                messages,
+                bytes,
+                created,
+                totp,
+            )| {
                 AdminUser {
                     id,
                     address,
@@ -174,6 +196,7 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
                         .map(|(_, a)| a.clone())
                         .collect(),
                     created_at: created,
+                    totp,
                 }
             },
         )
@@ -213,13 +236,34 @@ pub async fn reset_user(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE users SET salt = NULL, auth_hash = NULL, public_key = NULL, fingerprint = NULL, locked_key = NULL, tombstone_floor = modseq + 1, modseq = modseq + 1 WHERE id = ?")
+    sqlx::query("DELETE FROM recovery_codes WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE users SET salt = NULL, auth_hash = NULL, public_key = NULL, fingerprint = NULL, locked_key = NULL, totp_secret = NULL, totp_pending = NULL, totp_last_step = 0, tombstone_floor = modseq + 1, modseq = modseq + 1 WHERE id = ?")
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
     gc_orphan_blobs(cfg, pool).await?;
     issue_invite(pool, cfg, u.id, &u.username, DEFAULT_INVITE_DAYS).await
+}
+
+/// Turn off two-factor authentication (lost authenticator and recovery codes).
+pub async fn reset_2fa(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = 0 WHERE id = ?",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM recovery_codes WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Permanently delete a user and their mail. Returns the removed blob count.
