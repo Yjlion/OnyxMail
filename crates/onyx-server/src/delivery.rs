@@ -15,14 +15,23 @@ pub struct Encrypted {
 }
 
 /// Encrypt `raw` (and its summary) to `user`. CPU-bound; runs on the blocking pool.
-pub async fn encrypt_for(user: &User, raw: Vec<u8>, auth_results: Option<String>) -> Result<Encrypted> {
-    let pk_bytes = user.public_key.clone().ok_or_else(|| Error::BadRequest("recipient has no key".into()))?;
+pub async fn encrypt_for(
+    user: &User,
+    raw: Vec<u8>,
+    auth_results: Option<String>,
+) -> Result<Encrypted> {
+    let pk_bytes = user
+        .public_key
+        .clone()
+        .ok_or_else(|| Error::BadRequest("recipient has no key".into()))?;
     tokio::task::spawn_blocking(move || -> Result<Encrypted> {
         let pk = PublicKey::from_bytes(&pk_bytes).map_err(|e| Error::Internal(e.into()))?;
         let mut summary = mime::summarize(&raw, now());
         summary.auth_results = auth_results;
         let body = message::encrypt(&[&pk], &raw).map_err(|e| Error::Internal(e.into()))?;
-        let summary = summary.encrypt(&[&pk]).map_err(|e| Error::Internal(e.into()))?;
+        let summary = summary
+            .encrypt(&[&pk])
+            .map_err(|e| Error::Internal(e.into()))?;
         Ok(Encrypted { body, summary })
     })
     .await
@@ -30,9 +39,17 @@ pub async fn encrypt_for(user: &User, raw: Vec<u8>, auth_results: Option<String>
 }
 
 /// Deliver a plaintext message (from SMTP, or a server-generated bounce) to a local user.
-pub async fn deliver_plaintext(st: &AppState, user: &User, raw: Vec<u8>, auth_results: Option<String>, spam: bool) -> Result<MessageMeta> {
+pub async fn deliver_plaintext(
+    st: &AppState,
+    user: &User,
+    raw: Vec<u8>,
+    auth_results: Option<String>,
+    spam: bool,
+) -> Result<MessageMeta> {
     let enc = encrypt_for(user, raw, auth_results).await?;
-    let mailbox = store::mailbox_by_role(&st.db, user.id, if spam { role::SPAM } else { role::INBOX }).await?;
+    let mailbox =
+        store::mailbox_by_role(&st.db, user.id, if spam { role::SPAM } else { role::INBOX })
+            .await?;
     store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
 }
 

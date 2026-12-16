@@ -19,7 +19,11 @@ use crate::util::{now, sha256_hex};
 /// Cheap server-side hashing: `auth_key` is already a 256-bit KDF output, so
 /// this only guards against a stolen database being used to log in directly.
 fn hasher() -> Argon2<'static> {
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(8 * 1024, 1, 1, None).unwrap())
+    Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        Params::new(8 * 1024, 1, 1, None).unwrap(),
+    )
 }
 
 pub fn hash_auth_key(auth_key: &[u8]) -> Result<String> {
@@ -61,7 +65,10 @@ pub async fn create_session(db: &SqlitePool, user_id: i64, client: Option<&str>)
 }
 
 pub async fn delete_session(db: &SqlitePool, token: &str) -> Result<()> {
-    sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(sha256_hex(token.as_bytes())).execute(db).await?;
+    sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+        .bind(sha256_hex(token.as_bytes()))
+        .execute(db)
+        .await?;
     Ok(())
 }
 
@@ -70,15 +77,28 @@ const SESSION_IDLE_SECS: i64 = 30 * 86400;
 
 pub async fn session_user(db: &SqlitePool, token: &str) -> Result<Option<User>> {
     let h = sha256_hex(token.as_bytes());
-    let row: Option<(i64, i64)> = sqlx::query_as("SELECT user_id, last_used FROM sessions WHERE token_hash = ?").bind(&h).fetch_optional(db).await?;
-    let Some((uid, last_used)) = row else { return Ok(None) };
+    let row: Option<(i64, i64)> =
+        sqlx::query_as("SELECT user_id, last_used FROM sessions WHERE token_hash = ?")
+            .bind(&h)
+            .fetch_optional(db)
+            .await?;
+    let Some((uid, last_used)) = row else {
+        return Ok(None);
+    };
     let t = now();
     if t - last_used > SESSION_IDLE_SECS {
-        sqlx::query("DELETE FROM sessions WHERE token_hash = ?").bind(&h).execute(db).await?;
+        sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
+            .bind(&h)
+            .execute(db)
+            .await?;
         return Ok(None);
     }
     if t - last_used > 60 {
-        sqlx::query("UPDATE sessions SET last_used = ? WHERE token_hash = ?").bind(t).bind(&h).execute(db).await?;
+        sqlx::query("UPDATE sessions SET last_used = ? WHERE token_hash = ?")
+            .bind(t)
+            .bind(&h)
+            .execute(db)
+            .await?;
     }
     let user = store::user_by_id(db, uid).await?;
     Ok(user.filter(|u| u.is_active()))
@@ -92,13 +112,19 @@ pub struct AuthUser {
 }
 
 fn bearer(parts: &Parts) -> Option<String> {
-    if let Some(v) = parts.headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        if let Some(t) = v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")) {
-            return Some(t.trim().to_string());
-        }
+    if let Some(v) = parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        && let Some(t) = v
+            .strip_prefix("Bearer ")
+            .or_else(|| v.strip_prefix("bearer "))
+    {
+        return Some(t.trim().to_string());
     }
     parts.uri.query().and_then(|q| {
-        q.split('&').find_map(|kv| kv.strip_prefix("access_token=").map(|t| t.to_string()))
+        q.split('&')
+            .find_map(|kv| kv.strip_prefix("access_token=").map(|t| t.to_string()))
     })
 }
 
@@ -107,7 +133,9 @@ impl FromRequestParts<State> for AuthUser {
 
     async fn from_request_parts(parts: &mut Parts, st: &State) -> Result<Self> {
         let token = bearer(parts).ok_or(Error::Unauthorized)?;
-        let user = session_user(&st.db, &token).await?.ok_or(Error::Unauthorized)?;
+        let user = session_user(&st.db, &token)
+            .await?
+            .ok_or(Error::Unauthorized)?;
         Ok(AuthUser { user, token })
     }
 }

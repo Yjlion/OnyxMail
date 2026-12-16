@@ -1,0 +1,392 @@
+//! Per-account mirror of mailbox metadata, kept in sync with the server via
+//! the `/changes` API and the `/events` stream. Summaries are decrypted once
+//! and kept (sealed) on disk so the bridge starts quickly.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use onyx_client::Session;
+use onyx_crypto::message::Summary;
+use onyx_proto::{Mailbox, MessageMeta};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex, RwLock, watch};
+
+use crate::vault::Vault;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Msg {
+    pub id: i64,
+    pub uid: u32,
+    pub flags: Vec<String>,
+    pub received_at: i64,
+    pub summary: Summary,
+    /// Raw header block, cached after the first download.
+    #[serde(default)]
+    pub header: Option<Vec<u8>>,
+    /// Exact size of the decrypted message, once known.
+    #[serde(default)]
+    pub raw_size: Option<u64>,
+    /// Size of the encrypted blob (used as an estimate before download).
+    pub enc_size: u64,
+}
+
+impl Msg {
+    pub fn has_flag(&self, f: &str) -> bool {
+        self.flags.iter().any(|x| x.eq_ignore_ascii_case(f))
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct State {
+    pub modseq: i64,
+    pub mailboxes: Vec<Mailbox>,
+    /// mailbox id -> uid -> message
+    pub msgs: HashMap<i64, BTreeMap<u32, Msg>>,
+}
+
+impl State {
+    pub fn mailbox(&self, id: i64) -> Option<&Mailbox> {
+        self.mailboxes.iter().find(|m| m.id == id)
+    }
+
+    pub fn mailbox_by_name(&self, name: &str) -> Option<&Mailbox> {
+        if name.eq_ignore_ascii_case("INBOX") {
+            return self
+                .mailboxes
+                .iter()
+                .find(|m| m.role.as_deref() == Some(onyx_proto::role::INBOX));
+        }
+        self.mailboxes.iter().find(|m| m.name == name)
+    }
+
+    pub fn by_id(&self, id: i64) -> Option<(i64, &Msg)> {
+        self.msgs
+            .iter()
+            .find_map(|(mb, m)| m.values().find(|x| x.id == id).map(|x| (*mb, x)))
+    }
+
+    fn upsert(&mut self, mailbox_id: i64, msg: Msg) {
+        // A message id lives in exactly one mailbox; drop stale copies.
+        for (mb, map) in self.msgs.iter_mut() {
+            if *mb != mailbox_id {
+                map.retain(|_, m| m.id != msg.id);
+            }
+        }
+        let map = self.msgs.entry(mailbox_id).or_default();
+        if let Some(old) = map.get(&msg.uid)
+            && old.id == msg.id
+        {
+            let mut msg = msg;
+            msg.header = msg.header.or_else(|| old.header.clone());
+            msg.raw_size = msg.raw_size.or(old.raw_size);
+            map.insert(msg.uid, msg);
+            return;
+        }
+        map.insert(msg.uid, msg);
+    }
+}
+
+/// Decrypted message bodies, bounded by total size.
+struct BodyCache {
+    budget: usize,
+    used: usize,
+    order: VecDeque<i64>,
+    map: HashMap<i64, Arc<Vec<u8>>>,
+}
+
+impl BodyCache {
+    fn get(&mut self, id: i64) -> Option<Arc<Vec<u8>>> {
+        let v = self.map.get(&id).cloned()?;
+        self.order.retain(|x| *x != id);
+        self.order.push_back(id);
+        Some(v)
+    }
+
+    fn put(&mut self, id: i64, data: Arc<Vec<u8>>) {
+        if data.len() > self.budget / 2 {
+            return;
+        }
+        self.used += data.len();
+        if let Some(old) = self.map.insert(id, data) {
+            self.used -= old.len();
+            self.order.retain(|x| *x != id);
+        }
+        self.order.push_back(id);
+        while self.used > self.budget {
+            let Some(victim) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(v) = self.map.remove(&victim) {
+                self.used -= v.len();
+            }
+        }
+    }
+}
+
+pub struct Account {
+    pub session: Session,
+    pub bridge_password: String,
+    pub state: RwLock<State>,
+    /// Bumped after every applied change (IMAP IDLE waits on this).
+    pub changed: watch::Sender<u64>,
+    bodies: std::sync::Mutex<BodyCache>,
+    sync_lock: Mutex<()>,
+    vault: Arc<Vault>,
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+impl Account {
+    pub fn new(session: Session, bridge_password: String, vault: Arc<Vault>) -> Arc<Self> {
+        let state = Self::load_snapshot(&vault, &session.account.username).unwrap_or_default();
+        Arc::new(Self {
+            session,
+            bridge_password,
+            state: RwLock::new(state),
+            changed: watch::channel(0).0,
+            bodies: std::sync::Mutex::new(BodyCache {
+                budget: 64 << 20,
+                used: 0,
+                order: VecDeque::new(),
+                map: HashMap::new(),
+            }),
+            sync_lock: Mutex::new(()),
+            vault,
+            dirty: false.into(),
+        })
+    }
+
+    pub fn address(&self) -> &str {
+        &self.session.account.username
+    }
+
+    fn label(addr: &str) -> String {
+        format!("cache:{addr}")
+    }
+
+    fn load_snapshot(vault: &Vault, addr: &str) -> Option<State> {
+        let data = vault
+            .read_sealed(&vault.cache_path(addr), &Self::label(addr))
+            .ok()?;
+        serde_json::from_slice(&data).ok()
+    }
+
+    pub async fn save_snapshot(&self) {
+        if !self.dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let data = {
+            let st = self.state.read().await;
+            serde_json::to_vec(&*st)
+        };
+        if let Ok(data) = data {
+            let path = self.vault.cache_path(self.address());
+            if let Err(e) = self
+                .vault
+                .write_sealed(&path, &data, &Self::label(self.address()))
+            {
+                tracing::warn!("saving cache: {e}");
+            }
+        }
+    }
+
+    fn notify(&self) {
+        self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.changed.send_modify(|v| *v += 1);
+    }
+
+    fn to_msg(&self, m: &MessageMeta) -> Msg {
+        let summary = self.session.decrypt_summary(m).unwrap_or_else(|e| Summary {
+            subject: format!("(cannot decrypt: {e})"),
+            ..Default::default()
+        });
+        Msg {
+            id: m.id,
+            uid: m.uid,
+            flags: m.flags.clone(),
+            received_at: m.received_at,
+            summary,
+            header: None,
+            raw_size: None,
+            enc_size: m.size,
+        }
+    }
+
+    /// Bring the local state up to date with the server.
+    pub async fn sync(&self) -> onyx_client::Result<()> {
+        let _guard = self.sync_lock.lock().await;
+        let since = self.state.read().await.modseq;
+        let ch = if since > 0 {
+            Some(self.session.changes(since).await?)
+        } else {
+            None
+        };
+        match ch {
+            Some(ch) if !ch.reset => {
+                if ch.updated.is_empty()
+                    && ch.deleted.is_empty()
+                    && !ch.mailboxes_changed
+                    && ch.modseq == since
+                {
+                    return Ok(());
+                }
+                let mailboxes = if ch.mailboxes_changed {
+                    Some(self.session.mailboxes().await?)
+                } else {
+                    None
+                };
+                let decrypted: Vec<(i64, Msg)> = ch
+                    .updated
+                    .iter()
+                    .map(|m| (m.mailbox_id, self.to_msg(m)))
+                    .collect();
+                let mut st = self.state.write().await;
+                for d in &ch.deleted {
+                    if let Some(map) = st.msgs.get_mut(&d.mailbox_id)
+                        && map.get(&d.uid).is_some_and(|m| m.id == d.id)
+                    {
+                        map.remove(&d.uid);
+                    }
+                }
+                for (mb, msg) in decrypted {
+                    st.upsert(mb, msg);
+                }
+                if let Some(mbs) = mailboxes {
+                    st.msgs.retain(|id, _| mbs.iter().any(|m| m.id == *id));
+                    st.mailboxes = mbs;
+                }
+                // uid_next/counters may have moved: refresh cheaply.
+                if let Ok(mbs) = self.session.mailboxes().await {
+                    st.mailboxes = mbs;
+                }
+                st.modseq = ch.modseq;
+            }
+            _ => self.full_sync().await?,
+        }
+        self.notify();
+        Ok(())
+    }
+
+    async fn full_sync(&self) -> onyx_client::Result<()> {
+        tracing::info!(account = self.address(), "full synchronisation");
+        // Learn the current modseq first so no change can slip through.
+        let modseq = self.session.changes(i64::MAX).await?.modseq;
+        let mailboxes = self.session.mailboxes().await?;
+        let old = std::mem::take(&mut *self.state.write().await);
+        let mut st = State {
+            modseq,
+            mailboxes: mailboxes.clone(),
+            msgs: HashMap::new(),
+        };
+        for mb in &mailboxes {
+            let mut before = None;
+            loop {
+                let page = self.session.list_messages(mb.id, before, 500).await?;
+                for m in &page.messages {
+                    // Re-use decrypted data from the previous state where possible.
+                    let prev = old
+                        .msgs
+                        .get(&mb.id)
+                        .and_then(|map| map.get(&m.uid))
+                        .filter(|p| p.id == m.id);
+                    let msg = match prev {
+                        Some(p) => Msg {
+                            flags: m.flags.clone(),
+                            ..p.clone()
+                        },
+                        None => self.to_msg(m),
+                    };
+                    st.msgs.entry(mb.id).or_default().insert(m.uid, msg);
+                }
+                match page.next_before_uid {
+                    Some(b) => before = Some(b),
+                    None => break,
+                }
+            }
+        }
+        *self.state.write().await = st;
+        Ok(())
+    }
+
+    /// Decrypted raw message, from cache or server. Also records header/size.
+    pub async fn raw(&self, id: i64) -> onyx_client::Result<Arc<Vec<u8>>> {
+        if let Some(b) = self.bodies.lock().unwrap().get(id) {
+            return Ok(b);
+        }
+        let raw = Arc::new(self.session.fetch_raw(id).await?);
+        self.bodies.lock().unwrap().put(id, raw.clone());
+        let header = raw[..onyx_crypto::mime::find_header_end(&raw)].to_vec();
+        let mut st = self.state.write().await;
+        for map in st.msgs.values_mut() {
+            if let Some(m) = map.values_mut().find(|m| m.id == id) {
+                if m.header.is_none() {
+                    m.header = Some(header);
+                    m.raw_size = Some(raw.len() as u64);
+                    self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                break;
+            }
+        }
+        Ok(raw)
+    }
+
+    /// Background task: follow the server's event stream, syncing on change.
+    pub async fn run_sync_loop(self: Arc<Self>) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if let Err(e) = me.sync().await {
+                    tracing::warn!(account = me.address(), "periodic sync failed: {e}");
+                }
+                me.save_snapshot().await;
+            }
+        });
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            .build()
+            .expect("http client");
+        loop {
+            match http
+                .get(self.session.events_url())
+                .header("accept", "text/event-stream")
+                .send()
+                .await
+            {
+                Ok(mut resp) if resp.status().is_success() => {
+                    let mut buf = Vec::new();
+                    // Stop on close, error, or no keep-alive for 90s.
+                    while let Ok(Ok(Some(chunk))) =
+                        tokio::time::timeout(Duration::from_secs(90), resp.chunk()).await
+                    {
+                        {
+                            buf.extend_from_slice(&chunk);
+                            let mut saw_event = false;
+                            while let Some(pos) = buf.windows(2).position(|w| w == b"\n\n") {
+                                let ev: Vec<u8> = buf.drain(..pos + 2).collect();
+                                saw_event |= ev.windows(5).any(|w| w == b"data:");
+                            }
+                            if saw_event && let Err(e) = self.sync().await {
+                                tracing::warn!(account = self.address(), "sync failed: {e}");
+                            }
+                        }
+                    }
+                }
+                Ok(resp) if resp.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                    tracing::error!(
+                        account = self.address(),
+                        "session expired or revoked; run `onyx-bridge login` again"
+                    );
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                }
+                Ok(resp) => tracing::warn!(
+                    account = self.address(),
+                    "event stream: HTTP {}",
+                    resp.status()
+                ),
+                Err(e) => tracing::warn!(account = self.address(), "event stream: {e}"),
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+}

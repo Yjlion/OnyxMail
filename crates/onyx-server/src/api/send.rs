@@ -10,7 +10,11 @@ use crate::state::State;
 use crate::store;
 use crate::util::{domain_of, normalize_address, now};
 
-pub async fn send(S(st): S<State>, a: AuthUser, Json(req): Json<SendRequest>) -> Result<Json<SendResponse>> {
+pub async fn send(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(req): Json<SendRequest>,
+) -> Result<Json<SendResponse>> {
     let user = &a.user;
     let addrs = store::addresses(&st.db, user).await?;
     let from = normalize_address(&req.from);
@@ -28,11 +32,13 @@ pub async fn send(S(st): S<State>, a: AuthUser, Json(req): Json<SendRequest>) ->
     }
 
     // Rate limit (recipients per hour).
-    let sent: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(rcpts), 0) FROM send_log WHERE user_id = ? AND sent_at > ?")
-        .bind(user.id)
-        .bind(now() - 3600)
-        .fetch_one(&st.db)
-        .await?;
+    let sent: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(rcpts), 0) FROM send_log WHERE user_id = ? AND sent_at > ?",
+    )
+    .bind(user.id)
+    .bind(now() - 3600)
+    .fetch_one(&st.db)
+    .await?;
     if sent + n_total as i64 > st.cfg.limits.send_per_hour as i64 {
         return Err(Error::RateLimited);
     }
@@ -41,7 +47,10 @@ pub async fn send(S(st): S<State>, a: AuthUser, Json(req): Json<SendRequest>) ->
     let mut internal = Vec::new();
     for d in &req.internal {
         require_ciphertext(&d.copy.body.0, &d.copy.summary.0, max)?;
-        let rcpt = store::user_by_address(&st.db, &d.rcpt).await?.filter(|u| u.is_active()).ok_or_else(|| Error::BadRequest(format!("{} is not a local user", d.rcpt)))?;
+        let rcpt = store::user_by_address(&st.db, &d.rcpt)
+            .await?
+            .filter(|u| u.is_active())
+            .ok_or_else(|| Error::BadRequest(format!("{} is not a local user", d.rcpt)))?;
         internal.push((rcpt, d));
     }
     if let Some(ext) = &req.external {
@@ -54,12 +63,16 @@ pub async fn send(S(st): S<State>, a: AuthUser, Json(req): Json<SendRequest>) ->
                 return Err(Error::BadRequest(format!("invalid recipient {r}")));
             }
             if domain_of(&r).is_some_and(|d| st.cfg.is_local_domain(d)) {
-                return Err(Error::BadRequest(format!("{r} is local; send it as an internal delivery")));
+                return Err(Error::BadRequest(format!(
+                    "{r} is local; send it as an internal delivery"
+                )));
             }
         }
         let header_from = onyx_crypto::mime::from_addresses(&ext.raw.0);
         if header_from.is_empty() || !header_from.iter().all(|f| addrs.contains(f)) {
-            return Err(Error::Forbidden("From: header must be one of your addresses".into()));
+            return Err(Error::Forbidden(
+                "From: header must be one of your addresses".into(),
+            ));
         }
     }
     if let Some(c) = &req.sent_copy {
@@ -69,7 +82,16 @@ pub async fn send(S(st): S<State>, a: AuthUser, Json(req): Json<SendRequest>) ->
     let mut delivered_internal = 0;
     for (rcpt, d) in internal {
         let inbox = store::mailbox_by_role(&st.db, rcpt.id, role::INBOX).await?;
-        store::insert_message(&st, rcpt.id, inbox, &[], now(), &d.copy.body.0, &d.copy.summary.0).await?;
+        store::insert_message(
+            &st,
+            rcpt.id,
+            inbox,
+            &[],
+            now(),
+            &d.copy.body.0,
+            &d.copy.summary.0,
+        )
+        .await?;
         delivered_internal += 1;
     }
     let mut queued_external = 0;
@@ -81,11 +103,36 @@ pub async fn send(S(st): S<State>, a: AuthUser, Json(req): Json<SendRequest>) ->
     let sent_message = match &req.sent_copy {
         Some(c) => {
             let sent_box = store::mailbox_by_role(&st.db, user.id, role::SENT).await?;
-            Some(store::insert_message(&st, user.id, sent_box, &[flag::SEEN.to_string()], now(), &c.body.0, &c.summary.0).await?)
+            Some(
+                store::insert_message(
+                    &st,
+                    user.id,
+                    sent_box,
+                    &[flag::SEEN.to_string()],
+                    now(),
+                    &c.body.0,
+                    &c.summary.0,
+                )
+                .await?,
+            )
         }
         None => None,
     };
-    sqlx::query("INSERT INTO send_log (user_id, sent_at, rcpts) VALUES (?, ?, ?)").bind(user.id).bind(now()).bind(n_total as i64).execute(&st.db).await?;
-    tracing::info!(user = user.username, internal = delivered_internal, external = queued_external, "message sent");
-    Ok(Json(SendResponse { queued_external, delivered_internal, sent_message }))
+    sqlx::query("INSERT INTO send_log (user_id, sent_at, rcpts) VALUES (?, ?, ?)")
+        .bind(user.id)
+        .bind(now())
+        .bind(n_total as i64)
+        .execute(&st.db)
+        .await?;
+    tracing::info!(
+        user = user.username,
+        internal = delivered_internal,
+        external = queued_external,
+        "message sent"
+    );
+    Ok(Json(SendResponse {
+        queued_external,
+        delivered_internal,
+        sent_message,
+    }))
 }

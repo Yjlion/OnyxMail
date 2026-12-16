@@ -26,10 +26,10 @@ const MAX_RECEIVED: usize = 50;
 impl MxHandler {
     async fn resolve_rcpt(&self, rcpt: &str) -> Option<User> {
         let st = &self.st;
-        if let Ok(Some(u)) = store::user_by_address(&st.db, rcpt).await {
-            if u.is_active() {
-                return Some(u);
-            }
+        if let Ok(Some(u)) = store::user_by_address(&st.db, rcpt).await
+            && u.is_active()
+        {
+            return Some(u);
         }
         // RFC 5321 / 2142: postmaster@ and abuse@ must exist; route them to the first admin.
         let local = rcpt.rsplit_once('@').map(|(l, _)| l.to_lowercase())?;
@@ -54,10 +54,23 @@ impl MxHandler {
         }
         let o = v4.octets();
         for zone in &self.st.cfg.smtp.dnsbl {
-            let q = format!("{}.{}.{}.{}.{}.", o[3], o[2], o[1], o[0], zone.trim_end_matches('.'));
-            if let Ok(r) = auth.ipv4_lookup(q.as_str(), None::<&mail_auth::dns::NoCache>).await {
+            let q = format!(
+                "{}.{}.{}.{}.{}.",
+                o[3],
+                o[2],
+                o[1],
+                o[0],
+                zone.trim_end_matches('.')
+            );
+            if let Ok(r) = auth
+                .ipv4_lookup(q.as_str(), None::<&mail_auth::dns::NoCache>)
+                .await
+            {
                 // 127.255.255.x are error codes (e.g. Spamhaus "query refused"), not listings.
-                if r.records.iter().any(|a| a.octets()[0] == 127 && a.octets()[1] != 255) {
+                if r.records
+                    .iter()
+                    .any(|a| a.octets()[0] == 127 && a.octets()[1] != 255)
+                {
                     return Some(zone.clone());
                 }
             }
@@ -66,9 +79,18 @@ impl MxHandler {
     }
 
     /// Returns (Authentication-Results header, spam verdict, short summary).
-    async fn authenticate(&self, session: &Session, env: &Envelope, raw: &[u8]) -> (Option<String>, bool, Option<String>) {
+    async fn authenticate(
+        &self,
+        session: &Session,
+        env: &Envelope,
+        raw: &[u8],
+    ) -> (Option<String>, bool, Option<String>) {
         let st = &self.st;
-        let Some(auth) = st.authenticator.as_ref().filter(|_| st.cfg.smtp.verify_auth) else {
+        let Some(auth) = st
+            .authenticator
+            .as_ref()
+            .filter(|_| st.cfg.smtp.verify_auth)
+        else {
             return (None, false, None);
         };
         let Some(msg) = AuthenticatedMessage::parse(raw) else {
@@ -78,18 +100,25 @@ impl MxHandler {
         let hostname = st.cfg.hostname.as_str();
         let dkim = auth.verify_dkim(&msg).await;
         let spf_params = SpfParameters::mail_from(ip, &session.helo, hostname, &env.mail_from);
-        let spf = auth.verify_spf(spf_params.clone()).await;
-        let mail_from_domain = domain_of(&env.mail_from).unwrap_or(&session.helo).to_string();
-        let dmarc = auth.verify_dmarc(DmarcParameters::new(&msg, &dkim, &mail_from_domain, &spf)).await;
+        let spf = auth.verify_spf(spf_params).await;
+        let mail_from_domain = domain_of(&env.mail_from)
+            .unwrap_or(&session.helo)
+            .to_string();
+        let dmarc = auth
+            .verify_dmarc(DmarcParameters::new(&msg, &dkim, &mail_from_domain, &spf))
+            .await;
         let header = AuthenticationResults::new(hostname)
             .with_dkim_results(&dkim, msg.first_from_address())
             .with_spf_result(&spf, &spf_params)
             .with_dmarc_result(&dmarc);
         use mail_auth::headers::HeaderWriter;
         let header = header.to_header();
-        let dmarc_fail = matches!(dmarc.dkim_result(), DmarcResult::Fail(_)) && matches!(dmarc.spf_result(), DmarcResult::Fail(_));
+        let dmarc_fail = matches!(dmarc.dkim_result(), DmarcResult::Fail(_))
+            && matches!(dmarc.spf_result(), DmarcResult::Fail(_));
         let spam = dmarc_fail && matches!(dmarc.policy(), Policy::Reject | Policy::Quarantine);
-        let short = if matches!(dmarc.dkim_result(), DmarcResult::Pass) || matches!(dmarc.spf_result(), DmarcResult::Pass) {
+        let short = if matches!(dmarc.dkim_result(), DmarcResult::Pass)
+            || matches!(dmarc.spf_result(), DmarcResult::Pass)
+        {
             "pass"
         } else if dmarc_fail {
             "fail"
@@ -104,13 +133,21 @@ impl Handler for MxHandler {
     async fn connect(&self, session: &Session) -> Result<(), Reply> {
         if let Some(zone) = self.dnsbl_listed(session.peer.ip()).await {
             tracing::info!(peer = %session.peer, zone, "rejected: listed on DNSBL");
-            return Err(Reply::new(554, format!("5.7.1 Service unavailable; client host [{}] blocked using {zone}", session.peer.ip())));
+            return Err(Reply::new(
+                554,
+                format!(
+                    "5.7.1 Service unavailable; client host [{}] blocked using {zone}",
+                    session.peer.ip()
+                ),
+            ));
         }
         Ok(())
     }
 
     async fn rcpt_to(&self, _session: &Session, _env: &Envelope, rcpt: &str) -> Result<(), Reply> {
-        let Some(domain) = domain_of(rcpt) else { return Err(Reply::new(501, "5.1.3 Bad recipient address")) };
+        let Some(domain) = domain_of(rcpt) else {
+            return Err(Reply::new(501, "5.1.3 Bad recipient address"));
+        };
         if !self.st.cfg.is_local_domain(domain) {
             return Err(Reply::new(554, "5.7.1 Relay access denied"));
         }
@@ -151,22 +188,35 @@ impl Handler for MxHandler {
 
         let mut delivered = std::collections::HashSet::new();
         for rcpt in &env.rcpt_to {
-            let Some(user) = self.resolve_rcpt(rcpt).await else { continue };
+            let Some(user) = self.resolve_rcpt(rcpt).await else {
+                continue;
+            };
             if !delivered.insert(user.id) {
                 continue;
             }
-            if let Err(e) = delivery::deliver_plaintext(st, &user, raw.clone(), short.clone(), spam).await {
+            if let Err(e) =
+                delivery::deliver_plaintext(st, &user, raw.clone(), short.clone(), spam).await
+            {
                 tracing::error!(user = user.username, "delivery failed: {e}");
                 return Err(Reply::temp_fail("4.3.0 Temporary failure storing message"));
             }
-            tracing::info!(from = env.mail_from, to = user.username, size = raw.len(), spam, "delivered");
+            tracing::info!(
+                from = env.mail_from,
+                to = user.username,
+                size = raw.len(),
+                spam,
+                "delivered"
+            );
         }
         Ok(())
     }
 }
 
 fn sanitize(s: &str) -> String {
-    s.chars().filter(|c| c.is_ascii_graphic()).take(255).collect()
+    s.chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(255)
+        .collect()
 }
 
 pub async fn run(st: State, listener: TcpListener, tls: Option<TlsAcceptor>) {

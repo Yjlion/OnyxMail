@@ -22,7 +22,10 @@ pub struct Reply {
 
 impl Reply {
     pub fn new(code: u16, text: impl Into<String>) -> Self {
-        Self { code, text: text.into() }
+        Self {
+            code,
+            text: text.into(),
+        }
     }
     pub fn ok() -> Self {
         Self::new(250, "2.0.0 OK")
@@ -101,19 +104,38 @@ pub trait Handler: Send + Sync + 'static {
     }
 
     /// Verify credentials. Returns the identity on success.
-    fn auth(&self, _session: &Session, _user: &str, _pass: &str) -> impl Future<Output = Option<String>> + Send {
+    fn auth(
+        &self,
+        _session: &Session,
+        _user: &str,
+        _pass: &str,
+    ) -> impl Future<Output = Option<String>> + Send {
         async { None }
     }
 
-    fn mail_from(&self, _session: &Session, _from: &str) -> impl Future<Output = Result<(), Reply>> + Send {
+    fn mail_from(
+        &self,
+        _session: &Session,
+        _from: &str,
+    ) -> impl Future<Output = Result<(), Reply>> + Send {
         async { Ok(()) }
     }
 
-    fn rcpt_to(&self, session: &Session, env: &Envelope, rcpt: &str) -> impl Future<Output = Result<(), Reply>> + Send;
+    fn rcpt_to(
+        &self,
+        session: &Session,
+        env: &Envelope,
+        rcpt: &str,
+    ) -> impl Future<Output = Result<(), Reply>> + Send;
 
     /// Deliver a complete message. `data` is the raw message with CRLF line
     /// endings, dot-unstuffed, without the terminating `.`.
-    fn data(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> impl Future<Output = Result<(), Reply>> + Send;
+    fn data(
+        &self,
+        session: &Session,
+        env: &Envelope,
+        data: Vec<u8>,
+    ) -> impl Future<Output = Result<(), Reply>> + Send;
 }
 
 const MAX_LINE: usize = 4096;
@@ -124,19 +146,34 @@ enum Outcome {
 }
 
 /// Serve one connection. `tls` enables STARTTLS.
-pub async fn serve<S, H>(stream: S, peer: SocketAddr, cfg: Arc<Config>, tls: Option<TlsAcceptor>, handler: Arc<H>) -> std::io::Result<()>
+pub async fn serve<S, H>(
+    stream: S,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    tls: Option<TlsAcceptor>,
+    handler: Arc<H>,
+) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
     H: Handler,
 {
-    let mut session = Session { peer, helo: String::new(), tls: false, authenticated_as: None };
+    let mut session = Session {
+        peer,
+        helo: String::new(),
+        tls: false,
+        authenticated_as: None,
+    };
     if let Err(r) = handler.connect(&session).await {
         let mut stream = stream;
         stream.write_all(r.render().as_bytes()).await?;
         return Ok(());
     }
     let mut reader = BufReader::new(stream);
-    write(&mut reader, &Reply::new(220, format!("{} ESMTP OnyxMail", cfg.hostname))).await?;
+    write(
+        &mut reader,
+        &Reply::new(220, format!("{} ESMTP OnyxMail", cfg.hostname)),
+    )
+    .await?;
     match session_loop(&mut reader, &mut session, &cfg, tls.is_some(), &*handler).await? {
         Outcome::Quit => Ok(()),
         Outcome::StartTls => {
@@ -145,7 +182,10 @@ where
                 return Ok(());
             }
             let inner = reader.into_inner();
-            let tls_stream = tls.expect("STARTTLS only offered with acceptor").accept(inner).await?;
+            let tls_stream = tls
+                .expect("STARTTLS only offered with acceptor")
+                .accept(inner)
+                .await?;
             session.tls = true;
             session.helo.clear();
             let mut reader = BufReader::new(tls_stream);
@@ -156,26 +196,47 @@ where
 }
 
 /// Serve a connection that is already TLS (implicit TLS, e.g. port 465).
-pub async fn serve_tls<S, H>(stream: S, peer: SocketAddr, cfg: Arc<Config>, handler: Arc<H>) -> std::io::Result<()>
+pub async fn serve_tls<S, H>(
+    stream: S,
+    peer: SocketAddr,
+    cfg: Arc<Config>,
+    handler: Arc<H>,
+) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
     H: Handler,
 {
-    let mut session = Session { peer, helo: String::new(), tls: true, authenticated_as: None };
+    let mut session = Session {
+        peer,
+        helo: String::new(),
+        tls: true,
+        authenticated_as: None,
+    };
     let mut reader = BufReader::new(stream);
-    write(&mut reader, &Reply::new(220, format!("{} ESMTP OnyxMail", cfg.hostname))).await?;
+    write(
+        &mut reader,
+        &Reply::new(220, format!("{} ESMTP OnyxMail", cfg.hostname)),
+    )
+    .await?;
     session_loop(&mut reader, &mut session, &cfg, false, &*handler).await?;
     Ok(())
 }
 
-async fn write<S: AsyncRead + AsyncWrite + Unpin>(s: &mut BufReader<S>, r: &Reply) -> std::io::Result<()> {
+async fn write<S: AsyncRead + AsyncWrite + Unpin>(
+    s: &mut BufReader<S>,
+    r: &Reply,
+) -> std::io::Result<()> {
     let w = s.get_mut();
     w.write_all(r.render().as_bytes()).await?;
     w.flush().await
 }
 
 /// Read one CRLF (or LF) terminated line, bounded in length.
-async fn read_line<S: AsyncRead + Unpin>(s: &mut BufReader<S>, max: usize, timeout: Duration) -> std::io::Result<Option<Vec<u8>>> {
+async fn read_line<S: AsyncRead + Unpin>(
+    s: &mut BufReader<S>,
+    max: usize,
+    timeout: Duration,
+) -> std::io::Result<Option<Vec<u8>>> {
     let mut buf = Vec::new();
     let fut = async {
         loop {
@@ -192,7 +253,10 @@ async fn read_line<S: AsyncRead + Unpin>(s: &mut BufReader<S>, max: usize, timeo
             buf.extend_from_slice(avail);
             s.consume(n);
             if buf.len() > max {
-                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long"));
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "line too long",
+                ));
             }
         }
     };
@@ -240,14 +304,23 @@ fn parse_path(arg: &str) -> Option<(String, Vec<(String, String)>)> {
 /// Very small address sanity check: `local@domain` with a dot-less domain allowed.
 pub fn valid_address(addr: &str) -> bool {
     match addr.rsplit_once('@') {
-        Some((l, d)) => !l.is_empty() && !d.is_empty() && !d.starts_with('.') && !d.ends_with('.') && !d.contains("..") && l.len() <= 64,
+        Some((l, d)) => {
+            !l.is_empty()
+                && !d.is_empty()
+                && !d.starts_with('.')
+                && !d.ends_with('.')
+                && !d.contains("..")
+                && l.len() <= 64
+        }
         None => false,
     }
 }
 
 fn b64d(s: &str) -> Option<Vec<u8>> {
     use base64::Engine;
-    base64::engine::general_purpose::STANDARD.decode(s.trim()).ok()
+    base64::engine::general_purpose::STANDARD
+        .decode(s.trim())
+        .ok()
 }
 
 fn b64e(s: &[u8]) -> String {
@@ -255,14 +328,21 @@ fn b64e(s: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(s)
 }
 
-async fn session_loop<S, H>(s: &mut BufReader<S>, session: &mut Session, cfg: &Config, offer_starttls: bool, handler: &H) -> std::io::Result<Outcome>
+async fn session_loop<S, H>(
+    s: &mut BufReader<S>,
+    session: &mut Session,
+    cfg: &Config,
+    offer_starttls: bool,
+    handler: &H,
+) -> std::io::Result<Outcome>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
     H: Handler,
 {
     let mut env: Option<Envelope> = None;
     let mut errors = 0u32;
-    let auth_allowed = |session: &Session| cfg.enable_auth && (session.tls || cfg.allow_plaintext_auth);
+    let auth_allowed =
+        |session: &Session| cfg.enable_auth && (session.tls || cfg.allow_plaintext_auth);
 
     loop {
         if errors > 10 {
@@ -316,7 +396,10 @@ where
             }
             "AUTH" => {
                 if !auth_allowed(session) {
-                    Reply::new(538, "5.7.11 Encryption required for requested authentication mechanism")
+                    Reply::new(
+                        538,
+                        "5.7.11 Encryption required for requested authentication mechanism",
+                    )
                 } else if session.authenticated_as.is_some() {
                     Reply::new(503, "5.5.1 Already authenticated")
                 } else {
@@ -329,7 +412,9 @@ where
                                 Some(r) => Some(r),
                                 None => {
                                     write(s, &Reply::new(334, "")).await?;
-                                    read_line(s, MAX_LINE, cfg.timeout).await?.map(|l| String::from_utf8_lossy(&l).into_owned())
+                                    read_line(s, MAX_LINE, cfg.timeout)
+                                        .await?
+                                        .map(|l| String::from_utf8_lossy(&l).into_owned())
                                 }
                             };
                             resp.and_then(|r| b64d(&r)).and_then(|raw| {
@@ -345,20 +430,33 @@ where
                                 Some(u) => Some(u),
                                 None => {
                                     write(s, &Reply::new(334, b64e(b"Username:"))).await?;
-                                    read_line(s, MAX_LINE, cfg.timeout).await?.and_then(|l| b64d(&String::from_utf8_lossy(&l)))
+                                    read_line(s, MAX_LINE, cfg.timeout)
+                                        .await?
+                                        .and_then(|l| b64d(&String::from_utf8_lossy(&l)))
                                 }
                             };
                             match user {
                                 Some(u) => {
                                     write(s, &Reply::new(334, b64e(b"Password:"))).await?;
-                                    let p = read_line(s, MAX_LINE, cfg.timeout).await?.and_then(|l| b64d(&String::from_utf8_lossy(&l)));
-                                    p.and_then(|p| Some((String::from_utf8(u).ok()?, String::from_utf8(p).ok()?)))
+                                    let p = read_line(s, MAX_LINE, cfg.timeout)
+                                        .await?
+                                        .and_then(|l| b64d(&String::from_utf8_lossy(&l)));
+                                    p.and_then(|p| {
+                                        Some((
+                                            String::from_utf8(u).ok()?,
+                                            String::from_utf8(p).ok()?,
+                                        ))
+                                    })
                                 }
                                 None => None,
                             }
                         }
                         _ => {
-                            write(s, &Reply::new(504, "5.5.4 Unrecognized authentication type")).await?;
+                            write(
+                                s,
+                                &Reply::new(504, "5.5.4 Unrecognized authentication type"),
+                            )
+                            .await?;
                             continue;
                         }
                     };
@@ -391,15 +489,25 @@ where
                     match parse_path(&arg[5..]) {
                         None => Reply::new(501, "5.1.7 Bad sender address syntax"),
                         Some((from, params)) => {
-                            let size: usize = params.iter().find(|(k, _)| k == "SIZE").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+                            let size: usize = params
+                                .iter()
+                                .find(|(k, _)| k == "SIZE")
+                                .and_then(|(_, v)| v.parse().ok())
+                                .unwrap_or(0);
                             if size > cfg.max_message_size {
-                                Reply::new(552, "5.3.4 Message size exceeds fixed maximum message size")
+                                Reply::new(
+                                    552,
+                                    "5.3.4 Message size exceeds fixed maximum message size",
+                                )
                             } else if !from.is_empty() && !valid_address(&from) {
                                 Reply::new(501, "5.1.7 Bad sender address syntax")
                             } else {
                                 match handler.mail_from(session, &from).await {
                                     Ok(()) => {
-                                        env = Some(Envelope { mail_from: from, rcpt_to: vec![] });
+                                        env = Some(Envelope {
+                                            mail_from: from,
+                                            rcpt_to: vec![],
+                                        });
                                         Reply::new(250, "2.1.0 Sender OK")
                                     }
                                     Err(r) => r,
@@ -446,7 +554,11 @@ where
                     Reply::new(554, "5.5.1 No valid recipients")
                 }
                 Some(e) => {
-                    write(s, &Reply::new(354, "Start mail input; end with <CRLF>.<CRLF>")).await?;
+                    write(
+                        s,
+                        &Reply::new(354, "Start mail input; end with <CRLF>.<CRLF>"),
+                    )
+                    .await?;
                     match read_data(s, cfg).await? {
                         DataResult::TooBig => Reply::new(552, "5.3.4 Message too big"),
                         DataResult::Eof => return Ok(Outcome::Quit),
@@ -487,15 +599,21 @@ enum DataResult {
     Eof,
 }
 
-async fn read_data<S: AsyncRead + Unpin>(s: &mut BufReader<S>, cfg: &Config) -> std::io::Result<DataResult> {
+async fn read_data<S: AsyncRead + Unpin>(
+    s: &mut BufReader<S>,
+    cfg: &Config,
+) -> std::io::Result<DataResult> {
     let mut out = Vec::new();
     let mut too_big = false;
     loop {
         // DATA lines may be up to 998 chars by RFC, but be lenient.
         let mut line = Vec::new();
-        let n = tokio::time::timeout(cfg.timeout, s.take(1024 * 1024).read_until(b'\n', &mut line))
-            .await
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))??;
+        let n = tokio::time::timeout(
+            cfg.timeout,
+            s.take(1024 * 1024).read_until(b'\n', &mut line),
+        )
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))??;
         if n == 0 {
             return Ok(DataResult::Eof);
         }
@@ -515,7 +633,11 @@ async fn read_data<S: AsyncRead + Unpin>(s: &mut BufReader<S>, cfg: &Config) -> 
             }
         }
     }
-    Ok(if too_big { DataResult::TooBig } else { DataResult::Ok(out) })
+    Ok(if too_big {
+        DataResult::TooBig
+    } else {
+        DataResult::Ok(out)
+    })
 }
 
 #[cfg(test)]
@@ -532,7 +654,11 @@ mod tests {
             (u == "u" && p == "p").then(|| u.to_string())
         }
         async fn rcpt_to(&self, _s: &Session, _e: &Envelope, rcpt: &str) -> Result<(), Reply> {
-            if rcpt.ends_with("@ok.test") { Ok(()) } else { Err(Reply::perm_fail("5.1.1 No such user")) }
+            if rcpt.ends_with("@ok.test") {
+                Ok(())
+            } else {
+                Err(Reply::perm_fail("5.1.1 No such user"))
+            }
         }
         async fn data(&self, _s: &Session, e: &Envelope, d: Vec<u8>) -> Result<(), Reply> {
             self.0.lock().unwrap().push((e.clone(), d));
@@ -544,7 +670,16 @@ mod tests {
         let (client, server) = tokio::io::duplex(1 << 16);
         let h = Arc::new(H::default());
         let h2 = h.clone();
-        let srv = tokio::spawn(async move { serve(server, "127.0.0.1:1".parse().unwrap(), Arc::new(cfg), None, h2).await });
+        let srv = tokio::spawn(async move {
+            serve(
+                server,
+                "127.0.0.1:1".parse().unwrap(),
+                Arc::new(cfg),
+                None,
+                h2,
+            )
+            .await
+        });
         let (r, mut w) = tokio::io::split(client);
         let mut r = tokio::io::BufReader::new(r);
         let mut replies = vec![];
@@ -578,12 +713,27 @@ mod tests {
     #[tokio::test]
     async fn basic_transaction() {
         let (rep, h) = run(
-            &["EHLO c.test", "MAIL FROM:<a@b.test> SIZE=10", "RCPT TO:<x@nope.test>", "RCPT TO:<x@ok.test>", "DATA", "Subject: t", "", "body", "..dot", ".", "QUIT"],
+            &[
+                "EHLO c.test",
+                "MAIL FROM:<a@b.test> SIZE=10",
+                "RCPT TO:<x@nope.test>",
+                "RCPT TO:<x@ok.test>",
+                "DATA",
+                "Subject: t",
+                "",
+                "body",
+                "..dot",
+                ".",
+                "QUIT",
+            ],
             Config::default(),
         )
         .await;
         let codes: Vec<&str> = rep.iter().map(|r| &r[..3]).collect();
-        assert_eq!(codes, ["220", "250", "250", "550", "250", "354", "250", "221"]);
+        assert_eq!(
+            codes,
+            ["220", "250", "250", "550", "250", "354", "250", "221"]
+        );
         let got = h.0.lock().unwrap();
         assert_eq!(got[0].0.rcpt_to, vec!["x@ok.test"]);
         assert_eq!(got[0].1, b"Subject: t\r\n\r\nbody\r\n.dot\r\n");
@@ -591,12 +741,23 @@ mod tests {
 
     #[tokio::test]
     async fn auth_rules() {
-        let cfg = Config { enable_auth: true, require_auth: true, ..Default::default() };
-        let (rep, _) = run(&["EHLO c", "AUTH PLAIN AHUAcA==", "MAIL FROM:<a@b.c>"], cfg.clone()).await;
+        let cfg = Config {
+            enable_auth: true,
+            require_auth: true,
+            ..Default::default()
+        };
+        let (rep, _) = run(
+            &["EHLO c", "AUTH PLAIN AHUAcA==", "MAIL FROM:<a@b.c>"],
+            cfg.clone(),
+        )
+        .await;
         assert!(rep[2].starts_with("538"), "{rep:?}");
         assert!(rep[3].starts_with("530"));
 
-        let cfg = Config { allow_plaintext_auth: true, ..cfg };
+        let cfg = Config {
+            allow_plaintext_auth: true,
+            ..cfg
+        };
         let (rep, _) = run(&["EHLO c", "AUTH PLAIN AHUAcA==", "MAIL FROM:<a@b.c>"], cfg).await;
         assert!(rep[2].starts_with("235"), "{rep:?}");
         assert!(rep[3].starts_with("250"));

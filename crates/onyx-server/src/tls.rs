@@ -29,9 +29,13 @@ fn load(cert: &PathBuf, key: &PathBuf) -> anyhow::Result<Arc<CertifiedKey>> {
     if certs.is_empty() {
         anyhow::bail!("no certificates in {}", cert.display());
     }
-    let key = PrivateKeyDer::from_pem_file(key).with_context(|| format!("reading {}", key.display()))?;
+    let key =
+        PrivateKeyDer::from_pem_file(key).with_context(|| format!("reading {}", key.display()))?;
     let provider = crate::server::crypto_provider();
-    let signing = provider.key_provider.load_private_key(key).context("unsupported private key")?;
+    let signing = provider
+        .key_provider
+        .load_private_key(key)
+        .context("unsupported private key")?;
     Ok(Arc::new(CertifiedKey::new(certs, signing)))
 }
 
@@ -43,7 +47,11 @@ impl ReloadingResolver {
     pub fn new(cert: PathBuf, key: PathBuf) -> anyhow::Result<Arc<Self>> {
         let ck = load(&cert, &key)?;
         let m = mtime(&cert);
-        let r = Arc::new(Self { cert, key, current: RwLock::new((ck, m)) });
+        let r = Arc::new(Self {
+            cert,
+            key,
+            current: RwLock::new((ck, m)),
+        });
         let weak = Arc::downgrade(&r);
         tokio::spawn(async move {
             loop {
@@ -76,12 +84,16 @@ impl ResolvesServerCert for ReloadingResolver {
     }
 }
 
-pub fn server_config(resolver: Arc<ReloadingResolver>, alpn: &[&[u8]]) -> Arc<rustls::ServerConfig> {
-    let mut cfg = rustls::ServerConfig::builder_with_provider(Arc::new(crate::server::crypto_provider()))
-        .with_safe_default_protocol_versions()
-        .expect("protocol versions")
-        .with_no_client_auth()
-        .with_cert_resolver(resolver);
+pub fn server_config(
+    resolver: Arc<ReloadingResolver>,
+    alpn: &[&[u8]],
+) -> Arc<rustls::ServerConfig> {
+    let mut cfg =
+        rustls::ServerConfig::builder_with_provider(Arc::new(crate::server::crypto_provider()))
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .with_no_client_auth()
+            .with_cert_resolver(resolver);
     cfg.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     Arc::new(cfg)
 }

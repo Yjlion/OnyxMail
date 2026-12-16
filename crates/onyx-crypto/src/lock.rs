@@ -14,7 +14,13 @@ pub fn seal(key: &[u8; 32], plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
     let mut nonce = [0u8; 24];
     getrandom::getrandom(&mut nonce).expect("system randomness");
     let ct = cipher
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plaintext, aad })
+        .encrypt(
+            XNonce::from_slice(&nonce),
+            Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
         .expect("encryption cannot fail");
     let mut out = Vec::with_capacity(MAGIC.len() + 24 + ct.len());
     out.extend_from_slice(MAGIC);

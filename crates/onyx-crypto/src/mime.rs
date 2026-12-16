@@ -1,6 +1,6 @@
 //! Helpers for raw RFC 5322 messages shared by server and clients.
 
-use mail_parser::{MessageParser, Mailbox};
+use mail_parser::{Mailbox, MessageParser};
 
 use crate::message::Summary;
 
@@ -16,11 +16,25 @@ fn fmt_mailbox(m: &Mailbox<'_>) -> String {
 /// Build the list summary for a raw message.
 pub fn summarize(raw: &[u8], received_at: i64) -> Summary {
     let Some(msg) = MessageParser::new().parse(raw) else {
-        return Summary { subject: "(unparseable message)".into(), date: received_at, ..Default::default() };
+        return Summary {
+            subject: "(unparseable message)".into(),
+            date: received_at,
+            ..Default::default()
+        };
     };
-    let from = msg.from().and_then(|f| f.first()).map(|m| fmt_mailbox(&m)).unwrap_or_default();
-    let to = msg.to().map(|l| l.mailboxes().map(|m| fmt_mailbox(&m)).collect()).unwrap_or_default();
-    let cc = msg.cc().map(|l| l.mailboxes().map(|m| fmt_mailbox(&m)).collect()).unwrap_or_default();
+    let from = msg
+        .from()
+        .and_then(|f| f.first())
+        .map(|m| fmt_mailbox(&m))
+        .unwrap_or_default();
+    let to = msg
+        .to()
+        .map(|l| l.mailboxes().map(|m| fmt_mailbox(&m)).collect())
+        .unwrap_or_default();
+    let cc = msg
+        .cc()
+        .map(|l| l.mailboxes().map(|m| fmt_mailbox(&m)).collect())
+        .unwrap_or_default();
     let snippet = msg
         .body_preview(200)
         .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -31,11 +45,17 @@ pub fn summarize(raw: &[u8], received_at: i64) -> Summary {
         to,
         cc,
         subject: msg.subject().unwrap_or_default().to_string(),
-        date: msg.date().map(|d| d.to_timestamp()).filter(|t| *t > 0).unwrap_or(received_at),
+        date: msg
+            .date()
+            .map(|d| d.to_timestamp())
+            .filter(|t| *t > 0)
+            .unwrap_or(received_at),
         snippet,
         has_attachments: msg.attachments().len() > 0,
         message_id: msg.message_id().map(str::to_string),
-        in_reply_to: msg.in_reply_to().and_then(|l| l.first().map(str::to_string)),
+        in_reply_to: msg
+            .in_reply_to()
+            .and_then(|l| l.first().map(str::to_string)),
         auth_results: None,
     }
 }
@@ -44,7 +64,13 @@ pub fn summarize(raw: &[u8], received_at: i64) -> Summary {
 pub fn from_addresses(raw: &[u8]) -> Vec<String> {
     MessageParser::new()
         .parse(raw)
-        .and_then(|m| m.from().map(|l| l.mailboxes().filter_map(|m| m.address().map(|a| a.to_lowercase())).collect()))
+        .and_then(|m| {
+            m.from().map(|l| {
+                l.mailboxes()
+                    .filter_map(|m| m.address().map(|a| a.to_lowercase()))
+                    .collect()
+            })
+        })
         .unwrap_or_default()
 }
 

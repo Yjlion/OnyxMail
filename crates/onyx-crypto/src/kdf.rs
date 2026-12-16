@@ -31,14 +31,22 @@ pub struct KdfParams {
 impl Default for KdfParams {
     /// 64 MiB, 3 passes, 1 lane: OWASP-recommended and fine in a browser.
     fn default() -> Self {
-        Self { m_cost: 64 * 1024, t_cost: 3, p_cost: 1 }
+        Self {
+            m_cost: 64 * 1024,
+            t_cost: 3,
+            p_cost: 1,
+        }
     }
 }
 
 impl KdfParams {
     /// Cheap parameters for tests only.
     pub fn insecure_for_tests() -> Self {
-        Self { m_cost: 64, t_cost: 1, p_cost: 1 }
+        Self {
+            m_cost: 64,
+            t_cost: 1,
+            p_cost: 1,
+        }
     }
 
     /// True if the parameters meet the minimum a client should accept from a
@@ -87,7 +95,12 @@ fn salt_input(salt: &[u8], username: &str) -> Vec<u8> {
     v
 }
 
-pub fn derive(password: &str, username: &str, salt: &[u8], params: KdfParams) -> Result<DerivedKeys> {
+pub fn derive(
+    password: &str,
+    username: &str,
+    salt: &[u8],
+    params: KdfParams,
+) -> Result<DerivedKeys> {
     params.validate()?;
     let argon = argon2::Argon2::new(
         argon2::Algorithm::Argon2id,
@@ -97,13 +110,22 @@ pub fn derive(password: &str, username: &str, salt: &[u8], params: KdfParams) ->
     );
     let mut master = [0u8; 32];
     argon
-        .hash_password_into(password.as_bytes(), &salt_input(salt, username), &mut master)
+        .hash_password_into(
+            password.as_bytes(),
+            &salt_input(salt, username),
+            &mut master,
+        )
         .map_err(|e| Error::Kdf(e.to_string()))?;
 
     let hk = Hkdf::<Sha256>::new(None, &master);
-    let mut keys = DerivedKeys { auth_key: [0; 32], kek: [0; 32] };
-    hk.expand(b"onyx/auth/v1", &mut keys.auth_key).map_err(|e| Error::Kdf(e.to_string()))?;
-    hk.expand(b"onyx/kek/v1", &mut keys.kek).map_err(|e| Error::Kdf(e.to_string()))?;
+    let mut keys = DerivedKeys {
+        auth_key: [0; 32],
+        kek: [0; 32],
+    };
+    hk.expand(b"onyx/auth/v1", &mut keys.auth_key)
+        .map_err(|e| Error::Kdf(e.to_string()))?;
+    hk.expand(b"onyx/kek/v1", &mut keys.kek)
+        .map_err(|e| Error::Kdf(e.to_string()))?;
     master.zeroize();
     Ok(keys)
 }

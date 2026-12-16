@@ -47,7 +47,12 @@ pub struct HttpConfig {
 
 impl Default for HttpConfig {
     fn default() -> Self {
-        Self { listen: "0.0.0.0:443".parse().unwrap(), tls: true, redirect_listen: None, trust_proxy: false }
+        Self {
+            listen: "0.0.0.0:443".parse().unwrap(),
+            tls: true,
+            redirect_listen: None,
+            trust_proxy: false,
+        }
     }
 }
 
@@ -73,7 +78,13 @@ pub struct SmtpConfig {
 
 impl Default for SmtpConfig {
     fn default() -> Self {
-        Self { listen: default_smtp_listen(), verify_auth: true, dnsbl: vec![], require_tls_outbound: false, outbound_port: 25 }
+        Self {
+            listen: default_smtp_listen(),
+            verify_auth: true,
+            dnsbl: vec![],
+            require_tls_outbound: false,
+            outbound_port: 25,
+        }
     }
 }
 
@@ -111,7 +122,10 @@ pub struct DkimConfig {
 
 impl Default for DkimConfig {
     fn default() -> Self {
-        Self { selector: "onyx".into(), enabled: true }
+        Self {
+            selector: "onyx".into(),
+            enabled: true,
+        }
     }
 }
 
@@ -178,8 +192,10 @@ fn default_retry_days() -> u32 {
 
 impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let mut cfg: Config = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let mut cfg: Config =
+            toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
         cfg.normalize();
         cfg.validate()?;
         Ok(cfg)
@@ -200,12 +216,14 @@ impl Config {
             bail!("hostname is required");
         }
         if self.http.tls && self.tls.is_none() {
-            bail!("http.tls = true requires a [tls] section (or set http.tls = false behind a reverse proxy)");
+            bail!(
+                "http.tls = true requires a [tls] section (or set http.tls = false behind a reverse proxy)"
+            );
         }
-        if let Some(r) = &self.relay {
-            if !["starttls", "implicit", "none"].contains(&r.security.as_str()) {
-                bail!("relay.security must be starttls, implicit or none");
-            }
+        if let Some(r) = &self.relay
+            && !["starttls", "implicit", "none"].contains(&r.security.as_str())
+        {
+            bail!("relay.security must be starttls, implicit or none");
         }
         Ok(())
     }
@@ -216,7 +234,7 @@ impl Config {
 
     pub fn is_local_domain(&self, domain: &str) -> bool {
         let d = domain.trim().to_lowercase();
-        self.domains.iter().any(|x| *x == d)
+        self.domains.contains(&d)
     }
 
     pub fn db_path(&self) -> PathBuf {
@@ -292,7 +310,11 @@ mod tests {
 
     #[test]
     fn example_parses() {
-        let text = Config::example("mail.example.com", "example.com", Path::new("/var/lib/onyx"));
+        let text = Config::example(
+            "mail.example.com",
+            "example.com",
+            Path::new("/var/lib/onyx"),
+        );
         let mut cfg: Config = toml::from_str(&text).unwrap();
         cfg.normalize();
         cfg.validate().unwrap();

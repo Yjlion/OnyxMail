@@ -359,7 +359,8 @@ mod tests {
     #[test]
     fn b64_roundtrip() {
         let p: PreloginResponse =
-            serde_json::from_str(r#"{"salt":"aGk=","kdf":{"m_cost":1,"t_cost":2,"p_cost":3}}"#).unwrap();
+            serde_json::from_str(r#"{"salt":"aGk=","kdf":{"m_cost":1,"t_cost":2,"p_cost":3}}"#)
+                .unwrap();
         assert_eq!(p.salt.0, b"hi");
         assert!(serde_json::to_string(&p).unwrap().contains("\"aGk=\""));
     }

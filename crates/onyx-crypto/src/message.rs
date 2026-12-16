@@ -70,7 +70,9 @@ pub fn decrypt(key: &PrivateKey, data: &[u8]) -> Result<Vec<u8>> {
 /// True if `data` looks like an OpenPGP message (binary or armored).
 pub fn is_pgp_message(data: &[u8]) -> bool {
     data.starts_with(b"-----BEGIN PGP MESSAGE")
-        || data.first().is_some_and(|b| b & 0x80 != 0 && Message::from_bytes(data).is_ok())
+        || data
+            .first()
+            .is_some_and(|b| b & 0x80 != 0 && Message::from_bytes(data).is_ok())
 }
 
 /// Encrypted per-message metadata used to render message lists.
@@ -131,7 +133,12 @@ mod tests {
     #[test]
     fn summary_roundtrip() {
         let a = PrivateKey::generate("a@x.test").unwrap();
-        let s = Summary { from: "b@y".into(), subject: "Top secret".into(), date: 5, ..Default::default() };
+        let s = Summary {
+            from: "b@y".into(),
+            subject: "Top secret".into(),
+            date: 5,
+            ..Default::default()
+        };
         let ct = s.encrypt(&[&a.public_key()]).unwrap();
         assert!(!ct.windows(10).any(|w| w == b"Top secret"));
         assert_eq!(Summary::decrypt(&a, &ct).unwrap(), s);

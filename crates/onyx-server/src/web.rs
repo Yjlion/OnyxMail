@@ -31,10 +31,17 @@ pub async fn static_handler(uri: Uri) -> Response {
         },
     };
     let mime = mime_guess::from_path(&path).first_or_octet_stream();
-    let cache = if path == "index.html" { "no-cache" } else { "public, max-age=31536000, immutable" };
+    let cache = if path == "index.html" {
+        "no-cache"
+    } else {
+        "public, max-age=31536000, immutable"
+    };
     let mut resp = (StatusCode::OK, file.data.into_owned()).into_response();
     let h = resp.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_str(mime.as_ref()).unwrap());
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_str(mime.as_ref()).unwrap(),
+    );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     resp
 }

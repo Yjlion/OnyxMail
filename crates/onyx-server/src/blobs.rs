@@ -38,7 +38,10 @@ impl BlobStore {
 
     pub async fn get(&self, hash: &str) -> std::io::Result<Vec<u8>> {
         if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad blob id"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "bad blob id",
+            ));
         }
         tokio::fs::read(self.path(hash)).await
     }

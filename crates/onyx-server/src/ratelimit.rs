@@ -12,7 +12,11 @@ pub struct Limiter {
 
 impl Limiter {
     pub fn new(max: u32, window: Duration) -> Self {
-        Self { max, window, map: Mutex::new(HashMap::new()) }
+        Self {
+            max,
+            window,
+            map: Mutex::new(HashMap::new()),
+        }
     }
 
     /// Record a hit; returns false if the key is over its limit.
@@ -32,7 +36,8 @@ impl Limiter {
 
     pub fn is_limited(&self, key: &str) -> bool {
         let map = self.map.lock().unwrap();
-        map.get(key).is_some_and(|(t, n)| Instant::now().duration_since(*t) < self.window && *n >= self.max)
+        map.get(key)
+            .is_some_and(|(t, n)| Instant::now().duration_since(*t) < self.window && *n >= self.max)
     }
 
     pub fn reset(&self, key: &str) {

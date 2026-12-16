@@ -5,8 +5,8 @@
 //! encryption subkey.
 
 use pgp::composed::{
-    ArmorOptions, Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder,
-    SignedPublicKey, SignedSecretKey, SubkeyParamsBuilder,
+    ArmorOptions, Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedPublicKey,
+    SignedSecretKey, SubkeyParamsBuilder,
 };
 use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::ser::Serialize;
@@ -31,7 +31,11 @@ impl PrivateKey {
             .can_encrypt(EncryptionCaps::All)
             .can_authenticate(false);
 
-        let uid = if user_id.contains('<') { user_id.to_string() } else { format!("<{user_id}>") };
+        let uid = if user_id.contains('<') {
+            user_id.to_string()
+        } else {
+            format!("<{user_id}>")
+        };
         let mut params = SecretKeyParamsBuilder::default();
         params
             .key_type(KeyType::Ed25519Legacy)
@@ -39,7 +43,9 @@ impl PrivateKey {
             .can_sign(true)
             .can_encrypt(EncryptionCaps::None)
             .primary_user_id(uid)
-            .subkeys(vec![enc.build().map_err(|e| Error::Invalid(e.to_string()))?]);
+            .subkeys(vec![
+                enc.build().map_err(|e| Error::Invalid(e.to_string()))?,
+            ]);
         let params = params.build().map_err(|e| Error::Invalid(e.to_string()))?;
         let key = params.generate(rand::thread_rng())?;
         Ok(Self(key))

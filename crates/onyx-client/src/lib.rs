@@ -18,7 +18,11 @@ pub enum Error {
     #[error("network error: {0}")]
     Http(#[from] reqwest::Error),
     #[error("{message}")]
-    Api { status: u16, code: String, message: String },
+    Api {
+        status: u16,
+        code: String,
+        message: String,
+    },
     #[error("crypto error: {0}")]
     Crypto(#[from] onyx_crypto::Error),
     #[error("the server offered weak key-derivation parameters; refusing to log in")]
@@ -36,11 +40,19 @@ impl Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 fn kdf_params(k: &Kdf) -> KdfParams {
-    KdfParams { m_cost: k.m_cost, t_cost: k.t_cost, p_cost: k.p_cost }
+    KdfParams {
+        m_cost: k.m_cost,
+        t_cost: k.t_cost,
+        p_cost: k.p_cost,
+    }
 }
 
 fn proto_kdf(k: &KdfParams) -> Kdf {
-    Kdf { m_cost: k.m_cost, t_cost: k.t_cost, p_cost: k.p_cost }
+    Kdf {
+        m_cost: k.m_cost,
+        t_cost: k.t_cost,
+        p_cost: k.p_cost,
+    }
 }
 
 /// Unauthenticated / authenticated HTTP API client.
@@ -65,7 +77,12 @@ impl Client {
             .expect("http client");
         #[cfg(target_arch = "wasm32")]
         let http = reqwest::Client::new();
-        Self { base, http, token: None, allow_weak_kdf: false }
+        Self {
+            base,
+            http,
+            token: None,
+            allow_weak_kdf: false,
+        }
     }
 
     pub fn with_token(mut self, token: impl Into<String>) -> Self {
@@ -100,20 +117,48 @@ impl Client {
         let status = resp.status().as_u16();
         let text = resp.text().await.unwrap_or_default();
         match serde_json::from_str::<ApiError>(&text) {
-            Ok(e) => Err(Error::Api { status, code: e.error, message: e.message }),
-            Err(_) => Err(Error::Api { status, code: "http".into(), message: format!("HTTP {status}: {}", text.chars().take(200).collect::<String>()) }),
+            Ok(e) => Err(Error::Api {
+                status,
+                code: e.error,
+                message: e.message,
+            }),
+            Err(_) => Err(Error::Api {
+                status,
+                code: "http".into(),
+                message: format!(
+                    "HTTP {status}: {}",
+                    text.chars().take(200).collect::<String>()
+                ),
+            }),
         }
     }
 
     async fn get<T: for<'de> Deserialize<'de>>(&self, path: &str) -> Result<T> {
-        Ok(Self::check(self.req(reqwest::Method::GET, path).send().await?).await?.json().await?)
+        Ok(
+            Self::check(self.req(reqwest::Method::GET, path).send().await?)
+                .await?
+                .json()
+                .await?,
+        )
     }
 
-    async fn send_json<B: Serialize, T: for<'de> Deserialize<'de>>(&self, method: reqwest::Method, path: &str, body: &B) -> Result<T> {
-        Ok(Self::check(self.req(method, path).json(body).send().await?).await?.json().await?)
+    async fn send_json<B: Serialize, T: for<'de> Deserialize<'de>>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        Ok(Self::check(self.req(method, path).json(body).send().await?)
+            .await?
+            .json()
+            .await?)
     }
 
-    async fn post<B: Serialize, T: for<'de> Deserialize<'de>>(&self, path: &str, body: &B) -> Result<T> {
+    async fn post<B: Serialize, T: for<'de> Deserialize<'de>>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
         self.send_json(reqwest::Method::POST, path, body).await
     }
 
@@ -127,7 +172,12 @@ impl Client {
 
     /// Complete signup: generates the key pair locally, seals it with a key
     /// derived from `password`, and registers the account.
-    pub async fn signup(mut self, invite_token: &str, password: &str, display_name: Option<&str>) -> Result<Session> {
+    pub async fn signup(
+        mut self,
+        invite_token: &str,
+        password: &str,
+        display_name: Option<&str>,
+    ) -> Result<Session> {
         let invite = self.invite_info(invite_token).await?;
         let params = kdf_params(&invite.kdf);
         if !params.is_strong() && !self.allow_weak_kdf {
@@ -137,7 +187,9 @@ impl Client {
         let salt = kdf::new_salt();
         let keys = kdf::derive(password, &username, &salt, params)?;
         let uid = match display_name {
-            Some(n) if !n.trim().is_empty() => format!("{} <{username}>", n.trim().replace(['<', '>'], "")),
+            Some(n) if !n.trim().is_empty() => {
+                format!("{} <{username}>", n.trim().replace(['<', '>'], ""))
+            }
             _ => username.clone(),
         };
         let private = PrivateKey::generate(&uid)?;
@@ -154,28 +206,57 @@ impl Client {
         };
         let resp: LoginResponse = self.post("/auth/signup", &req).await?;
         self.token = Some(resp.token.clone());
-        Ok(Session { client: self, account: resp.account, key: private })
+        Ok(Session {
+            client: self,
+            account: resp.account,
+            key: private,
+        })
     }
 
     /// Log in with username + password. The password never leaves this process.
-    pub async fn login(mut self, username: &str, password: &str, client_name: &str) -> Result<Session> {
+    pub async fn login(
+        mut self,
+        username: &str,
+        password: &str,
+        client_name: &str,
+    ) -> Result<Session> {
         let username = username.trim().to_lowercase();
-        let pre: PreloginResponse = self.post("/auth/prelogin", &PreloginRequest { username: username.clone() }).await?;
+        let pre: PreloginResponse = self
+            .post(
+                "/auth/prelogin",
+                &PreloginRequest {
+                    username: username.clone(),
+                },
+            )
+            .await?;
         let params = kdf_params(&pre.kdf);
         if !params.is_strong() && !self.allow_weak_kdf {
             return Err(Error::WeakKdf);
         }
         let keys = kdf::derive(password, &username, &pre.salt.0, params)?;
         let resp: LoginResponse = self
-            .post("/auth/login", &LoginRequest { username: username.clone(), auth_key: B64(keys.auth_key.to_vec()), client: Some(client_name.to_string()) })
+            .post(
+                "/auth/login",
+                &LoginRequest {
+                    username: username.clone(),
+                    auth_key: B64(keys.auth_key.to_vec()),
+                    client: Some(client_name.to_string()),
+                },
+            )
             .await?;
         let key = PrivateKey::unlock(&resp.locked_private_key.0, &keys.kek, &username)?;
         // Make sure the server handed us the key that matches our account.
         if key.fingerprint() != resp.account.fingerprint {
-            return Err(Error::Other("server returned a private key that does not match the account".into()));
+            return Err(Error::Other(
+                "server returned a private key that does not match the account".into(),
+            ));
         }
         self.token = Some(resp.token);
-        Ok(Session { client: self, account: resp.account, key })
+        Ok(Session {
+            client: self,
+            account: resp.account,
+            key,
+        })
     }
 }
 
@@ -228,11 +309,18 @@ impl Session {
 
     pub fn restore(saved: &SavedSession) -> Result<Self> {
         let key = PrivateKey::from_bytes(&saved.private_key.0)?;
-        Ok(Self { client: Client::new(&saved.server).with_token(saved.token.clone()), account: saved.account.clone(), key })
+        Ok(Self {
+            client: Client::new(&saved.server).with_token(saved.token.clone()),
+            account: saved.account.clone(),
+            key,
+        })
     }
 
     pub async fn logout(&self) -> Result<()> {
-        let _: serde_json::Value = self.client.post("/auth/logout", &serde_json::json!({})).await?;
+        let _: serde_json::Value = self
+            .client
+            .post("/auth/logout", &serde_json::json!({}))
+            .await?;
         Ok(())
     }
 
@@ -248,20 +336,41 @@ impl Session {
     }
 
     pub async fn create_mailbox(&self, name: &str) -> Result<Vec<Mailbox>> {
-        self.client.post("/mailboxes", &CreateMailboxRequest { name: name.into() }).await
+        self.client
+            .post("/mailboxes", &CreateMailboxRequest { name: name.into() })
+            .await
     }
 
     pub async fn rename_mailbox(&self, id: i64, name: &str) -> Result<Vec<Mailbox>> {
-        self.client.send_json(reqwest::Method::PATCH, &format!("/mailboxes/{id}"), &RenameMailboxRequest { name: name.into() }).await
+        self.client
+            .send_json(
+                reqwest::Method::PATCH,
+                &format!("/mailboxes/{id}"),
+                &RenameMailboxRequest { name: name.into() },
+            )
+            .await
     }
 
     pub async fn delete_mailbox(&self, id: i64) -> Result<Vec<Mailbox>> {
-        Ok(Client::check(self.client.req(reqwest::Method::DELETE, &format!("/mailboxes/{id}")).send().await?).await?.json().await?)
+        Ok(Client::check(
+            self.client
+                .req(reqwest::Method::DELETE, &format!("/mailboxes/{id}"))
+                .send()
+                .await?,
+        )
+        .await?
+        .json()
+        .await?)
     }
 
     // ----- messages -----
 
-    pub async fn list_messages(&self, mailbox_id: i64, before_uid: Option<u32>, limit: u32) -> Result<MessageList> {
+    pub async fn list_messages(
+        &self,
+        mailbox_id: i64,
+        before_uid: Option<u32>,
+        limit: u32,
+    ) -> Result<MessageList> {
         let mut path = format!("/mailboxes/{mailbox_id}/messages?limit={limit}");
         if let Some(b) = before_uid {
             path.push_str(&format!("&before_uid={b}"));
@@ -279,30 +388,68 @@ impl Session {
 
     /// Download and decrypt the raw RFC 5322 message.
     pub async fn fetch_raw(&self, id: i64) -> Result<Vec<u8>> {
-        let resp = Client::check(self.client.req(reqwest::Method::GET, &format!("/messages/{id}/body")).send().await?).await?;
+        let resp = Client::check(
+            self.client
+                .req(reqwest::Method::GET, &format!("/messages/{id}/body"))
+                .send()
+                .await?,
+        )
+        .await?;
         let ct = resp.bytes().await?;
         Ok(message::decrypt(&self.key, &ct)?)
     }
 
     pub async fn update_message(&self, id: i64, req: &UpdateMessageRequest) -> Result<MessageMeta> {
-        self.client.send_json(reqwest::Method::PATCH, &format!("/messages/{id}"), req).await
+        self.client
+            .send_json(reqwest::Method::PATCH, &format!("/messages/{id}"), req)
+            .await
     }
 
     pub async fn copy_message(&self, id: i64, mailbox_id: i64) -> Result<MessageMeta> {
-        self.client.post(&format!("/messages/{id}/copy"), &CopyMessageRequest { mailbox_id }).await
+        self.client
+            .post(
+                &format!("/messages/{id}/copy"),
+                &CopyMessageRequest { mailbox_id },
+            )
+            .await
     }
 
     pub async fn delete_message(&self, id: i64) -> Result<()> {
-        Client::check(self.client.req(reqwest::Method::DELETE, &format!("/messages/{id}")).send().await?).await?;
+        Client::check(
+            self.client
+                .req(reqwest::Method::DELETE, &format!("/messages/{id}"))
+                .send()
+                .await?,
+        )
+        .await?;
         Ok(())
     }
 
     /// Encrypt a raw message to ourselves and store it (IMAP APPEND, drafts).
-    pub async fn append(&self, mailbox_id: i64, raw: &[u8], flags: &[String], received_at: Option<i64>) -> Result<MessageMeta> {
+    pub async fn append(
+        &self,
+        mailbox_id: i64,
+        raw: &[u8],
+        flags: &[String],
+        received_at: Option<i64>,
+    ) -> Result<MessageMeta> {
         let raw = mime::to_crlf(raw);
-        let copy = self.encrypt_copy(&raw, &[&self.public_key()], received_at.unwrap_or_else(now_secs))?;
+        let copy = self.encrypt_copy(
+            &raw,
+            &[&self.public_key()],
+            received_at.unwrap_or_else(now_secs),
+        )?;
         self.client
-            .post("/messages", &AppendRequest { mailbox_id, flags: flags.to_vec(), received_at, body: copy.body, summary: copy.summary })
+            .post(
+                "/messages",
+                &AppendRequest {
+                    mailbox_id,
+                    flags: flags.to_vec(),
+                    received_at,
+                    body: copy.body,
+                    summary: copy.summary,
+                },
+            )
             .await
     }
 
@@ -312,13 +459,26 @@ impl Session {
 
     /// URL of the server-sent event stream (token passed as a query parameter).
     pub fn events_url(&self) -> String {
-        format!("{}?access_token={}", self.client.url("/events"), self.client.token.as_deref().unwrap_or(""))
+        format!(
+            "{}?access_token={}",
+            self.client.url("/events"),
+            self.client.token.as_deref().unwrap_or("")
+        )
     }
 
     // ----- keys & aliases -----
 
     pub async fn lookup_key(&self, email: &str) -> Result<KeyLookupResponse> {
-        let e: String = email.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let e: String = email
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect();
         self.client.get(&format!("/keys/lookup?email={e}")).await
     }
 
@@ -327,16 +487,39 @@ impl Session {
     }
 
     pub async fn add_alias(&self, address: &str) -> Result<Vec<String>> {
-        self.client.post("/aliases", &AliasRequest { address: address.into() }).await
+        self.client
+            .post(
+                "/aliases",
+                &AliasRequest {
+                    address: address.into(),
+                },
+            )
+            .await
     }
 
     pub async fn delete_alias(&self, address: &str) -> Result<Vec<String>> {
-        Ok(Client::check(self.client.req(reqwest::Method::DELETE, &format!("/aliases/{address}")).send().await?).await?.json().await?)
+        Ok(Client::check(
+            self.client
+                .req(reqwest::Method::DELETE, &format!("/aliases/{address}"))
+                .send()
+                .await?,
+        )
+        .await?
+        .json()
+        .await?)
     }
 
     pub async fn change_password(&mut self, current: &str, new: &str) -> Result<()> {
         let username = self.account.username.clone();
-        let pre: PreloginResponse = self.client.post("/auth/prelogin", &PreloginRequest { username: username.clone() }).await?;
+        let pre: PreloginResponse = self
+            .client
+            .post(
+                "/auth/prelogin",
+                &PreloginRequest {
+                    username: username.clone(),
+                },
+            )
+            .await?;
         let cur = kdf::derive(current, &username, &pre.salt.0, kdf_params(&pre.kdf))?;
         let params = KdfParams::default();
         let salt = kdf::new_salt();
@@ -354,9 +537,17 @@ impl Session {
 
     // ----- sending -----
 
-    fn encrypt_copy(&self, raw: &[u8], to: &[&PublicKey], received_at: i64) -> Result<EncryptedCopy> {
+    fn encrypt_copy(
+        &self,
+        raw: &[u8],
+        to: &[&PublicKey],
+        received_at: i64,
+    ) -> Result<EncryptedCopy> {
         let summary = mime::summarize(raw, received_at);
-        Ok(EncryptedCopy { body: B64(message::encrypt(to, raw)?), summary: B64(summary.encrypt(to)?) })
+        Ok(EncryptedCopy {
+            body: B64(message::encrypt(to, raw)?),
+            summary: B64(summary.encrypt(to)?),
+        })
     }
 
     /// Decide how each recipient will be reached.
@@ -364,15 +555,23 @@ impl Session {
         let mut plan = RecipientPlan::default();
         let mut seen = std::collections::HashSet::new();
         for r in rcpts {
-            let r = r.trim().trim_start_matches('<').trim_end_matches('>').to_lowercase();
+            let r = r
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_lowercase();
             if r.is_empty() || !seen.insert(r.clone()) {
                 continue;
             }
             let res = self.lookup_key(&r).await?;
-            let key = res.public_key.and_then(|k| PublicKey::from_bytes(&k.0).ok());
+            let key = res
+                .public_key
+                .and_then(|k| PublicKey::from_bytes(&k.0).ok());
             match (res.internal, key) {
                 (true, Some(k)) => plan.internal.push((r, k)),
-                (true, None) => return Err(Error::Other(format!("{r}: no such user on this server"))),
+                (true, None) => {
+                    return Err(Error::Other(format!("{r}: no such user on this server")));
+                }
                 (false, Some(k)) => plan.external_encrypted.push((r, k)),
                 (false, None) => plan.external_plain.push(r),
             }
@@ -382,7 +581,12 @@ impl Session {
 
     /// Send a complete RFC 5322 message (the `Bcc:` header is removed before
     /// delivery). `envelope_rcpts` must include To, Cc and Bcc recipients.
-    pub async fn send_raw(&self, from: &str, envelope_rcpts: &[String], raw: &[u8]) -> Result<SendResponse> {
+    pub async fn send_raw(
+        &self,
+        from: &str,
+        envelope_rcpts: &[String],
+        raw: &[u8],
+    ) -> Result<SendResponse> {
         let raw = mime::to_crlf(raw);
         let plan = self.plan_recipients(envelope_rcpts).await?;
         let public_raw = mime::strip_bcc(&raw);
@@ -390,7 +594,10 @@ impl Session {
 
         let mut internal = Vec::new();
         for (rcpt, key) in &plan.internal {
-            internal.push(InternalDelivery { rcpt: rcpt.clone(), copy: self.encrypt_copy(&public_raw, &[key], now)? });
+            internal.push(InternalDelivery {
+                rcpt: rcpt.clone(),
+                copy: self.encrypt_copy(&public_raw, &[key], now)?,
+            });
         }
 
         // External recipients: encrypt with PGP/MIME only if *every* external
@@ -400,23 +607,45 @@ impl Session {
         ext_rcpts.extend(plan.external_encrypted.iter().map(|(r, _)| r.clone()));
         if !ext_rcpts.is_empty() {
             let body = if plan.external_plain.is_empty() {
-                let mut keys: Vec<&PublicKey> = plan.external_encrypted.iter().map(|(_, k)| k).collect();
+                let mut keys: Vec<&PublicKey> =
+                    plan.external_encrypted.iter().map(|(_, k)| k).collect();
                 let me = self.public_key();
                 keys.push(&me);
                 pgpmime::encrypt(&public_raw, &keys)?
             } else {
                 public_raw.clone()
             };
-            external = Some(ExternalDelivery { rcpts: ext_rcpts, raw: B64(body) });
+            external = Some(ExternalDelivery {
+                rcpts: ext_rcpts,
+                raw: B64(body),
+            });
         }
 
         // Our Sent copy keeps the Bcc header so we remember who got it.
         let sent_copy = Some(self.encrypt_copy(&raw, &[&self.public_key()], now)?);
-        self.client.post("/send", &SendRequest { from: from.to_string(), internal, external, sent_copy }).await
+        self.client
+            .post(
+                "/send",
+                &SendRequest {
+                    from: from.to_string(),
+                    internal,
+                    external,
+                    sent_copy,
+                },
+            )
+            .await
     }
 
     /// Build and send a simple text message.
-    pub async fn send_simple(&self, to: &[String], cc: &[String], bcc: &[String], subject: &str, body: &str, in_reply_to: Option<&str>) -> Result<SendResponse> {
+    pub async fn send_simple(
+        &self,
+        to: &[String],
+        cc: &[String],
+        bcc: &[String],
+        subject: &str,
+        body: &str,
+        in_reply_to: Option<&str>,
+    ) -> Result<SendResponse> {
         let raw = self.build_message(to, cc, bcc, subject, body, in_reply_to, &[]);
         let mut all: Vec<String> = to.to_vec();
         all.extend_from_slice(cc);
@@ -427,13 +656,44 @@ impl Session {
     /// Build an RFC 5322 message from the account's primary address.
     /// `attachments` are `(filename, content-type, data)`.
     #[allow(clippy::too_many_arguments)]
-    pub fn build_message(&self, to: &[String], cc: &[String], bcc: &[String], subject: &str, body: &str, in_reply_to: Option<&str>, attachments: &[(String, String, Vec<u8>)]) -> Vec<u8> {
+    pub fn build_message(
+        &self,
+        to: &[String],
+        cc: &[String],
+        bcc: &[String],
+        subject: &str,
+        body: &str,
+        in_reply_to: Option<&str>,
+        attachments: &[(String, String, Vec<u8>)],
+    ) -> Vec<u8> {
         let from = match &self.account.display_name {
-            Some(n) => mail_builder::headers::address::Address::new_address(Some(n.as_str()), self.account.username.as_str()),
-            None => mail_builder::headers::address::Address::new_address(None::<&str>, self.account.username.as_str()),
+            Some(n) => mail_builder::headers::address::Address::new_address(
+                Some(n.as_str()),
+                self.account.username.as_str(),
+            ),
+            None => mail_builder::headers::address::Address::new_address(
+                None::<&str>,
+                self.account.username.as_str(),
+            ),
         };
-        let list = |v: &[String]| mail_builder::headers::address::Address::new_list(v.iter().map(|a| mail_builder::headers::address::Address::new_address(None::<&str>, a.clone())).collect());
-        let domain = self.account.username.rsplit_once('@').map(|(_, d)| d).unwrap_or("localhost");
+        let list = |v: &[String]| {
+            mail_builder::headers::address::Address::new_list(
+                v.iter()
+                    .map(|a| {
+                        mail_builder::headers::address::Address::new_address(
+                            None::<&str>,
+                            a.clone(),
+                        )
+                    })
+                    .collect(),
+            )
+        };
+        let domain = self
+            .account
+            .username
+            .rsplit_once('@')
+            .map(|(_, d)| d)
+            .unwrap_or("localhost");
         let mut m = mail_builder::MessageBuilder::new()
             .from(from)
             .subject(subject)
@@ -462,17 +722,21 @@ impl Session {
 fn random_id() -> String {
     use rand::Rng;
     let mut r = rand::thread_rng();
-    (0..24).map(|_| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[r.gen_range(0..36)])).collect()
+    (0..24)
+        .map(|_| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[r.gen_range(0..36)]))
+        .collect()
 }
 
 pub fn now_secs() -> i64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0)
     }
     #[cfg(target_arch = "wasm32")]
     {
         (js_sys::Date::now() / 1000.0) as i64
     }
 }
-

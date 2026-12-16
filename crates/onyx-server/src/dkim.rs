@@ -9,7 +9,17 @@ use mail_auth::dkim::DkimSigner;
 use mail_auth::headers::HeaderWriter;
 use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, EncodePublicKey};
 
-const SIGNED_HEADERS: [&str; 9] = ["From", "To", "Cc", "Subject", "Date", "Message-ID", "In-Reply-To", "References", "MIME-Version"];
+const SIGNED_HEADERS: [&str; 9] = [
+    "From",
+    "To",
+    "Cc",
+    "Subject",
+    "Date",
+    "Message-ID",
+    "In-Reply-To",
+    "References",
+    "MIME-Version",
+];
 
 pub struct DkimKeys {
     selector: String,
@@ -41,16 +51,24 @@ impl DkimKeys {
     }
 
     pub fn load(dir: &Path, selector: &str) -> anyhow::Result<Self> {
-        let rsa_der = std::fs::read(rsa_path(dir)).with_context(|| format!("reading DKIM key in {}", dir.display()))?;
+        let rsa_der = std::fs::read(rsa_path(dir))
+            .with_context(|| format!("reading DKIM key in {}", dir.display()))?;
         let ed_der = std::fs::read(ed_path(dir))?;
-        let k = Self { selector: selector.to_string(), rsa_der, ed_der };
+        let k = Self {
+            selector: selector.to_string(),
+            rsa_der,
+            ed_der,
+        };
         k.rsa()?;
         k.ed()?;
         Ok(k)
     }
 
     fn rsa(&self) -> anyhow::Result<RsaKey<Sha256>> {
-        RsaKey::<Sha256>::from_key_der(rustls::pki_types::PrivateKeyDer::Pkcs8(self.rsa_der.clone().into())).map_err(|e| anyhow::anyhow!("{e}"))
+        RsaKey::<Sha256>::from_key_der(rustls::pki_types::PrivateKeyDer::Pkcs8(
+            self.rsa_der.clone().into(),
+        ))
+        .map_err(|e| anyhow::anyhow!("{e}"))
     }
 
     fn ed(&self) -> anyhow::Result<Ed25519Key> {
@@ -85,8 +103,14 @@ impl DkimKeys {
         let rsa_pub = rsa.to_public_key().to_public_key_der()?;
         let ed_pub = self.ed()?.public_key();
         Ok(vec![
-            (format!("{}._domainkey.{domain}", self.selector), format!("v=DKIM1; k=rsa; p={}", b64.encode(rsa_pub.as_bytes()))),
-            (format!("{}-ed._domainkey.{domain}", self.selector), format!("v=DKIM1; k=ed25519; p={}", b64.encode(ed_pub))),
+            (
+                format!("{}._domainkey.{domain}", self.selector),
+                format!("v=DKIM1; k=rsa; p={}", b64.encode(rsa_pub.as_bytes())),
+            ),
+            (
+                format!("{}-ed._domainkey.{domain}", self.selector),
+                format!("v=DKIM1; k=ed25519; p={}", b64.encode(ed_pub)),
+            ),
         ])
     }
 }

@@ -1,6 +1,6 @@
+use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -58,6 +58,13 @@ impl IntoResponse for Error {
             }
             other => other.to_string(),
         };
-        (status, Json(onyx_proto::ApiError { error: code.into(), message })).into_response()
+        (
+            status,
+            Json(onyx_proto::ApiError {
+                error: code.into(),
+                message,
+            }),
+        )
+            .into_response()
     }
 }

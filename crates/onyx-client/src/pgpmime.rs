@@ -20,11 +20,11 @@ pub fn encrypt(raw: &[u8], keys: &[&PublicKey]) -> onyx_crypto::Result<Vec<u8>> 
         if line == b"\r\n" || line == b"\n" {
             continue;
         }
-        if matches!(line.first(), Some(b' ' | b'\t')) {
-            if let Some(last) = fields.last_mut() {
-                last.extend_from_slice(line);
-                continue;
-            }
+        if matches!(line.first(), Some(b' ' | b'\t'))
+            && let Some(last) = fields.last_mut()
+        {
+            last.extend_from_slice(line);
+            continue;
         }
         fields.push(line.to_vec());
     }
@@ -74,7 +74,7 @@ mod tests {
         assert!(s.contains("multipart/encrypted"));
         let start = s.find("-----BEGIN PGP MESSAGE").unwrap();
         let end = s.find("-----END PGP MESSAGE-----").unwrap() + 25;
-        let inner = message::decrypt(&k, s[start..end].as_bytes()).unwrap();
+        let inner = message::decrypt(&k, &s.as_bytes()[start..end]).unwrap();
         assert_eq!(inner, b"Content-Type: text/plain\r\n\r\nsecret body\r\n");
     }
 }

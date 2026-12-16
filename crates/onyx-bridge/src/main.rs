@@ -1,0 +1,229 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use clap::{Parser, Subcommand};
+use onyx_bridge::cache::Account;
+use onyx_bridge::vault::{self, AccountFile, Vault};
+use onyx_client::{Client, Session};
+
+#[derive(Parser)]
+#[command(
+    name = "onyx-bridge",
+    version,
+    about = "OnyxMail bridge: use any desktop mail client with your encrypted OnyxMail account"
+)]
+struct Cli {
+    /// Directory for account data and caches.
+    #[arg(long, env = "ONYX_BRIDGE_DIR", global = true)]
+    dir: Option<std::path::PathBuf>,
+    /// Do not use the OS keychain; keep the vault key in a file instead.
+    #[arg(long, global = true)]
+    no_keychain: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Log in to an OnyxMail account (your password is only used locally).
+    Login {
+        /// Server URL, e.g. https://mail.example.com
+        #[arg(long)]
+        server: String,
+        /// Your address, e.g. you@example.com
+        #[arg(long)]
+        user: String,
+        /// Read the password from this environment variable instead of prompting.
+        #[arg(long)]
+        password_env: Option<String>,
+    },
+    /// Remove an account from this computer.
+    Logout { user: String },
+    /// Show configured accounts and the settings for your mail client.
+    Status {
+        #[arg(long, default_value = "127.0.0.1:1143")]
+        imap: SocketAddr,
+        #[arg(long, default_value = "127.0.0.1:1025")]
+        smtp: SocketAddr,
+    },
+    /// Show (or regenerate) the password your mail client uses to talk to the bridge.
+    Password {
+        user: String,
+        #[arg(long)]
+        regenerate: bool,
+    },
+    /// Run the local IMAP and SMTP servers.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:1143")]
+        imap: SocketAddr,
+        #[arg(long, default_value = "127.0.0.1:1025")]
+        smtp: SocketAddr,
+        /// Allow listening on non-loopback addresses (mail and passwords then cross your network unencrypted!).
+        #[arg(long)]
+        allow_remote: bool,
+    },
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("ONYX_LOG")
+                .unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let _ = onyx_bridge_crypto_provider().install_default();
+    let cli = Cli::parse();
+    let vault = Arc::new(Vault::open(
+        cli.dir.clone().unwrap_or_else(vault::data_dir),
+        !cli.no_keychain,
+    )?);
+    match cli.cmd {
+        Cmd::Login {
+            server,
+            user,
+            password_env,
+        } => {
+            let password = match password_env {
+                Some(var) => std::env::var(&var).with_context(|| format!("${var} is not set"))?,
+                None => rpassword::prompt_password(format!("Password for {user}: "))?,
+            };
+            println!("Deriving keys (this takes a few seconds)...");
+            let session = Client::new(&server)
+                .login(&user, &password, "onyx-bridge")
+                .await
+                .context("login failed")?;
+            let addr = session.account.username.clone();
+            let bridge_password = match vault.load_account(&addr) {
+                Ok(a) => a.bridge_password,
+                Err(_) => vault::generate_bridge_password(),
+            };
+            vault.save_account(&AccountFile {
+                session: session.save()?,
+                bridge_password: bridge_password.clone(),
+            })?;
+            println!(
+                "\nLogged in as {addr} (key {}).",
+                session.account.fingerprint
+            );
+            print_client_settings(
+                &addr,
+                &bridge_password,
+                "127.0.0.1:1143".parse()?,
+                "127.0.0.1:1025".parse()?,
+            );
+            println!("\nStart the bridge with: onyx-bridge serve");
+        }
+        Cmd::Logout { user } => {
+            if let Ok(a) = vault.load_account(&user)
+                && let Ok(s) = Session::restore(&a.session)
+            {
+                let _ = s.logout().await;
+            }
+            vault.remove_account(&user)?;
+            println!("Removed {user} from this computer.");
+        }
+        Cmd::Status { imap, smtp } => {
+            let accounts = vault.list_accounts();
+            if accounts.is_empty() {
+                println!(
+                    "No accounts. Run: onyx-bridge login --server https://mail.example.com --user you@example.com"
+                );
+            }
+            for a in accounts {
+                match vault.load_account(&a) {
+                    Ok(f) => {
+                        println!("{} on {}", f.session.account.username, f.session.server);
+                        print_client_settings(
+                            &f.session.account.username,
+                            &f.bridge_password,
+                            imap,
+                            smtp,
+                        );
+                        println!();
+                    }
+                    Err(e) => println!("{a}: {e}"),
+                }
+            }
+            println!("Data directory: {}", vault.dir().display());
+        }
+        Cmd::Password { user, regenerate } => {
+            let mut f = vault.load_account(&user)?;
+            if regenerate {
+                f.bridge_password = vault::generate_bridge_password();
+                vault.save_account(&f)?;
+            }
+            println!("{}", f.bridge_password);
+        }
+        Cmd::Serve {
+            imap,
+            smtp,
+            allow_remote,
+        } => {
+            if !allow_remote && !(imap.ip().is_loopback() && smtp.ip().is_loopback()) {
+                bail!("refusing to listen on a non-loopback address without --allow-remote");
+            }
+            let names = vault.list_accounts();
+            if names.is_empty() {
+                bail!("no accounts; run `onyx-bridge login` first");
+            }
+            let mut accounts = Vec::new();
+            for n in names {
+                let f = vault.load_account(&n)?;
+                let session = Session::restore(&f.session)?;
+                accounts.push(Account::new(session, f.bridge_password, vault.clone()));
+            }
+            for a in &accounts {
+                match a.sync().await {
+                    Ok(()) => tracing::info!(account = a.address(), "synchronised"),
+                    Err(e) if e.is_unauthorized() => bail!(
+                        "{}: session expired; run `onyx-bridge login` again",
+                        a.address()
+                    ),
+                    Err(e) => tracing::warn!(
+                        account = a.address(),
+                        "initial sync failed (will retry): {e}"
+                    ),
+                }
+                tokio::spawn(a.clone().run_sync_loop());
+            }
+            let accounts = Arc::new(accounts);
+            let il = tokio::net::TcpListener::bind(imap)
+                .await
+                .with_context(|| format!("binding IMAP {imap}"))?;
+            let sl = tokio::net::TcpListener::bind(smtp)
+                .await
+                .with_context(|| format!("binding SMTP {smtp}"))?;
+            tracing::info!("IMAP on {imap}, SMTP on {smtp}");
+            tokio::spawn(onyx_bridge::imap::run(il, accounts.clone()));
+            tokio::spawn(onyx_bridge::smtp::run(sl, accounts.clone()));
+            tokio::signal::ctrl_c().await?;
+            for a in accounts.iter() {
+                a.save_snapshot().await;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(deprecated)]
+fn onyx_bridge_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
+fn print_client_settings(user: &str, pass: &str, imap: SocketAddr, smtp: SocketAddr) {
+    println!("Mail client settings:");
+    println!(
+        "  IMAP server: {}  port {}  security: none  (local only)",
+        imap.ip(),
+        imap.port()
+    );
+    println!(
+        "  SMTP server: {}  port {}  security: none  (local only)",
+        smtp.ip(),
+        smtp.port()
+    );
+    println!("  Username:    {user}");
+    println!("  Password:    {pass}   (bridge password, not your account password)");
+}

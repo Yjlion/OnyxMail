@@ -13,15 +13,17 @@ pub struct Events {
 impl Events {
     pub fn subscribe(&self, user_id: i64) -> broadcast::Receiver<i64> {
         let mut map = self.channels.lock().unwrap();
-        map.entry(user_id).or_insert_with(|| broadcast::channel(16).0).subscribe()
+        map.entry(user_id)
+            .or_insert_with(|| broadcast::channel(16).0)
+            .subscribe()
     }
 
     pub fn notify(&self, user_id: i64, modseq: i64) {
         let mut map = self.channels.lock().unwrap();
-        if let Some(tx) = map.get(&user_id) {
-            if tx.send(modseq).is_err() {
-                map.remove(&user_id);
-            }
+        if let Some(tx) = map.get(&user_id)
+            && tx.send(modseq).is_err()
+        {
+            map.remove(&user_id);
         }
     }
 }
