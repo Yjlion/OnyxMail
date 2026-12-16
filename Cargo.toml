@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/onyx-proto", "crates/onyx-crypto", "crates/onyx-smtpd", "crates/onyx-client", "crates/onyx-server", "crates/onyx-bridge", "crates/onyx-web"]
+members = ["crates/onyx-proto", "crates/onyx-crypto", "crates/onyx-smtpd", "crates/onyx-client", "crates/onyx-server", "crates/onyx-bridge", "crates/onyx-web", "tools/sitegen"]
 
 [workspace.package]
 version = "0.1.0"

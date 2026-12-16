@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OnyxMail: self-hosted encrypted email</title>
+<meta name="description" content="OnyxMail is a self-hosted, end-to-end encrypted mail server written in Rust. Your mail is stored encrypted with your own key and decrypted only on your device. Runs on a Raspberry Pi.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="index.html"><img src="icon.svg" alt="" width="28" height="28"> OnyxMail</a>
+  <nav>
+    <a href="#features">Features</a>
+    <a href="#security">Security</a>
+    <a href="docs/index.html">Docs</a>
+    <a href="https://github.com/Yjlion/OnyxMail">GitHub</a>
+  </nav>
+</header>
+
+<section class="hero">
+  <div class="hero-text">
+    <p class="eyebrow">Open source · Rust · AGPL-3.0</p>
+    <h1>Your email, encrypted with <em>your</em> key, on <em>your</em> server.</h1>
+    <p class="lead">OnyxMail is a self-hosted mail server in the spirit of ProtonMail. Every message is stored encrypted with its owner's OpenPGP key and decrypted only in their browser or on their computer. It is small enough to run on a Raspberry Pi.</p>
+    <div class="cta">
+      <a class="button primary" href="docs/installation.html">Get started</a>
+      <a class="button" href="https://github.com/Yjlion/OnyxMail/releases">Download</a>
+    </div>
+    <p class="fineprint">.deb for amd64 · arm64 · armhf, static binaries and a Docker image.</p>
+  </div>
+  <figure class="hero-shot">
+    <img src="screenshots/inbox.png" alt="The OnyxMail web client showing an inbox" width="1440" height="900">
+  </figure>
+</section>
+
+<section id="features" class="band">
+  <h2>Everything a small mail server needs, and privacy built in</h2>
+  <div class="grid">
+    <article><h3>🔐 Zero-access storage</h3><p>Incoming mail is encrypted to the recipient's public key the moment it arrives. Only ciphertext reaches the disk, including subjects and senders.</p></article>
+    <article><h3>🧩 Rust + WebAssembly client</h3><p>Your password is stretched with Argon2id and your key unlocked <strong>in the browser</strong>. The server never sees either.</p></article>
+    <article><h3>✉️ End-to-end between users</h3><p>Mail between users is encrypted by the sender's client. External contacts with a published key get PGP/MIME automatically.</p></article>
+    <article><h3>🛡️ Tracker-proof reading</h3><p>HTML mail renders in a script-less sandbox, and remote images and pixels are blocked, so senders can't tell when you read.</p></article>
+    <article><h3>🖥️ Any desktop client</h3><p><code>onyx-bridge</code> serves IMAP and SMTP on localhost and decrypts on your machine. Thunderbird, Apple Mail and mutt just work, with IDLE push.</p></article>
+    <article><h3>🔑 Automatic HTTPS</h3><p>Built-in Let's Encrypt: certificates are issued and renewed by themselves and applied live to HTTPS and SMTP STARTTLS.</p></article>
+    <article><h3>🧭 Admin portal</h3><p>Invite users with one-time links, disable or reset accounts, watch the outbound queue, check certificate expiry, and copy your DNS records.</p></article>
+    <article><h3>📮 A real MTA</h3><p>SPF, DKIM and DMARC checks, DKIM signing (RSA + Ed25519), direct delivery or a relay, retries and bounces, DNSBL, rate limits, and LMTP for Postfix or Exim.</p></article>
+    <article><h3>🍓 Tiny footprint</h3><p>One binary, one data directory, SQLite. It idles at a few tens of MB of RAM on x86-64, ARM64 and ARMv7.</p></article>
+  </div>
+</section>
+
+<section class="band alt">
+  <h2>How your mail is protected</h2>
+  <ol class="steps">
+    <li><span>1</span><div><h3>Keys are made on your device</h3><p>At signup your browser generates an OpenPGP key pair and seals the private key with a key derived from your password (Argon2id → HKDF → XChaCha20-Poly1305). Only the sealed copy is uploaded.</p></div></li>
+    <li><span>2</span><div><h3>Mail is encrypted on arrival</h3><p>When a message arrives, the server checks its authenticity, then encrypts the message and its summary to your public key before writing anything to disk.</p></div></li>
+    <li><span>3</span><div><h3>Only you can decrypt</h3><p>The web client or the bridge downloads ciphertext and decrypts it locally. Your password and unlocked key never leave your device.</p></div></li>
+  </ol>
+</section>
+
+<section class="band">
+  <h2>Take a look</h2>
+  <div class="gallery">
+    <figure><img src="screenshots/compose-e2e.png" alt="Composer showing an end-to-end encrypted recipient" loading="lazy"><figcaption>The composer shows how each recipient will be reached.</figcaption></figure>
+    <figure><img src="screenshots/reader-html.png" alt="HTML newsletter with remote images blocked" loading="lazy"><figcaption>HTML mail is sandboxed and remote images are blocked.</figcaption></figure>
+    <figure><img src="screenshots/admin-users.png" alt="Admin portal user management" loading="lazy"><figcaption>Invite users with one-time signup links.</figcaption></figure>
+    <figure><img src="screenshots/admin-overview.png" alt="Admin portal overview" loading="lazy"><figcaption>Server status at a glance.</figcaption></figure>
+    <figure><img src="screenshots/inbox-dark.png" alt="Dark mode" loading="lazy"><figcaption>Follows your system's dark mode.</figcaption></figure>
+    <figure class="phones"><img src="screenshots/mobile-inbox.png" alt="Phone inbox" loading="lazy"><img src="screenshots/mobile-reader.png" alt="Phone reader" loading="lazy"><figcaption>Works on phones.</figcaption></figure>
+  </div>
+</section>
+
+<section id="security" class="band alt">
+  <h2>Honest about the limits</h2>
+  <div class="two">
+    <div>
+      <h3>The server cannot read</h3>
+      <ul class="checks">
+        <li>stored mail, drafts and sent mail</li>
+        <li>subjects, senders and previews in your lists</li>
+        <li>mail between users of the server</li>
+        <li>mail to recipients who publish a key</li>
+        <li>your password or private key</li>
+      </ul>
+    </div>
+    <div>
+      <h3>Know before you trust it</h3>
+      <ul class="crosses">
+        <li>Mail from outside arrives in plaintext over SMTP and is encrypted on arrival. A malicious operator could capture it first, as with ProtonMail.</li>
+        <li>A malicious operator could serve a tampered web client. The bridge is a local binary and avoids this.</li>
+        <li>No password recovery: a forgotten password means lost mail.</li>
+        <li>Metadata (who, when, size) is visible to the server.</li>
+        <li>Young software that has not been audited yet.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="center"><a href="docs/security.html">Read the full security model →</a></p>
+</section>
+
+<section class="band">
+  <h2>Up and running in five commands</h2>
+  <pre class="install"><code><span class="c"># Debian, Ubuntu or Raspberry Pi OS: package from the releases page</span>
+sudo apt install ./onyxmail_0.1.0-1_arm64.deb
+sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
+<span class="c"># publish the printed DNS records, then:</span>
+sudo systemctl enable --now onyxmail
+sudo -u onyxmail onyx-server user add you@example.com --admin</code></pre>
+  <p class="center">You need a public IP with ports 25, 80 and 443 open, and a domain you control.<br>
+  <a href="docs/installation.html">Installation guide</a> · <a href="docs/dns.html">DNS records</a> · <a href="docs/bridge.html">Desktop clients</a></p>
+</section>
+
+<footer>
+  <p><img src="icon.svg" alt="" width="20" height="20"> OnyxMail · AGPL-3.0-or-later · <a href="https://github.com/Yjlion/OnyxMail">Source on GitHub</a> · <a href="docs/index.html">Documentation</a></p>
+</footer>
+</body>
+</html>

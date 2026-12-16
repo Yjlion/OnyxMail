@@ -28,7 +28,7 @@ Requirements:
 
 If issuance fails (port 80 closed, DNS not yet propagated...), the server logs the reason and retries after 5 minutes. The wait grows up to 6 hours, which stays well inside Let's Encrypt's rate limits. **Administration → Overview** shows the current certificate, its expiry date and whether issuance is still pending.
 
-Options (see [configuration](configuration.md#acme)):
+Options (see [configuration](configuration.md#acme-automatic-certificates)):
 
 | Key | Meaning |
 |---|---|
