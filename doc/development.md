@@ -58,7 +58,8 @@ The end-to-end tests start real listeners on random ports:
   - external delivery through a mock relay with DKIM verification;
   - bounces, password change;
   - LMTP hand-over;
-  - the admin API.
+  - the admin API;
+  - two-factor sign-in (TOTP, replay, recovery codes) and preferences.
 - `onyx-bridge/tests/bridge_e2e.rs`: IMAP (including IDLE push) and SMTP submission against a real server.
 - ACME is unit-tested. It was also exercised against [Pebble](https://github.com/letsencrypt/pebble): run Pebble with `docker run --network host ghcr.io/letsencrypt/pebble`, then set `[acme] directory = "https://localhost:14000/dir"`, `ca_root` to Pebble's `pebble.minica.pem`, and `redirect_listen = "0.0.0.0:5002"`.
 
@@ -72,6 +73,8 @@ The end-to-end tests start real listeners on random ports:
 4. An end-to-end message between the two users.
 5. An external message landing in the queue.
 6. Sign out and in, dark mode, and a phone layout.
+7. Two-factor enrolment, sign-in with a code and with a recovery code.
+8. Hebrew (right to left) with a dark theme and accent, and an HTML reply.
 
 It asserts that remote images in HTML mail never reach a (reachable) tracking server. The screenshots in `screenshot/` come from this run.
 

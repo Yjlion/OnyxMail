@@ -12,10 +12,15 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | POST | `/auth/prelogin` | `{username}` → salt and KDF parameters. Unknown users get a deterministic fake salt. |
 | GET | `/auth/invite/{token}` | Address and parameters for a signup link. |
 | POST | `/auth/signup` | Invite token, auth key, public key, sealed private key → session. |
-| POST | `/auth/login` | Username and auth key → session token, sealed private key, account. |
+| POST | `/auth/login` | Username and auth key → session token, sealed private key, account. With two-factor authentication on, also `totp` or `recovery_code`; without one the answer is `401 {"error":"totp_required"}`, and a wrong one gives `totp_invalid`. |
+| POST | `/auth/totp/setup` | Start enrolment: `{secret, uri}` (base32 secret and `otpauth://` URI). |
+| POST | `/auth/totp/enable` | `{code}` from the app → turns 2FA on and returns 10 recovery codes. |
+| POST | `/auth/totp/disable` | `{code}` (TOTP or recovery code) → turns 2FA off. |
+| POST | `/auth/recovery-codes` | `{code}` → replaces the recovery codes. |
 | POST | `/auth/logout` | Revoke the current session. |
 | POST | `/auth/password` | Current auth key, new salt/auth key/sealed key. Revokes other sessions. |
-| GET | `/account` | The signed-in account (addresses, fingerprint, admin flag). |
+| GET | `/account` | The signed-in account (addresses, fingerprint, admin flag, preferences, 2FA state). |
+| PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`. |
 | GET/POST | `/aliases` | List / add an alias. |
 | DELETE | `/aliases/{address}` | Remove an alias. |
 | GET | `/keys/lookup?email=` | How to reach a recipient: local key, WKD key, or none. |
@@ -42,7 +47,7 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/admin/overview` | Counts, storage, queue length, TLS status, listeners. |
 | GET | `/admin/dns` | DNS records to publish. |
 | GET/POST | `/admin/users` | List users / create one (`{address, is_admin, days}` → signup link). |
-| POST | `/admin/users/{id}/{action}` | `disable`, `enable`, `reset` (returns a new link) or `invite` (new link for a pending user). |
+| POST | `/admin/users/{id}/{action}` | `disable`, `enable`, `reset-2fa`, `reset` (returns a new link) or `invite` (new link for a pending user). |
 | DELETE | `/admin/users/{id}` | Delete a user and their mail. |
 | GET | `/admin/queue` | Outbound queue. |
 | POST | `/admin/queue/retry` | Retry everything now. |

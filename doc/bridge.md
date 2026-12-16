@@ -30,7 +30,7 @@ Run `serve` at login (systemd user unit, launchd, Task Scheduler...). `onyx-brid
 
 | Command | Effect |
 |---|---|
-| `login --server URL --user ADDR [--password-env VAR]` | Add an account. Several accounts can be served at once. |
+| `login --server URL --user ADDR [--password-env VAR] [--totp CODE]` | Add an account. Several accounts can be served at once. With two-factor authentication on, it asks for a code (or pass `--totp`; a recovery code also works). |
 | `logout ADDR` | Remove an account and its local cache. |
 | `status` | Accounts and client settings. |
 | `password ADDR [--regenerate]` | Show or replace the bridge password. |

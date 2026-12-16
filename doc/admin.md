@@ -11,7 +11,7 @@ Sign in as an administrator and choose **Administration** in the sidebar.
 | Tab | What you can do |
 |---|---|
 | **Overview** | Active users, stored messages, encrypted storage, outbound queue length, uptime. TLS certificate source and expiry (warns when fewer than 14 days are left or Let's Encrypt is still pending), listeners, relay, DKIM selector. |
-| **Users** | Create users (one-time signup link with a *Copy* button), list them with state, message count, storage and aliases. Disable or enable an account, issue a *new link* to someone who has not signed up yet, *reset* an account, or delete it. |
+| **Users** | Create users (one-time signup link with a *Copy* button), list them with state, message count, storage and aliases. Disable or enable an account, issue a *new link* to someone who has not signed up yet, *reset* an account, turn off its two-factor authentication (*Reset 2FA*), or delete it. |
 | **Outbound queue** | Messages to other servers that are not delivered yet, with attempts, next try and the last error. *Retry all now* or *Drop* a message. |
 | **DNS records** | Every record to publish, with a *Copy* button per value. |
 
@@ -42,6 +42,7 @@ All commands take `-c/--config <file>` (default `/etc/onyxmail/onyx.toml`). Run 
 | `onyx-server user list` | Users with state (`active`, `invited`, `disabled`) and message counts. |
 | `onyx-server user disable ADDR` / `enable ADDR` | Block or allow login and mail delivery. Disabling signs the user out everywhere. Mail to a disabled user is rejected. |
 | `onyx-server user reset ADDR --yes` | Forgotten password: delete the user's keys **and all their mail**, then print a new signup link. |
+| `onyx-server user reset-2fa ADDR` | Turn off two-factor authentication for a user who lost their phone and recovery codes. Mail and password are unchanged. Verify who is asking first. |
 | `onyx-server user delete ADDR --yes` | Delete the user and all their mail. |
 | `onyx-server queue list` | Show queued outbound mail. |
 | `onyx-server queue retry` | Retry every queued message now. |
