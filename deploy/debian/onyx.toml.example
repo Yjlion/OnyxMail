@@ -1,0 +1,52 @@
+# OnyxMail server configuration
+
+# Public host name of this server. Point the MX record of your domain(s) here.
+hostname = "mail.example.com"
+
+# Mail domains served by this instance. The first is the primary domain.
+domains = ["example.com"]
+
+# Database, encrypted message blobs and keys live here. Back it up!
+data_dir = "/var/lib/onyxmail"
+
+[http]
+# Web client + API. Use "127.0.0.1:8080" and tls = false behind a reverse proxy.
+listen = "0.0.0.0:443"
+tls = true
+# redirect_listen = "0.0.0.0:80"
+
+# Automatic certificates from Let's Encrypt (HTTP-01 on port 80).
+# The certificate covers the hostname and is renewed 30 days before expiry.
+[acme]
+# email = "admin@example.com"
+# staging = true        # try the staging CA first to avoid rate limits
+
+# Or use certificate files managed elsewhere (remove [acme] above):
+# [tls]
+# cert = "/etc/letsencrypt/live/mail.example.com/fullchain.pem"
+# key = "/etc/letsencrypt/live/mail.example.com/privkey.pem"
+
+[smtp]
+listen = "0.0.0.0:25"
+verify_auth = true
+# dnsbl = ["zen.spamhaus.org"]
+# require_tls_outbound = false
+
+# Accept mail handed over by a local MTA (Postfix, Exim...) over LMTP.
+# [lmtp]
+# listen = "127.0.0.1:24"
+
+# Uncomment when your network blocks outbound port 25.
+# [relay]
+# host = "smtp.example-relay.com"
+# port = 587
+# username = "user"
+# password = "secret"
+# security = "starttls"   # or "implicit" for port 465
+
+[dkim]
+selector = "onyx"
+
+[limits]
+max_message_size = 26214400
+send_per_hour = 200

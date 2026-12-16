@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! getent passwd onyxmail >/dev/null; then
+        adduser --system --group --home /var/lib/onyxmail --no-create-home \
+            --shell /usr/sbin/nologin --gecos "OnyxMail server" onyxmail >/dev/null
+    fi
+    install -d -o onyxmail -g onyxmail -m 0750 /var/lib/onyxmail
+    install -d -o onyxmail -g onyxmail -m 0750 /etc/onyxmail
+    if [ -z "$2" ] && [ ! -e /etc/onyxmail/onyx.toml ]; then
+        echo "OnyxMail installed. Next steps:"
+        echo "  sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com"
+        echo "  sudo systemctl enable --now onyxmail"
+        echo "  sudo -u onyxmail onyx-server user add you@example.com --admin"
+        echo "Documentation: https://yjlion.github.io/OnyxMail/docs/"
+    fi
+fi
+
+#DEBHELPER#

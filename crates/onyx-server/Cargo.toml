@@ -57,3 +57,31 @@ rand = "0.8"
 tempfile = "3"
 onyx-client.workspace = true
 mail-send = { version = "0.7", default-features = false, features = ["ring", "tls12"] }
+
+# Debian package (cargo deb -p onyx-server). The release workflow builds it
+# for amd64, arm64 and armhf from the static musl binaries.
+[package.metadata.deb]
+name = "onyxmail"
+maintainer = "OnyxMail contributors <https://github.com/Yjlion/OnyxMail>"
+copyright = "OnyxMail contributors"
+license-file = ["../../LICENSE", "0"]
+section = "mail"
+priority = "optional"
+depends = "adduser, ca-certificates"
+recommends = ""
+extended-description = """\
+Self-hosted mail server that stores every message encrypted with its \
+owner's OpenPGP key. Includes the web client (Rust/WebAssembly), SMTP MX \
+with SPF/DKIM/DMARC, DKIM signing, outbound queue, built-in Let's Encrypt, \
+LMTP, an admin portal, and onyx-bridge (local IMAP/SMTP for desktop mail \
+clients)."""
+maintainer-scripts = "../../deploy/debian/"
+systemd-units = { unit-name = "onyxmail", enable = false, start = false, restart-after-upgrade = true }
+assets = [
+    ["target/release/onyx-server", "usr/bin/", "755"],
+    ["target/release/onyx-bridge", "usr/bin/", "755"],
+    ["../../deploy/debian/onyx.toml.example", "etc/onyxmail/onyx.toml.example", "644"],
+    ["../../README.md", "usr/share/doc/onyxmail/README.md", "644"],
+    ["../../doc/*.md", "usr/share/doc/onyxmail/doc/", "644"],
+]
+conf-files = ["/etc/onyxmail/onyx.toml.example"]

@@ -1,0 +1,53 @@
+# systemd unit for the OnyxMail server, installed by the onyxmail .deb.
+#
+#   sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
+#   sudo systemctl enable --now onyxmail
+#
+# With [acme] (the default) certificates live in /var/lib/onyxmail/acme.
+[Unit]
+Description=OnyxMail encrypted mail server
+Documentation=https://github.com/Yjlion/OnyxMail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=onyxmail
+Group=onyxmail
+Environment=ONYX_CONFIG=/etc/onyxmail/onyx.toml
+Environment=ONYX_LOG=info
+ExecStart=/usr/bin/onyx-server serve
+Restart=on-failure
+RestartSec=5
+
+# Ports 25, 80 and 443 without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+ReadWritePaths=/var/lib/onyxmail
+ReadOnlyPaths=/etc/onyxmail -/etc/letsencrypt
+
+[Install]
+WantedBy=multi-user.target

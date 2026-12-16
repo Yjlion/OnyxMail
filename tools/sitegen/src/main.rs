@@ -110,7 +110,10 @@ pub fn render(markdown: &str) -> String {
                 id,
             }),
             Event::Html(h) | Event::InlineHtml(h) if h.contains("src=\"../screenshot/") => {
-                Event::Html(h.replace("src=\"../screenshot/", "src=\"../screenshots/").into())
+                Event::Html(
+                    h.replace("src=\"../screenshot/", "src=\"../screenshots/")
+                        .into(),
+                )
             }
             e => e,
         };
@@ -179,11 +182,19 @@ fn page(doc: &Doc, docs: &[Doc]) -> String {
     let mut nav = String::new();
     for d in docs {
         let href = rewrite_link(&format!("{}.md", d.stem));
-        let label = if d.stem == "README" { "Overview" } else { &d.title };
+        let label = if d.stem == "README" {
+            "Overview"
+        } else {
+            &d.title
+        };
         let _ = writeln!(
             nav,
             "<a href=\"{href}\"{}>{}</a>",
-            if d.stem == doc.stem { " class=\"active\"" } else { "" },
+            if d.stem == doc.stem {
+                " class=\"active\""
+            } else {
+                ""
+            },
             escape(label)
         );
     }
@@ -253,7 +264,11 @@ fn main() -> Result<()> {
     }
     // GitHub Pages: serve files as-is.
     std::fs::write(out.join(".nojekyll"), "")?;
-    println!("site written to {} ({} doc pages)", out.display(), docs.len());
+    println!(
+        "site written to {} ({} doc pages)",
+        out.display(),
+        docs.len()
+    );
     Ok(())
 }
 
@@ -263,16 +278,25 @@ mod tests {
 
     #[test]
     fn links_and_anchors() {
-        assert_eq!(rewrite_link("configuration.md#acme"), "configuration.html#acme");
+        assert_eq!(
+            rewrite_link("configuration.md#acme"),
+            "configuration.html#acme"
+        );
         assert_eq!(rewrite_link("README.md"), "index.html");
-        assert_eq!(rewrite_link("../screenshot/inbox.png"), "../screenshots/inbox.png");
+        assert_eq!(
+            rewrite_link("../screenshot/inbox.png"),
+            "../screenshots/inbox.png"
+        );
         assert_eq!(
             rewrite_link("../crates/onyx-proto/src/lib.rs"),
             "https://github.com/Yjlion/OnyxMail/blob/main/crates/onyx-proto/src/lib.rs"
         );
         assert_eq!(rewrite_link("https://x.test/a.md"), "https://x.test/a.md");
         assert_eq!(slug("TLS and Let's Encrypt"), "tls-and-lets-encrypt");
-        assert_eq!(slug("`[acme]`: automatic certificates"), "acme-automatic-certificates");
+        assert_eq!(
+            slug("`[acme]`: automatic certificates"),
+            "acme-automatic-certificates"
+        );
         let h = render("## Adding users\n\nSee [dns](dns.md).\n\n|a|b|\n|-|-|\n|1|2|\n");
         assert!(h.contains("<h2 id=\"adding-users\">"), "{h}");
         assert!(h.contains("href=\"dns.html\""));

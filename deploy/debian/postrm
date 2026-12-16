@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+# Mail data in /var/lib/onyxmail is never removed automatically, not even on
+# purge: delete it yourself once you are sure you no longer need it.
+if [ "$1" = "purge" ]; then
+    rm -f /etc/onyxmail/onyx.toml.example
+fi
+
+#DEBHELPER#

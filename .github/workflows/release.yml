@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: write
+
+jobs:
+  web:
+    name: Web client (wasm32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - id: wb
+        run: echo "version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ steps.wb.outputs.version }}
+      - run: crates/onyx-web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: crates/onyx-web/dist
+
+  build:
+    name: ${{ matrix.target }}
+    needs: web
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, deb: amd64 }
+          - { target: aarch64-unknown-linux-musl, deb: arm64 }
+          - { target: armv7-unknown-linux-musleabihf, deb: armhf }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: crates/onyx-web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cross,cargo-deb
+      - name: Build server and bridge
+        run: cross build --release --locked --target ${{ matrix.target }} -p onyx-server -p onyx-bridge
+      - name: Package
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME}"
+          [[ "$VERSION" == v* ]] || VERSION="dev-${GITHUB_SHA::8}"
+          mkdir -p out pkg
+          cp target/${{ matrix.target }}/release/onyx-server target/${{ matrix.target }}/release/onyx-bridge pkg/
+          cp README.md LICENSE deploy/onyxmail.service pkg/
+          tar -C pkg -czf "out/onyxmail-${VERSION}-${{ matrix.target }}.tar.gz" .
+          cargo deb -p onyx-server --no-build --no-strip --target ${{ matrix.target }} --output out/
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: out/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: out
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          files: out/*
+          generate_release_notes: true
+          body: |
+            ## Install
+
+            **Debian / Ubuntu / Raspberry Pi OS**: download the `.deb` for your architecture (`amd64`, `arm64` for 64-bit Pi OS, `armhf` for 32-bit), then:
+
+            ```sh
+            sudo apt install ./onyxmail_*.deb
+            sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
+            sudo systemctl enable --now onyxmail
+            ```
+
+            **Other Linux**: the `.tar.gz` archives contain static `onyx-server` and `onyx-bridge` binaries.
+
+            See the [installation guide](https://yjlion.github.io/OnyxMail/docs/installation.html).
