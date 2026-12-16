@@ -1,0 +1,299 @@
+//! Administration shared by the `onyx-server user|queue|dns` commands and the
+//! admin API. Nothing here can read mail: it manages accounts and the queue.
+
+use anyhow::{Context, bail};
+use onyx_proto::{AdminUser, DnsRecord, InviteResponse, QueueItem};
+use sqlx::SqlitePool;
+
+use crate::config::Config;
+use crate::dkim::DkimKeys;
+use crate::store;
+use crate::util::{new_token, normalize_address, now, sha256_hex};
+
+pub const DEFAULT_INVITE_DAYS: i64 = 7;
+
+/// DNS records the operator should publish.
+pub fn dns_records(cfg: &Config) -> anyhow::Result<Vec<DnsRecord>> {
+    let rec = |name: &str, rtype: &str, value: String, note: Option<&str>| DnsRecord {
+        name: name.to_string(),
+        rtype: rtype.to_string(),
+        value,
+        note: note.map(str::to_string),
+    };
+    let mut out = vec![rec(
+        &cfg.hostname,
+        "A",
+        "<server-ip>".into(),
+        Some("this server's public IPv4 address; also set its reverse DNS (PTR) to the hostname"),
+    )];
+    let keys = if cfg.dkim.enabled {
+        Some(DkimKeys::load(&cfg.dkim_dir(), &cfg.dkim.selector)?)
+    } else {
+        None
+    };
+    for d in &cfg.domains {
+        out.push(rec(d, "MX", format!("10 {}.", cfg.hostname), None));
+        let spf = if cfg.relay.is_some() {
+            "v=spf1 mx include:<your-relay> -all"
+        } else {
+            "v=spf1 mx -all"
+        };
+        out.push(rec(d, "TXT", spf.into(), None));
+        out.push(rec(
+            &format!("_dmarc.{d}"),
+            "TXT",
+            "v=DMARC1; p=quarantine; adkim=s; aspf=s".into(),
+            None,
+        ));
+        if let Some(k) = &keys {
+            for (name, value) in k.dns_records(d)? {
+                out.push(rec(&name, "TXT", value, Some("DKIM public key")));
+            }
+        }
+        out.push(rec(
+            &format!("openpgpkey.{d}"),
+            "CNAME",
+            format!("{}.", cfg.hostname),
+            Some("optional: lets other mail clients discover your users' OpenPGP keys (WKD)"),
+        ));
+    }
+    Ok(out)
+}
+
+pub fn signup_url(cfg: &Config, token: &str) -> String {
+    let scheme = if cfg.http.tls || cfg.http.trust_proxy || cfg.acme.is_some() {
+        "https"
+    } else {
+        "http"
+    };
+    format!("{scheme}://{}/#/signup/{token}", cfg.hostname)
+}
+
+/// Replace any pending invite for `user_id` with a fresh one.
+pub async fn issue_invite(
+    pool: &SqlitePool,
+    cfg: &Config,
+    user_id: i64,
+    address: &str,
+    days: i64,
+) -> anyhow::Result<InviteResponse> {
+    let days = days.clamp(1, 90);
+    let token = new_token();
+    let expires_at = now() + days * 86400;
+    sqlx::query("DELETE FROM invites WHERE user_id = ?")
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    sqlx::query("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+        .bind(sha256_hex(token.as_bytes()))
+        .bind(user_id)
+        .bind(expires_at)
+        .execute(pool)
+        .await?;
+    Ok(InviteResponse {
+        address: address.to_string(),
+        url: signup_url(cfg, &token),
+        expires_at,
+    })
+}
+
+/// Create a user and return their one-time signup link.
+pub async fn add_user(
+    pool: &SqlitePool,
+    cfg: &Config,
+    address: &str,
+    is_admin: bool,
+    days: i64,
+) -> anyhow::Result<InviteResponse> {
+    let address = normalize_address(address);
+    if !onyx_smtpd::valid_address(&address) {
+        bail!("invalid address");
+    }
+    let domain = address.rsplit_once('@').unwrap().1;
+    if !cfg.is_local_domain(domain) {
+        bail!(
+            "{domain} is not one of the configured domains ({})",
+            cfg.domains.join(", ")
+        );
+    }
+    if store::user_by_address(pool, &address).await?.is_some() {
+        bail!("{address} already exists (as a user or an alias)");
+    }
+    let id = store::create_user(pool, &address, is_admin).await?;
+    issue_invite(pool, cfg, id, &address, days).await
+}
+
+pub async fn find_user(pool: &SqlitePool, address: &str) -> anyhow::Result<store::User> {
+    store::user_by_name(pool, address)
+        .await?
+        .with_context(|| format!("no such user: {address}"))
+}
+
+pub async fn user_by_id(pool: &SqlitePool, id: i64) -> anyhow::Result<store::User> {
+    store::user_by_id(pool, id)
+        .await?
+        .with_context(|| format!("no such user: #{id}"))
+}
+
+pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
+    type Row = (i64, String, Option<String>, bool, bool, bool, i64, i64, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.public_key IS NOT NULL,
+                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at
+         FROM users u LEFT JOIN messages m ON m.user_id = u.id
+         GROUP BY u.id ORDER BY u.username",
+    )
+    .fetch_all(pool)
+    .await?;
+    let aliases: Vec<(i64, String)> =
+        sqlx::query_as("SELECT user_id, address FROM aliases ORDER BY address")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, address, display_name, is_admin, disabled, has_key, messages, bytes, created)| {
+                AdminUser {
+                    id,
+                    address,
+                    display_name,
+                    is_admin,
+                    state: if disabled {
+                        "disabled"
+                    } else if !has_key {
+                        "invited"
+                    } else {
+                        "active"
+                    }
+                    .into(),
+                    messages,
+                    storage_bytes: bytes,
+                    aliases: aliases
+                        .iter()
+                        .filter(|(u, _)| *u == id)
+                        .map(|(_, a)| a.clone())
+                        .collect(),
+                    created_at: created,
+                }
+            },
+        )
+        .collect())
+}
+
+/// Disable (logging the user out everywhere and refusing their mail) or re-enable.
+pub async fn set_disabled(pool: &SqlitePool, user_id: i64, disabled: bool) -> anyhow::Result<()> {
+    sqlx::query("UPDATE users SET disabled = ? WHERE id = ?")
+        .bind(disabled)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    if disabled {
+        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Wipe a user's keys and mail (nobody can decrypt it without their password)
+/// and return a new signup link.
+pub async fn reset_user(
+    pool: &SqlitePool,
+    cfg: &Config,
+    user_id: i64,
+) -> anyhow::Result<InviteResponse> {
+    let u = user_by_id(pool, user_id).await?;
+    let mut tx = pool.begin().await?;
+    sqlx::query("DELETE FROM messages WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE users SET salt = NULL, auth_hash = NULL, public_key = NULL, fingerprint = NULL, locked_key = NULL, tombstone_floor = modseq + 1, modseq = modseq + 1 WHERE id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    gc_orphan_blobs(cfg, pool).await?;
+    issue_invite(pool, cfg, u.id, &u.username, DEFAULT_INVITE_DAYS).await
+}
+
+/// Permanently delete a user and their mail. Returns the removed blob count.
+pub async fn delete_user(pool: &SqlitePool, cfg: &Config, user_id: i64) -> anyhow::Result<usize> {
+    sqlx::query("DELETE FROM users WHERE id = ?")
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    gc_orphan_blobs(cfg, pool).await
+}
+
+/// Remove blob files no message references any more.
+pub async fn gc_orphan_blobs(cfg: &Config, pool: &SqlitePool) -> anyhow::Result<usize> {
+    let live: std::collections::HashSet<String> =
+        sqlx::query_scalar("SELECT DISTINCT blob_hash FROM messages")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+    let mut removed = 0;
+    let Ok(dirs) = std::fs::read_dir(cfg.blob_dir()) else {
+        return Ok(0);
+    };
+    for d in dirs.flatten() {
+        let Ok(files) = std::fs::read_dir(d.path()) else {
+            continue;
+        };
+        for f in files.flatten() {
+            let name = f.file_name().to_string_lossy().to_string();
+            if !live.contains(&name) && std::fs::remove_file(f.path()).is_ok() {
+                removed += 1;
+            }
+        }
+    }
+    Ok(removed)
+}
+
+pub async fn queue_list(pool: &SqlitePool) -> anyhow::Result<Vec<QueueItem>> {
+    type Row = (i64, String, String, i64, i64, Option<String>, i64);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, mail_from, rcpts, attempts, next_attempt, last_error, created_at FROM outbound ORDER BY id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, from, rcpts, attempts, next_attempt, last_error, created_at)| QueueItem {
+                id,
+                from,
+                rcpts: serde_json::from_str(&rcpts).unwrap_or_else(|_| vec![rcpts]),
+                attempts,
+                next_attempt,
+                last_error,
+                created_at,
+            },
+        )
+        .collect())
+}
+
+/// Make every queued message due now. Returns how many.
+pub async fn queue_retry(pool: &SqlitePool) -> anyhow::Result<u64> {
+    Ok(sqlx::query("UPDATE outbound SET next_attempt = 0")
+        .execute(pool)
+        .await?
+        .rows_affected())
+}
+
+/// Drop a queued message without bouncing it. Returns whether it existed.
+pub async fn queue_delete(pool: &SqlitePool, id: i64) -> anyhow::Result<bool> {
+    Ok(sqlx::query("DELETE FROM outbound WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?
+        .rows_affected()
+        > 0)
+}

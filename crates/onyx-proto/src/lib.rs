@@ -365,3 +365,90 @@ mod tests {
         assert!(serde_json::to_string(&p).unwrap().contains("\"aGk=\""));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Admin API (`/admin/*`, administrators only). None of this exposes message
+// content: the server cannot read it either.
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminOverview {
+    pub version: String,
+    pub hostname: String,
+    pub domains: Vec<String>,
+    pub uptime_secs: i64,
+    pub users: i64,
+    pub active_users: i64,
+    pub messages: i64,
+    /// Bytes of encrypted message data.
+    pub storage_bytes: i64,
+    pub queue_len: i64,
+    pub tls: Option<TlsStatus>,
+    /// Outbound relay host, if mail is not delivered directly.
+    pub relay: Option<String>,
+    /// LMTP listen address, if enabled.
+    pub lmtp: Option<String>,
+    pub smtp_listen: Option<String>,
+    pub dkim_selector: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TlsStatus {
+    /// "acme" or "files".
+    pub source: String,
+    pub names: Vec<String>,
+    /// Unix seconds.
+    pub expires_at: Option<i64>,
+    /// ACME has not issued the first certificate yet (self-signed in use).
+    pub pending: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DnsRecord {
+    pub name: String,
+    pub rtype: String,
+    pub value: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AdminUser {
+    pub id: i64,
+    pub address: String,
+    pub display_name: Option<String>,
+    pub is_admin: bool,
+    /// "active", "invited" or "disabled".
+    pub state: String,
+    pub messages: i64,
+    pub storage_bytes: i64,
+    pub aliases: Vec<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewUserRequest {
+    pub address: String,
+    #[serde(default)]
+    pub is_admin: bool,
+    /// Days the signup link stays valid (default 7).
+    #[serde(default)]
+    pub days: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InviteResponse {
+    pub address: String,
+    pub url: String,
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QueueItem {
+    pub id: i64,
+    pub from: String,
+    pub rcpts: Vec<String>,
+    pub attempts: i64,
+    pub next_attempt: i64,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+}

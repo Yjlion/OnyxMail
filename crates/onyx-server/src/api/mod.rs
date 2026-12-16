@@ -1,10 +1,11 @@
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 
 use crate::state::State;
 
 mod account;
+mod admin;
 mod keys;
 
 /// WKD hash of a local part (exposed for tests and tooling).
@@ -55,6 +56,14 @@ pub fn router(st: State) -> Router {
         .route("/changes", get(mail::changes))
         .route("/events", get(mail::events))
         .route("/send", post(send::send))
+        .route("/admin/overview", get(admin::overview))
+        .route("/admin/dns", get(admin::dns))
+        .route("/admin/users", get(admin::users).post(admin::add_user))
+        .route("/admin/users/{id}", delete(admin::delete_user))
+        .route("/admin/users/{id}/{action}", post(admin::user_action))
+        .route("/admin/queue", get(admin::queue))
+        .route("/admin/queue/retry", post(admin::queue_retry))
+        .route("/admin/queue/{id}", delete(admin::queue_delete))
         .layer(DefaultBodyLimit::max(limit));
     Router::new()
         .nest(onyx_proto::API_PREFIX, api)

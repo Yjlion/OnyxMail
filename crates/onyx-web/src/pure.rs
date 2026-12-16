@@ -10,6 +10,7 @@ pub enum Route {
         msg: Option<i64>,
     },
     Settings,
+    Admin,
 }
 
 impl Route {
@@ -23,6 +24,7 @@ impl Route {
             ["signup", token] => Route::Signup(token.to_string()),
             ["login"] => Route::Login,
             ["settings"] => Route::Settings,
+            ["admin"] => Route::Admin,
             ["mail", mb, rest @ ..] => Route::Mail {
                 mailbox: mb.parse().ok(),
                 msg: rest.first().and_then(|m| m.parse().ok()),
@@ -169,6 +171,7 @@ mod tests {
         assert_eq!(Route::parse("#/signup/abc"), Route::Signup("abc".into()));
         assert_eq!(Route::parse("#/login"), Route::Login);
         assert_eq!(Route::parse("#/settings"), Route::Settings);
+        assert_eq!(Route::parse("#/admin"), Route::Admin);
         assert_eq!(
             Route::parse("#/mail/3/42"),
             Route::Mail {

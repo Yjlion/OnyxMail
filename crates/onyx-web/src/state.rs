@@ -39,6 +39,7 @@ pub enum Page {
     Signup(String),
     Mail,
     Settings,
+    Admin,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +107,7 @@ impl Ctx {
             _ if self.account.with(Option::is_none) => Page::Login,
             Route::Login => Page::Mail,
             Route::Settings => Page::Settings,
+            Route::Admin => Page::Admin,
             Route::Mail { .. } => Page::Mail,
         }
     }
@@ -302,6 +304,8 @@ impl Ctx {
         let on_msg = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
             ctx.refresh_soon();
         });
+        // The server sends named `change` events; `onmessage` only sees unnamed ones.
+        let _ = es.add_event_listener_with_callback("change", on_msg.as_ref().unchecked_ref());
         es.set_onmessage(Some(on_msg.as_ref().unchecked_ref()));
         on_msg.forget();
         EVENTS.with(|e| {

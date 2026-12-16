@@ -28,7 +28,11 @@ impl Handler for Sink {
 }
 
 async fn invite(st: &onyx_server::state::AppState, addr: &str) -> String {
-    let id = store::create_user(&st.db, addr, false).await.unwrap();
+    invite_as(st, addr, false).await
+}
+
+async fn invite_as(st: &onyx_server::state::AppState, addr: &str, admin: bool) -> String {
+    let id = store::create_user(&st.db, addr, admin).await.unwrap();
     let token = onyx_server::util::new_token();
     sqlx::query("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(onyx_server::util::sha256_hex(token.as_bytes()))
@@ -484,4 +488,115 @@ async fn lmtp_delivery() {
     assert!(raw.contains("with LMTP"));
     assert_eq!(by_role(role::SPAM).total, 1);
     assert!(!grep_dir(dir.path(), secret.as_bytes()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_api() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_text = format!(
+        "hostname = \"mail.onyx.test\"\ndomains = [\"onyx.test\"]\ndata_dir = \"{}\"\n\
+         [http]\nlisten = \"127.0.0.1:0\"\ntls = false\n",
+        dir.path().display()
+    );
+    let mut cfg: Config = toml::from_str(&cfg_text).unwrap();
+    cfg.normalize();
+    cfg.validate().unwrap();
+    let st = server::build_state(cfg, false).await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", http.local_addr().unwrap());
+    tokio::spawn(server::serve_http(st.clone(), http, None));
+
+    let root = Client::new(&base)
+        .signup(
+            &invite_as(&st, "root@onyx.test", true).await,
+            "root password!",
+            None,
+        )
+        .await
+        .unwrap();
+    let ov = root.admin_overview().await.unwrap();
+    assert_eq!((ov.users, ov.active_users, ov.queue_len), (1, 1, 0));
+    assert!(
+        root.admin_dns()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.rtype == "MX")
+    );
+
+    // Invite through the API, then sign up with the returned link.
+    let inv = root.admin_add_user("Frank@Onyx.test", false).await.unwrap();
+    assert_eq!(inv.address, "frank@onyx.test");
+    assert!(inv.url.starts_with("http://mail.onyx.test/#/signup/"));
+    let token = inv.url.rsplit('/').next().unwrap();
+    assert!(root.admin_add_user("frank@onyx.test", false).await.is_err());
+    assert!(
+        root.admin_add_user("x@elsewhere.test", false)
+            .await
+            .is_err()
+    );
+    let frank = Client::new(&base)
+        .signup(token, "frank password", None)
+        .await
+        .unwrap();
+
+    // Non-admins are refused.
+    assert!(frank.admin_overview().await.is_err());
+    assert!(frank.admin_users().await.is_err());
+
+    let users = root.admin_users().await.unwrap();
+    let f = users
+        .iter()
+        .find(|u| u.address == "frank@onyx.test")
+        .unwrap();
+    assert_eq!(f.state, "active");
+    let me = users.iter().find(|u| u.is_admin).unwrap();
+    assert!(root.admin_user_action(me.id, "disable").await.is_err());
+    assert!(root.admin_delete_user(me.id).await.is_err());
+
+    // Disable logs frank out; enable lets him log in again.
+    root.admin_user_action(f.id, "disable").await.unwrap();
+    assert!(frank.mailboxes().await.is_err());
+    assert!(
+        Client::new(&base)
+            .login("frank@onyx.test", "frank password", "t")
+            .await
+            .is_err()
+    );
+    root.admin_user_action(f.id, "enable").await.unwrap();
+    Client::new(&base)
+        .login("frank@onyx.test", "frank password", "t")
+        .await
+        .unwrap();
+
+    // Reset wipes the keys and returns a fresh signup link.
+    let link = root
+        .admin_user_action(f.id, "reset")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        Client::new(&base)
+            .login("frank@onyx.test", "frank password", "t")
+            .await
+            .is_err()
+    );
+    let users = root.admin_users().await.unwrap();
+    assert_eq!(
+        users.iter().find(|u| u.id == f.id).unwrap().state,
+        "invited"
+    );
+    Client::new(&base)
+        .signup(
+            link.url.rsplit('/').next().unwrap(),
+            "frank's new password",
+            None,
+        )
+        .await
+        .unwrap();
+
+    root.admin_delete_user(f.id).await.unwrap();
+    assert_eq!(root.admin_users().await.unwrap().len(), 1);
+    assert!(root.admin_queue().await.unwrap().is_empty());
+    assert_eq!(root.admin_queue_retry().await.unwrap(), 0);
 }

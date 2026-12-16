@@ -3,6 +3,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 
+use crate::admin::AdminPage;
 use crate::auth::{Login, Signup};
 use crate::compose::Composer;
 use crate::mail::MailPage;
@@ -29,6 +30,7 @@ pub fn App() -> impl IntoView {
             Page::Login => view! { <Login /> }.into_any(),
             Page::Mail => view! { <Shell><MailPage /></Shell> }.into_any(),
             Page::Settings => view! { <Shell><SettingsPage /></Shell> }.into_any(),
+            Page::Admin => view! { <Shell><AdminPage /></Shell> }.into_any(),
         }}
         <Show when=move || ctx.compose.with(Option::is_some)>
             <Composer />
@@ -56,7 +58,7 @@ fn Shell(children: Children) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let menu_open = RwSignal::new(false);
     let current = Memo::new(move |_| match ctx.route.get() {
-        Route::Settings => None,
+        Route::Settings | Route::Admin => None,
         _ => ctx.mailbox_id(),
     });
     let reading = Memo::new(move |_| ctx.selected_msg().is_some());
@@ -116,6 +118,9 @@ fn Shell(children: Children) -> impl IntoView {
                         {move || ctx.account.get().map(|a| a.username).unwrap_or_default()}
                     </div>
                     <a href="#/settings" class:active=move || matches!(ctx.route.get(), Route::Settings)>"Settings"</a>
+                    <Show when=move || ctx.account.with(|a| a.as_ref().is_some_and(|a| a.is_admin))>
+                        <a href="#/admin" class:active=move || matches!(ctx.route.get(), Route::Admin)>"Administration"</a>
+                    </Show>
                     <button class="link" on:click=move |_| ctx.logout()>"Sign out"</button>
                 </div>
             </aside>

@@ -509,6 +509,68 @@ impl Session {
         .await?)
     }
 
+    async fn delete_path(&self, path: &str) -> Result<()> {
+        Client::check(
+            self.client
+                .req(reqwest::Method::DELETE, path)
+                .send()
+                .await?,
+        )
+        .await?;
+        Ok(())
+    }
+
+    // --- administration (administrators only) ---
+
+    pub async fn admin_overview(&self) -> Result<AdminOverview> {
+        self.client.get("/admin/overview").await
+    }
+
+    pub async fn admin_dns(&self) -> Result<Vec<DnsRecord>> {
+        self.client.get("/admin/dns").await
+    }
+
+    pub async fn admin_users(&self) -> Result<Vec<AdminUser>> {
+        self.client.get("/admin/users").await
+    }
+
+    pub async fn admin_add_user(&self, address: &str, is_admin: bool) -> Result<InviteResponse> {
+        self.client
+            .post(
+                "/admin/users",
+                &NewUserRequest {
+                    address: address.into(),
+                    is_admin,
+                    days: None,
+                },
+            )
+            .await
+    }
+
+    /// `action` is `disable`, `enable`, `reset` (wipes mail, returns a link)
+    /// or `invite` (new link for a user who has not signed up yet).
+    pub async fn admin_user_action(&self, id: i64, action: &str) -> Result<Option<InviteResponse>> {
+        self.client
+            .post(&format!("/admin/users/{id}/{action}"), &())
+            .await
+    }
+
+    pub async fn admin_delete_user(&self, id: i64) -> Result<()> {
+        self.delete_path(&format!("/admin/users/{id}")).await
+    }
+
+    pub async fn admin_queue(&self) -> Result<Vec<QueueItem>> {
+        self.client.get("/admin/queue").await
+    }
+
+    pub async fn admin_queue_retry(&self) -> Result<u64> {
+        self.client.post("/admin/queue/retry", &()).await
+    }
+
+    pub async fn admin_queue_delete(&self, id: i64) -> Result<()> {
+        self.delete_path(&format!("/admin/queue/{id}")).await
+    }
+
     pub async fn change_password(&mut self, current: &str, new: &str) -> Result<()> {
         let username = self.account.username.clone();
         let pre: PreloginResponse = self
