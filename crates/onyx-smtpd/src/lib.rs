@@ -62,6 +62,9 @@ pub struct Config {
     pub allow_plaintext_auth: bool,
     /// Idle timeout per command.
     pub timeout: Duration,
+    /// Speak LMTP (RFC 2033) instead of SMTP: `LHLO` replaces `EHLO`/`HELO`
+    /// and DATA gets one reply per accepted recipient.
+    pub lmtp: bool,
 }
 
 impl Default for Config {
@@ -74,6 +77,7 @@ impl Default for Config {
             require_auth: false,
             allow_plaintext_auth: false,
             timeout: Duration::from_secs(300),
+            lmtp: false,
         }
     }
 }
@@ -136,6 +140,23 @@ pub trait Handler: Send + Sync + 'static {
         env: &Envelope,
         data: Vec<u8>,
     ) -> impl Future<Output = Result<(), Reply>> + Send;
+
+    /// LMTP delivery: return one reply per recipient in `env.rcpt_to`, in order.
+    /// The default delivers once with [`Handler::data`] and repeats its reply.
+    fn data_lmtp(
+        &self,
+        session: &Session,
+        env: &Envelope,
+        data: Vec<u8>,
+    ) -> impl Future<Output = Vec<Reply>> + Send {
+        async move {
+            let r = match self.data(session, env, data).await {
+                Ok(()) => Reply::new(250, "2.0.0 Message accepted"),
+                Err(r) => r,
+            };
+            vec![r; env.rcpt_to.len()]
+        }
+    }
 }
 
 const MAX_LINE: usize = 4096;
@@ -169,11 +190,7 @@ where
         return Ok(());
     }
     let mut reader = BufReader::new(stream);
-    write(
-        &mut reader,
-        &Reply::new(220, format!("{} ESMTP OnyxMail", cfg.hostname)),
-    )
-    .await?;
+    write(&mut reader, &greeting(&cfg)).await?;
     match session_loop(&mut reader, &mut session, &cfg, tls.is_some(), &*handler).await? {
         Outcome::Quit => Ok(()),
         Outcome::StartTls => {
@@ -213,13 +230,14 @@ where
         authenticated_as: None,
     };
     let mut reader = BufReader::new(stream);
-    write(
-        &mut reader,
-        &Reply::new(220, format!("{} ESMTP OnyxMail", cfg.hostname)),
-    )
-    .await?;
+    write(&mut reader, &greeting(&cfg)).await?;
     session_loop(&mut reader, &mut session, &cfg, false, &*handler).await?;
     Ok(())
+}
+
+fn greeting(cfg: &Config) -> Reply {
+    let proto = if cfg.lmtp { "LMTP" } else { "ESMTP" };
+    Reply::new(220, format!("{} {proto} OnyxMail", cfg.hostname))
 }
 
 async fn write<S: AsyncRead + AsyncWrite + Unpin>(
@@ -359,7 +377,15 @@ where
         };
 
         let reply = match verb.as_str() {
-            "EHLO" | "HELO" => {
+            "EHLO" | "HELO" if cfg.lmtp => {
+                errors += 1;
+                Reply::new(500, "5.5.1 This is an LMTP server, use LHLO")
+            }
+            "LHLO" if !cfg.lmtp => {
+                errors += 1;
+                Reply::new(502, "5.5.2 Command not implemented")
+            }
+            "EHLO" | "HELO" | "LHLO" => {
                 if arg.is_empty() {
                     Reply::new(501, "5.5.4 Hostname required")
                 } else {
@@ -559,7 +585,25 @@ where
                         &Reply::new(354, "Start mail input; end with <CRLF>.<CRLF>"),
                     )
                     .await?;
-                    match read_data(s, cfg).await? {
+                    let data = read_data(s, cfg).await?;
+                    if cfg.lmtp {
+                        let replies = match data {
+                            DataResult::Eof => return Ok(Outcome::Quit),
+                            DataResult::TooBig => {
+                                vec![Reply::new(552, "5.3.4 Message too big"); e.rcpt_to.len()]
+                            }
+                            DataResult::Ok(data) => {
+                                let mut r = handler.data_lmtp(session, &e, data).await;
+                                r.resize(e.rcpt_to.len(), Reply::temp_fail("4.3.0 No status"));
+                                r
+                            }
+                        };
+                        for r in &replies {
+                            write(s, r).await?;
+                        }
+                        continue;
+                    }
+                    match data {
                         DataResult::TooBig => Reply::new(552, "5.3.4 Message too big"),
                         DataResult::Eof => return Ok(Outcome::Quit),
                         DataResult::Ok(data) => match handler.data(session, &e, data).await {
@@ -761,6 +805,74 @@ mod tests {
         let (rep, _) = run(&["EHLO c", "AUTH PLAIN AHUAcA==", "MAIL FROM:<a@b.c>"], cfg).await;
         assert!(rep[2].starts_with("235"), "{rep:?}");
         assert!(rep[3].starts_with("250"));
+    }
+
+    #[tokio::test]
+    async fn lmtp_per_recipient_replies() {
+        struct L;
+        impl Handler for L {
+            async fn rcpt_to(&self, _s: &Session, _e: &Envelope, r: &str) -> Result<(), Reply> {
+                if r.ends_with("@ok.test") {
+                    Ok(())
+                } else {
+                    Err(Reply::perm_fail("5.1.1 No such user"))
+                }
+            }
+            async fn data(&self, _s: &Session, _e: &Envelope, _d: Vec<u8>) -> Result<(), Reply> {
+                unreachable!("LMTP uses data_lmtp")
+            }
+            async fn data_lmtp(&self, _s: &Session, e: &Envelope, _d: Vec<u8>) -> Vec<Reply> {
+                e.rcpt_to
+                    .iter()
+                    .map(|r| {
+                        if r.starts_with("full") {
+                            Reply::temp_fail("4.2.2 Mailbox full")
+                        } else {
+                            Reply::new(250, format!("2.0.0 <{r}> delivered"))
+                        }
+                    })
+                    .collect()
+            }
+        }
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let cfg = Config {
+            lmtp: true,
+            ..Default::default()
+        };
+        let srv = tokio::spawn(async move {
+            serve(
+                server,
+                "127.0.0.1:1".parse().unwrap(),
+                Arc::new(cfg),
+                None,
+                Arc::new(L),
+            )
+            .await
+        });
+        let (r, mut w) = tokio::io::split(client);
+        w.write_all(
+            b"EHLO c\r\nLHLO c\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<a@ok.test>\r\n\
+              RCPT TO:<no@x.test>\r\nRCPT TO:<full@ok.test>\r\nDATA\r\n\
+              Subject: t\r\n\r\nhi\r\n.\r\nQUIT\r\n",
+        )
+        .await
+        .unwrap();
+        let mut r = tokio::io::BufReader::new(r);
+        let mut codes = vec![];
+        let mut l = String::new();
+        while r.read_line(&mut l).await.unwrap() > 0 {
+            if l.as_bytes().get(3) == Some(&b' ') {
+                codes.push(l[..3].to_string());
+            }
+            l.clear();
+        }
+        let _ = srv.await;
+        assert_eq!(
+            codes,
+            [
+                "220", "500", "250", "250", "250", "550", "250", "354", "250", "451", "221"
+            ]
+        );
     }
 
     #[test]

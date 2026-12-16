@@ -22,6 +22,11 @@ pub struct AppState {
     /// Wakes the outbound queue worker.
     pub queue_notify: tokio::sync::Notify,
     pub login_limiter: crate::ratelimit::Limiter,
+    /// Pending ACME HTTP-01 challenges.
+    pub acme_challenges: crate::acme::Challenges,
+    /// The TLS certificate resolver, once listeners are running.
+    pub tls: std::sync::OnceLock<Arc<crate::tls::ReloadingResolver>>,
+    pub started_at: i64,
 }
 
 pub type State = Arc<AppState>;

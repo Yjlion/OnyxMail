@@ -400,3 +400,88 @@ security = "none"
     let pk = onyx_crypto::PublicKey::from_bytes(&r.bytes().await.unwrap()).unwrap();
     assert!(pk.has_email("alice@onyx.test"));
 }
+
+/// Speak raw LMTP and return the final line of every reply.
+async fn lmtp_session(port: u16, script: &str) -> Vec<String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let (r, mut w) = s.into_split();
+    w.write_all(script.as_bytes()).await.unwrap();
+    let mut r = BufReader::new(r);
+    let mut out = vec![];
+    let mut l = String::new();
+    while r.read_line(&mut l).await.unwrap() > 0 {
+        if l.as_bytes().get(3) == Some(&b' ') {
+            out.push(l.trim_end().to_string());
+        }
+        l.clear();
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lmtp_delivery() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg_text = format!(
+        "hostname = \"mail.onyx.test\"\ndomains = [\"onyx.test\"]\ndata_dir = \"{}\"\n\
+         [http]\nlisten = \"127.0.0.1:0\"\ntls = false\n[lmtp]\nlisten = \"127.0.0.1:0\"\n",
+        dir.path().display()
+    );
+    let mut cfg: Config = toml::from_str(&cfg_text).unwrap();
+    cfg.normalize();
+    cfg.validate().unwrap();
+    let st = server::build_state(cfg, false).await.unwrap();
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", http.local_addr().unwrap());
+    tokio::spawn(server::serve_http(st.clone(), http, None));
+    let lmtp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = lmtp.local_addr().unwrap().port();
+    tokio::spawn(smtp::lmtp::run(st.clone(), lmtp));
+
+    let inv = invite(&st, "dave@onyx.test").await;
+    let dave = Client::new(&base)
+        .signup(&inv, "dave's long password", None)
+        .await
+        .unwrap();
+
+    let secret = "Lmtp handover secret 90210";
+    let replies = lmtp_session(
+        port,
+        &format!(
+            "LHLO postfix.local\r\nMAIL FROM:<eve@external.test>\r\n\
+             RCPT TO:<dave@onyx.test>\r\nRCPT TO:<ghost@onyx.test>\r\nRCPT TO:<x@other.test>\r\n\
+             DATA\r\nAuthentication-Results: mail.onyx.test; dkim=pass header.d=external.test\r\n\
+             From: eve@external.test\r\nTo: dave@onyx.test\r\nSubject: {secret}\r\n\r\nhello\r\n.\r\n\
+             MAIL FROM:<spammer@external.test>\r\nRCPT TO:<dave@onyx.test>\r\nDATA\r\n\
+             X-Spam-Flag: YES\r\nSubject: cheap pills\r\n\r\nbuy\r\n.\r\nQUIT\r\n"
+        ),
+    )
+    .await;
+    let codes: Vec<&str> = replies.iter().map(|r| &r[..3]).collect();
+    assert_eq!(
+        codes,
+        [
+            "220", "250", "250", "250", "550", "550", "354", "250", "250", "250", "354", "250",
+            "221"
+        ],
+        "{replies:?}"
+    );
+    assert!(replies[0].contains("LMTP"));
+
+    let boxes = dave.mailboxes().await.unwrap();
+    let by_role = |r: &str| boxes.iter().find(|m| m.role.as_deref() == Some(r)).unwrap();
+    let list = dave
+        .list_messages(by_role(role::INBOX).id, None, 10)
+        .await
+        .unwrap();
+    assert_eq!(list.messages.len(), 1);
+    let summary = dave.decrypt_summary(&list.messages[0]).unwrap();
+    assert_eq!(summary.subject, secret);
+    assert_eq!(summary.auth_results.as_deref(), Some("pass"));
+    let raw = String::from_utf8(dave.fetch_raw(list.messages[0].id).await.unwrap()).unwrap();
+    assert!(raw.contains("with LMTP"));
+    assert_eq!(by_role(role::SPAM).total, 1);
+    assert!(!grep_dir(dir.path(), secret.as_bytes()));
+}

@@ -24,7 +24,7 @@ pub struct MxHandler {
 const MAX_RECEIVED: usize = 50;
 
 impl MxHandler {
-    async fn resolve_rcpt(&self, rcpt: &str) -> Option<User> {
+    pub(crate) async fn resolve_rcpt(&self, rcpt: &str) -> Option<User> {
         let st = &self.st;
         if let Ok(Some(u)) = store::user_by_address(&st.db, rcpt).await
             && u.is_active()
@@ -212,7 +212,7 @@ impl Handler for MxHandler {
     }
 }
 
-fn sanitize(s: &str) -> String {
+pub(crate) fn sanitize(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_graphic())
         .take(255)

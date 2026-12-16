@@ -101,6 +101,9 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         http,
         queue_notify: Default::default(),
         login_limiter: crate::ratelimit::Limiter::new(10, Duration::from_secs(900)),
+        acme_challenges: Default::default(),
+        tls: Default::default(),
+        started_at: crate::util::now(),
     }))
 }
 
@@ -111,7 +114,11 @@ pub fn app(st: State) -> Router {
             HeaderValue::from_static(v),
         )
     };
-    api::router(st)
+    api::router(st.clone())
+        .route(
+            "/.well-known/acme-challenge/{token}",
+            axum::routing::get(acme_challenge).with_state(st),
+        )
         .fallback(web::static_handler)
         .layer(hdr("content-security-policy", web::CSP))
         .layer(hdr("x-content-type-options", "nosniff"))
@@ -188,26 +195,55 @@ impl axum::serve::Listener for TlsListener {
     }
 }
 
-async fn redirect_server(listener: TcpListener, host: String) -> anyhow::Result<()> {
+async fn acme_challenge(
+    axum::extract::State(st): axum::extract::State<State>,
+    axum::extract::Path(token): axum::extract::Path<String>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match crate::acme::challenge_response(&st.acme_challenges, &token) {
+        Some(k) => ([("content-type", "application/octet-stream")], k).into_response(),
+        None => axum::http::StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+/// Plain HTTP: ACME challenges, everything else redirects to HTTPS.
+async fn redirect_server(listener: TcpListener, st: State) -> anyhow::Result<()> {
     use axum::extract::OriginalUri;
     use axum::response::Redirect;
-    let app = Router::new().fallback(move |OriginalUri(uri): OriginalUri| {
-        let host = host.clone();
-        async move {
-            let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-            Redirect::permanent(&format!("https://{host}{pq}"))
-        }
-    });
+    let host = st.cfg.hostname.clone();
+    let app = Router::new()
+        .route(
+            "/.well-known/acme-challenge/{token}",
+            axum::routing::get(acme_challenge).with_state(st),
+        )
+        .fallback(move |OriginalUri(uri): OriginalUri| {
+            let host = host.clone();
+            async move {
+                let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
+                Redirect::permanent(&format!("https://{host}{pq}"))
+            }
+        });
     axum::serve(listener, app).await?;
     Ok(())
 }
 
 /// Run everything until a listener fails.
 pub async fn run(st: State) -> anyhow::Result<()> {
-    let resolver = match &st.cfg.tls {
-        Some(t) => Some(tls::ReloadingResolver::new(t.cert.clone(), t.key.clone())?),
-        None => None,
+    let resolver = match (&st.cfg.tls, &st.cfg.acme) {
+        (Some(t), _) => Some(tls::ReloadingResolver::new(t.cert.clone(), t.key.clone())?),
+        (None, Some(_)) => {
+            let dir = st.cfg.acme_dir();
+            Some(tls::ReloadingResolver::new_acme(
+                dir.join("cert.pem"),
+                dir.join("key.pem"),
+                &st.cfg.acme_domains(),
+            )?)
+        }
+        (None, None) => None,
     };
+    if let Some(r) = &resolver {
+        let _ = st.tls.set(r.clone());
+    }
     let http_tls = if st.cfg.http.tls {
         resolver
             .clone()
@@ -249,9 +285,30 @@ pub async fn run(st: State) -> anyhow::Result<()> {
             Ok(())
         });
     }
-    if let Some(addr) = st.cfg.http.redirect_listen {
-        let l = TcpListener::bind(addr).await?;
-        tasks.spawn(redirect_server(l, st.cfg.hostname.clone()));
+    if let Some(l) = st.cfg.lmtp.clone() {
+        let listener = TcpListener::bind(l.listen)
+            .await
+            .with_context(|| format!("binding LMTP {}", l.listen))?;
+        tracing::info!("LMTP listening on {}", l.listen);
+        let st2 = st.clone();
+        tasks.spawn(async move {
+            smtp::lmtp::run(st2, listener).await;
+            Ok(())
+        });
+    }
+    if let Some(addr) = st.cfg.redirect_listen() {
+        let l = TcpListener::bind(addr)
+            .await
+            .with_context(|| format!("binding HTTP {addr}"))?;
+        tracing::info!("HTTP (redirect + ACME challenges) listening on {addr}");
+        tasks.spawn(redirect_server(l, st.clone()));
+    }
+    if let (Some(_), Some(r)) = (&st.cfg.acme, st.tls.get()) {
+        let (st2, r) = (st.clone(), r.clone());
+        tasks.spawn(async move {
+            crate::acme::run(st2, r).await;
+            Ok(())
+        });
     }
     let st2 = st.clone();
     tasks.spawn(async move {

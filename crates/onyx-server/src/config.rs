@@ -21,6 +21,12 @@ pub struct Config {
     pub smtp: SmtpConfig,
     #[serde(default)]
     pub tls: Option<TlsConfig>,
+    /// Obtain and renew certificates from Let's Encrypt (or another ACME CA).
+    #[serde(default)]
+    pub acme: Option<AcmeConfig>,
+    /// Local LMTP listener for handing mail over from another MTA.
+    #[serde(default)]
+    pub lmtp: Option<LmtpConfig>,
     /// Send outbound mail through this relay instead of directly to MX hosts.
     #[serde(default)]
     pub relay: Option<RelayConfig>,
@@ -95,6 +101,50 @@ pub struct TlsConfig {
     pub cert: PathBuf,
     /// PEM private key.
     pub key: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcmeConfig {
+    /// Contact address for expiry notices from the CA (optional).
+    #[serde(default)]
+    pub email: Option<String>,
+    /// Use the Let's Encrypt staging CA (untrusted certificates, high rate limits).
+    #[serde(default)]
+    pub staging: bool,
+    /// Custom ACME directory URL; overrides `staging`.
+    #[serde(default)]
+    pub directory: Option<String>,
+    /// Extra names for the certificate. `hostname` is always included.
+    #[serde(default)]
+    pub domains: Vec<String>,
+    /// PEM root certificate of a private ACME CA (testing with Pebble).
+    #[serde(default)]
+    pub ca_root: Option<PathBuf>,
+}
+
+impl AcmeConfig {
+    pub const LETS_ENCRYPT: &str = "https://acme-v02.api.letsencrypt.org/directory";
+    pub const LETS_ENCRYPT_STAGING: &str = "https://acme-staging-v02.api.letsencrypt.org/directory";
+
+    pub fn directory_url(&self) -> &str {
+        match &self.directory {
+            Some(d) => d,
+            None if self.staging => Self::LETS_ENCRYPT_STAGING,
+            None => Self::LETS_ENCRYPT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LmtpConfig {
+    /// Address to listen on, normally loopback (e.g. 127.0.0.1:24).
+    pub listen: SocketAddr,
+    /// Permit a non-loopback listen address. LMTP has no authentication:
+    /// anyone who can connect can deliver mail to your users.
+    #[serde(default)]
+    pub allow_remote: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,9 +265,21 @@ impl Config {
         if self.hostname.is_empty() {
             bail!("hostname is required");
         }
-        if self.http.tls && self.tls.is_none() {
+        if self.tls.is_some() && self.acme.is_some() {
+            bail!("use either [tls] (certificate files) or [acme] (automatic), not both");
+        }
+        if self.http.tls && self.tls.is_none() && self.acme.is_none() {
             bail!(
-                "http.tls = true requires a [tls] section (or set http.tls = false behind a reverse proxy)"
+                "http.tls = true requires a [tls] or [acme] section (or set http.tls = false behind a reverse proxy)"
+            );
+        }
+        if let Some(l) = &self.lmtp
+            && !l.allow_remote
+            && !l.listen.ip().is_loopback()
+        {
+            bail!(
+                "lmtp.listen {} is not a loopback address; set lmtp.allow_remote = true if you really mean it",
+                l.listen
             );
         }
         if let Some(r) = &self.relay
@@ -226,6 +288,32 @@ impl Config {
             bail!("relay.security must be starttls, implicit or none");
         }
         Ok(())
+    }
+
+    /// Plain-HTTP listener: explicit `redirect_listen`, or port 80 when ACME
+    /// needs it for HTTP-01 challenges.
+    pub fn redirect_listen(&self) -> Option<SocketAddr> {
+        self.http
+            .redirect_listen
+            .or_else(|| self.acme.as_ref().map(|_| "0.0.0.0:80".parse().unwrap()))
+    }
+
+    /// Names on the ACME certificate: the hostname first, then extras.
+    pub fn acme_domains(&self) -> Vec<String> {
+        let mut v = vec![self.hostname.clone()];
+        if let Some(a) = &self.acme {
+            for d in &a.domains {
+                let d = d.trim().to_lowercase();
+                if !d.is_empty() && !v.contains(&d) {
+                    v.push(d);
+                }
+            }
+        }
+        v
+    }
+
+    pub fn acme_dir(&self) -> PathBuf {
+        self.data_dir.join("acme")
     }
 
     pub fn primary_domain(&self) -> &str {
@@ -272,17 +360,26 @@ listen = "0.0.0.0:443"
 tls = true
 # redirect_listen = "0.0.0.0:80"
 
-[tls]
-# e.g. from certbot: certbot certonly --standalone -d {hostname}
-# Certificates are re-read automatically when the files change.
-cert = "/etc/letsencrypt/live/{hostname}/fullchain.pem"
-key = "/etc/letsencrypt/live/{hostname}/privkey.pem"
+# Automatic certificates from Let's Encrypt (HTTP-01 on port 80).
+# The certificate covers the hostname and is renewed 30 days before expiry.
+[acme]
+# email = "admin@{domain}"
+# staging = true        # try the staging CA first to avoid rate limits
+
+# Or use certificate files managed elsewhere (remove [acme] above):
+# [tls]
+# cert = "/etc/letsencrypt/live/{hostname}/fullchain.pem"
+# key = "/etc/letsencrypt/live/{hostname}/privkey.pem"
 
 [smtp]
 listen = "0.0.0.0:25"
 verify_auth = true
 # dnsbl = ["zen.spamhaus.org"]
 # require_tls_outbound = false
+
+# Accept mail handed over by a local MTA (Postfix, Exim...) over LMTP.
+# [lmtp]
+# listen = "127.0.0.1:24"
 
 # Uncomment when your network blocks outbound port 25.
 # [relay]
@@ -320,5 +417,39 @@ mod tests {
         cfg.validate().unwrap();
         assert_eq!(cfg.primary_domain(), "example.com");
         assert!(cfg.relay.is_none());
+        assert!(cfg.acme.is_some());
+        assert_eq!(cfg.redirect_listen(), Some("0.0.0.0:80".parse().unwrap()));
+        assert_eq!(cfg.acme_domains(), ["mail.example.com"]);
+    }
+
+    fn parse(extra: &str) -> anyhow::Result<Config> {
+        let mut cfg: Config = toml::from_str(&format!(
+            "hostname = \"mx.example.com\"\ndomains = [\"example.com\"]\ndata_dir = \"/tmp/x\"\n{extra}"
+        ))?;
+        cfg.normalize();
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    #[test]
+    fn tls_acme_lmtp_rules() {
+        assert!(parse("").is_err(), "https without a certificate source");
+        assert!(parse("[tls]\ncert = \"a\"\nkey = \"b\"\n[acme]\n").is_err());
+        let c = parse(
+            "[acme]\nstaging = true\ndomains = [\"MTA-STS.example.com\", \"mx.example.com\"]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            c.acme.as_ref().unwrap().directory_url(),
+            AcmeConfig::LETS_ENCRYPT_STAGING
+        );
+        assert_eq!(c.acme_domains(), ["mx.example.com", "mta-sts.example.com"]);
+        assert!(parse("[http]\nlisten = \"127.0.0.1:8080\"\ntls = false\n[lmtp]\nlisten = \"0.0.0.0:24\"\n").is_err());
+        let c = parse(
+            "[http]\nlisten = \"127.0.0.1:8080\"\ntls = false\n[lmtp]\nlisten = \"127.0.0.1:24\"\n",
+        )
+        .unwrap();
+        assert!(c.redirect_listen().is_none());
+        assert_eq!(c.lmtp.unwrap().listen.port(), 24);
     }
 }
