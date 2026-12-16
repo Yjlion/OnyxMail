@@ -1,0 +1,50 @@
+# Security model
+
+OnyxMail follows the same model as ProtonMail: mail is stored encrypted with keys that only the users' passwords unlock, and all decryption happens on the user's device. This page explains exactly what that protects and what it does not.
+
+## Keys and passwords
+
+1. **Signup.** The browser (or bridge) generates an OpenPGP key pair: Ed25519 for signatures, X25519 for encryption.
+2. **Key derivation.** The password is stretched with **Argon2id** (64 MiB of memory, 3 passes, a per-user random salt). **HKDF-SHA256** splits the result into:
+   - an **authentication key**, sent to the server at login. The server stores only an Argon2id hash of it.
+   - a **key-encryption key**, which never leaves the device.
+3. **Sealing.** The private key is encrypted with the key-encryption key using **XChaCha20-Poly1305**. Only this sealed copy is uploaded.
+4. **Login.** The client fetches the salt, derives both keys, authenticates with the first, downloads the sealed private key and opens it with the second. It then checks that the key matches the account's published fingerprint. For unknown usernames the server returns a deterministic fake salt, so the login flow does not reveal which accounts exist.
+5. **Password change.** The client re-seals the private key with a new key-encryption key. Other sessions are revoked.
+
+The server never sees the password or the key-encryption key, and so it cannot open the private key.
+
+## What the server can read
+
+| Situation | Server sees plaintext? |
+|---|---|
+| Mail arriving from the internet (SMTP or LMTP) | **Yes, briefly, in memory.** SMTP is plaintext by nature. The message is encrypted to the recipient's public key *before* it is written anywhere. |
+| Mail between users of the same server | **No.** The sender's client encrypts to the recipient's key. |
+| Mail to external recipients with a published key (WKD) | **No.** The client sends PGP/MIME. |
+| Mail to other external recipients | **Yes, until delivered.** It is queued encrypted with a server key and sent over TLS where the receiving server supports it. The Sent copy is encrypted to the sender. |
+| Stored messages, drafts, Sent | **No.** OpenPGP ciphertext on disk. |
+| Message lists | Only folder, flags, size and dates. Sender, recipients, subject and preview are in an encrypted *summary* that the client decrypts. |
+
+The test suite checks that no message text or subject is ever written to the database or blob files.
+
+## Web client hardening
+
+- Strict Content Security Policy: no inline scripts, no third-party origins, `frame-ancestors 'none'`.
+- HTML mail is rendered in a **sandboxed iframe without scripts**, with its own CSP that blocks all remote content (tracking pixels, remote images, fonts, CSS). The real-browser test asserts that a reachable tracking server receives no request.
+- Links in mail open in a new tab without a referrer.
+- The unlocked key lives only in page memory: nothing in `localStorage`/`IndexedDB`. Reloading signs you out.
+- Session tokens are random 256-bit values, stored hashed on the server. Login attempts are rate-limited per IP and account.
+
+## Limitations
+
+Know these before you rely on OnyxMail:
+
+- **A malicious server operator** can capture incoming mail before encryption and can serve a modified web client that steals passwords. This is inherent to any web-based encrypted mail (ProtonMail included). The bridge is a locally installed binary and is not affected by the second attack.
+- **No password recovery.** A forgotten password means the mail is lost. Administrators can only reset the account to empty.
+- **Metadata** is visible to the server, as with any mail server: who mails whom, when, IP addresses and message sizes.
+- **Search** is client-side, over the messages the client has loaded.
+- **Not audited.** OnyxMail is young software. The cryptography uses established libraries (rPGP, RustCrypto, rustls), but the combination has not been reviewed by a third party.
+
+## Reporting vulnerabilities
+
+Please open a private security advisory on the GitHub repository instead of a public issue.

@@ -2,9 +2,11 @@
 #   docker buildx build --platform linux/amd64,linux/arm64 -f deploy/Dockerfile -t onyxmail .
 #
 # Run:
-#   docker run -d --name onyxmail -v onyx-data:/data -v /etc/letsencrypt:/etc/letsencrypt:ro \
-#     -p 25:25 -p 443:443 -p 80:80 onyxmail
-#   docker exec -it onyxmail onyx-server init --hostname mail.example.com --domain example.com --data-dir /data
+#   docker run --rm -v onyx-conf:/etc/onyxmail -v onyx-data:/data onyxmail \
+#     init --hostname mail.example.com --domain example.com --data-dir /data
+#   docker run -d --name onyxmail --restart unless-stopped \
+#     -v onyx-conf:/etc/onyxmail -v onyx-data:/data -p 25:25 -p 80:80 -p 443:443 onyxmail
+#   docker exec -it onyxmail onyx-server user add you@example.com --admin
 #
 # The web client is built for wasm32 (architecture independent) on the build
 # host, then embedded into the server binary.
@@ -29,7 +31,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && useradd --system --home /data --uid 10001 onyxmail \
  && mkdir -p /data /etc/onyxmail && chown onyxmail /data /etc/onyxmail
 COPY --from=server /src/target/release/onyx-server /usr/local/bin/onyx-server
-ENV ONYX_CONFIG=/etc/onyxmail/onyx.toml RUST_LOG=info
+ENV ONYX_CONFIG=/etc/onyxmail/onyx.toml ONYX_LOG=info
 VOLUME ["/data", "/etc/onyxmail"]
 EXPOSE 25 80 443
 USER onyxmail

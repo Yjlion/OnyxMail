@@ -1,0 +1,51 @@
+# Desktop mail clients: onyx-bridge
+
+`onyx-bridge` runs on **your own computer**. It logs in to your OnyxMail account the way the web client does: your password and private key are used only locally. It then offers ordinary IMAP and SMTP on `127.0.0.1`, so Thunderbird, Apple Mail, Outlook, mutt, aerc or any other client can read and send your encrypted mail.
+
+```
+Thunderbird ─IMAP/SMTP (localhost)─▶ onyx-bridge ─HTTPS─▶ OnyxMail server
+                                   (decrypts/encrypts here)
+```
+
+## Setup
+
+```sh
+onyx-bridge login --server https://mail.example.com --user alice@example.com
+# Password: ********
+# Logged in. Bridge password for your mail client: 3hX…   (not your account password)
+
+onyx-bridge serve            # IMAP on 127.0.0.1:1143, SMTP on 127.0.0.1:1025
+```
+
+Run `serve` at login (systemd user unit, launchd, Task Scheduler...). `onyx-bridge status` prints the settings for your mail client:
+
+| Setting | Value |
+|---|---|
+| IMAP server | `127.0.0.1`, port `1143`, no encryption (traffic never leaves your machine) |
+| SMTP server | `127.0.0.1`, port `1025`, no encryption, normal password authentication |
+| User name | your address |
+| Password | the **bridge password** from `login` (`onyx-bridge password` shows it; `--regenerate` replaces it) |
+
+## Commands
+
+| Command | Effect |
+|---|---|
+| `login --server URL --user ADDR [--password-env VAR]` | Add an account. Several accounts can be served at once. |
+| `logout ADDR` | Remove an account and its local cache. |
+| `status` | Accounts and client settings. |
+| `password ADDR [--regenerate]` | Show or replace the bridge password. |
+| `serve [--imap ADDR] [--smtp ADDR] [--allow-remote]` | Run the servers. Non-loopback addresses need `--allow-remote`. Be careful: IMAP/SMTP to the bridge are unencrypted. |
+
+Global options: `--dir` (data directory, also `ONYX_BRIDGE_DIR`) and `--no-keychain`.
+
+## Where your secrets are
+
+The session token and your unlocked private key are kept in a local vault, sealed with a random key stored in the **OS keychain**: Secret Service/GNOME Keyring/KWallet, macOS Keychain or Windows Credential Manager. On headless machines use `--no-keychain`, which keeps the vault key in a `0600` file next to the vault instead.
+
+The local cache holds folder state and UIDs for fast sync. Message bodies are fetched and decrypted on demand.
+
+## What works
+
+IMAP4rev1 with `IDLE` (new mail is pushed instantly), `UIDPLUS`, `MOVE`, `SPECIAL-USE` folders (Sent, Drafts, Trash, Spam, Archive), `SEARCH`, flags, `APPEND`, and folder create/rename/delete.
+
+SMTP submission applies the same rules as the web composer: recipients on your server are encrypted end-to-end, external recipients with a WKD key get PGP/MIME, everyone else gets normal mail. A copy is stored encrypted in Sent. If your client also uploads its own Sent copy over IMAP, the bridge recognises it and doesn't keep two.

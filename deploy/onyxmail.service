@@ -7,8 +7,10 @@
 #   sudo install -m 0644 onyxmail.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now onyxmail
 #
-# The service user must be able to read the TLS certificate, e.g. with a
-# certbot deploy hook:  chgrp -R onyxmail /etc/letsencrypt/{live,archive} && chmod -R g+rX ...
+# With [acme] (the default) certificates live in /var/lib/onyxmail/acme.
+# If you use certbot instead, the service user must be able to read the
+# certificate, e.g. with a deploy hook:
+#   chgrp -R onyxmail /etc/letsencrypt/{live,archive} && chmod -R g+rX ...
 [Unit]
 Description=OnyxMail encrypted mail server
 Documentation=https://github.com/Yjlion/OnyxMail
@@ -20,7 +22,7 @@ Type=simple
 User=onyxmail
 Group=onyxmail
 Environment=ONYX_CONFIG=/etc/onyxmail/onyx.toml
-Environment=RUST_LOG=info
+Environment=ONYX_LOG=info
 ExecStart=/usr/local/bin/onyx-server serve
 Restart=on-failure
 RestartSec=5
@@ -52,7 +54,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 UMask=0077
 ReadWritePaths=/var/lib/onyxmail
-ReadOnlyPaths=/etc/onyxmail /etc/letsencrypt
+ReadOnlyPaths=/etc/onyxmail -/etc/letsencrypt
 
 [Install]
 WantedBy=multi-user.target

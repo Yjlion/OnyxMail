@@ -65,8 +65,9 @@ impl Default for HttpConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SmtpConfig {
-    /// MX listener. Set to `None`/omit `listen` to disable inbound mail.
-    #[serde(default = "default_smtp_listen")]
+    /// MX listener. `"off"` disables inbound SMTP (e.g. when another MTA
+    /// receives mail and hands it over through LMTP).
+    #[serde(default = "default_smtp_listen", deserialize_with = "addr_or_off")]
     pub listen: Option<SocketAddr>,
     /// Verify SPF, DKIM and DMARC on inbound mail.
     #[serde(default = "yes")]
@@ -206,6 +207,14 @@ impl Default for Limits {
             max_aliases: default_aliases(),
             retry_days: default_retry_days(),
         }
+    }
+}
+
+fn addr_or_off<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SocketAddr>, D::Error> {
+    let s = String::deserialize(d)?;
+    match s.trim() {
+        "" | "off" | "none" | "false" => Ok(None),
+        a => a.parse().map(Some).map_err(serde::de::Error::custom),
     }
 }
 
@@ -446,9 +455,10 @@ mod tests {
         assert_eq!(c.acme_domains(), ["mx.example.com", "mta-sts.example.com"]);
         assert!(parse("[http]\nlisten = \"127.0.0.1:8080\"\ntls = false\n[lmtp]\nlisten = \"0.0.0.0:24\"\n").is_err());
         let c = parse(
-            "[http]\nlisten = \"127.0.0.1:8080\"\ntls = false\n[lmtp]\nlisten = \"127.0.0.1:24\"\n",
+            "[http]\nlisten = \"127.0.0.1:8080\"\ntls = false\n[smtp]\nlisten = \"off\"\n[lmtp]\nlisten = \"127.0.0.1:24\"\n",
         )
         .unwrap();
+        assert!(c.smtp.listen.is_none());
         assert!(c.redirect_listen().is_none());
         assert_eq!(c.lmtp.unwrap().listen.port(), 24);
     }

@@ -1,0 +1,56 @@
+# Administration
+
+Administrators manage accounts and the mail system, either in the **web admin portal** or with the **`onyx-server` command line** on the server. Neither can read mail: contents, subjects and senders are encrypted with each user's key.
+
+## Admin portal
+
+Sign in as an administrator and choose **Administration** in the sidebar.
+
+![Admin overview](../screenshot/admin-overview.png)
+
+| Tab | What you can do |
+|---|---|
+| **Overview** | Active users, stored messages, encrypted storage, outbound queue length, uptime. TLS certificate source and expiry (warns when fewer than 14 days are left or Let's Encrypt is still pending), listeners, relay, DKIM selector. |
+| **Users** | Create users (one-time signup link with a *Copy* button), list them with state, message count, storage and aliases. Disable or enable an account, issue a *new link* to someone who has not signed up yet, *reset* an account, or delete it. |
+| **Outbound queue** | Messages to other servers that are not delivered yet, with attempts, next try and the last error. *Retry all now* or *Drop* a message. |
+| **DNS records** | Every record to publish, with a *Copy* button per value. |
+
+![User management](../screenshot/admin-users.png)
+
+You cannot disable, reset or delete your own account from the portal, which prevents locking yourself out. Use the command line for that.
+
+## Adding users
+
+```sh
+onyx-server user add alice@example.com            # --admin for an administrator, --days 14 for a longer-lived link
+# Signup link for alice@example.com (valid 7 days):
+#   https://mail.example.com/#/signup/Qm9…
+```
+
+Or use **Administration → Users → Create signup link**; a bare name like `alice` gets the domain of your own address. Send the link through a channel you trust. The person who opens it chooses the password, and their keys are created in their browser.
+
+## Command line
+
+All commands take `-c/--config <file>` (default `/etc/onyxmail/onyx.toml`). Run them as the `onyxmail` user so file ownership stays correct, e.g. `sudo -u onyxmail onyx-server user list`. They work while the server is running.
+
+| Command | Effect |
+|---|---|
+| `onyx-server init --hostname H --domain D [--data-dir P]` | Write the config, create the data directory and DKIM keys, print DNS records. |
+| `onyx-server serve` | Run the server. |
+| `onyx-server dns` | Print the DNS records. |
+| `onyx-server user add ADDR [--admin] [--days N]` | Create a user and print a signup link. |
+| `onyx-server user list` | Users with state (`active`, `invited`, `disabled`) and message counts. |
+| `onyx-server user disable ADDR` / `enable ADDR` | Block or allow login and mail delivery. Disabling signs the user out everywhere. Mail to a disabled user is rejected. |
+| `onyx-server user reset ADDR --yes` | Forgotten password: delete the user's keys **and all their mail**, then print a new signup link. |
+| `onyx-server user delete ADDR --yes` | Delete the user and all their mail. |
+| `onyx-server queue list` | Show queued outbound mail. |
+| `onyx-server queue retry` | Retry every queued message now. |
+
+## Forgotten passwords
+
+Mail is encrypted with a key that only the user's password unlocks. Nobody can recover it: not the administrator, not the server. A *reset* gives the user a fresh, empty account with the same address. Ask users to keep their password in a password manager.
+
+## Monitoring
+
+- `journalctl -u onyxmail` shows deliveries, rejections, queue retries and certificate renewals. Log lines never contain message content.
+- The overview tab, or `onyx-server queue list`, shows mail stuck on its way out. Repeated `Connection refused` / `timed out` to port 25 usually means your provider blocks outbound SMTP; configure a `[relay]`.

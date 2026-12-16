@@ -1,0 +1,115 @@
+# Configuration reference
+
+The server reads `/etc/onyxmail/onyx.toml` by default. Override it with `--config <file>` or the `ONYX_CONFIG` environment variable. `onyx-server init` writes a commented starting point. Unknown keys are rejected, so typos are caught at startup.
+
+Log verbosity is set with `ONYX_LOG` (or `RUST_LOG`), e.g. `ONYX_LOG=debug` or `ONYX_LOG=info,onyx_server::smtp=debug`.
+
+## Top level
+
+| Key | Default | Meaning |
+|---|---|---|
+| `hostname` | *required* | Public host name of this server: the MX target, the SMTP greeting and the certificate name. |
+| `domains` | *required* | Mail domains served here, e.g. `["example.com"]`. The first one is the primary domain. |
+| `data_dir` | *required* | Database, encrypted message blobs, DKIM keys and ACME state. Back it up. |
+
+## `[http]`: web client and API
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `"0.0.0.0:443"` | Address of the web client, API and WKD. |
+| `tls` | `true` | Serve HTTPS. Set to `false` behind a reverse proxy. |
+| `redirect_listen` | none, or `"0.0.0.0:80"` with `[acme]` | Plain-HTTP listener. It redirects to HTTPS and answers ACME challenges. |
+| `trust_proxy` | `false` | Take the client IP from `X-Forwarded-For` (for rate limits). Only enable this behind a proxy. |
+
+## `[smtp]`: receiving mail (MX)
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `"0.0.0.0:25"` | MX listener. `"off"` disables it (e.g. when another MTA hands mail over through [LMTP](lmtp.md)). |
+| `verify_auth` | `true` | Check SPF, DKIM and DMARC. Mail failing DMARC with a `reject`/`quarantine` policy goes to Spam. |
+| `dnsbl` | `[]` | DNS block lists to check connecting IPs against, e.g. `["zen.spamhaus.org"]`. |
+| `require_tls_outbound` | `false` | Refuse to deliver to MX hosts that do not offer STARTTLS (the message is retried and eventually bounced). |
+| `outbound_port` | `25` | Port used when delivering directly to other servers (only changed for tests). |
+
+OnyxMail only accepts mail for its own users and aliases. It is never an open relay. `postmaster@` and `abuse@` are delivered to the first administrator.
+
+## `[acme]`: automatic certificates
+
+Presence of the section enables Let's Encrypt. See [TLS and Let's Encrypt](tls-letsencrypt.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `email` | none | Contact address for the CA account. |
+| `staging` | `false` | Use the Let's Encrypt staging CA. |
+| `directory` | Let's Encrypt | Custom ACME directory URL (overrides `staging`). |
+| `domains` | `[]` | Extra certificate names; `hostname` is always included. |
+| `ca_root` | none | Root certificate (PEM) of a private ACME CA, for testing. |
+
+## `[tls]`: certificate files
+
+Use instead of `[acme]`.
+
+| Key | Meaning |
+|---|---|
+| `cert` | PEM certificate chain, e.g. certbot's `fullchain.pem`. |
+| `key` | PEM private key. |
+
+Both files are reloaded automatically when they change.
+
+## `[lmtp]`: hand-over from another MTA
+
+See [LMTP](lmtp.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | *required* | e.g. `"127.0.0.1:24"`. |
+| `allow_remote` | `false` | Allow a non-loopback address. LMTP has no authentication, so only do this on a private network. |
+
+## `[relay]`: send through a smarthost
+
+Without this section mail is delivered directly to each recipient's MX host over port 25.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `host` | *required* | Relay host name. |
+| `port` | `587` | Relay port. |
+| `username`, `password` | none | SMTP AUTH credentials. |
+| `security` | `"starttls"` | `"starttls"`, `"implicit"` (port 465) or `"none"` (testing only). |
+
+## `[dkim]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `selector` | `"onyx"` | Selector of the RSA key. The Ed25519 key uses `<selector>-ed`. |
+| `enabled` | `true` | Sign outgoing mail. Keys are created in `data_dir/dkim` on first start. |
+
+## `[limits]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_message_size` | `26214400` (25 MiB) | Largest accepted message, in bytes. |
+| `max_recipients` | `50` | Recipients per message. |
+| `send_per_hour` | `200` | Outbound recipients per user per hour. |
+| `max_aliases` | `10` | Aliases each user may create. Reserved names (postmaster, abuse, admin...) can only be taken by administrators. |
+| `retry_days` | `5` | How long undeliverable outbound mail is retried before it bounces. |
+
+## Example: Raspberry Pi at home with a relay
+
+```toml
+hostname = "mail.example.com"
+domains = ["example.com"]
+data_dir = "/var/lib/onyxmail"
+
+[acme]
+email = "me@example.com"
+
+[smtp]
+dnsbl = ["zen.spamhaus.org"]
+
+# The ISP blocks outbound port 25:
+[relay]
+host = "smtp.relay.example"
+port = 587
+username = "apikey"
+password = "…"
+```
