@@ -34,6 +34,42 @@ pub struct Config {
     pub dkim: DkimConfig,
     #[serde(default)]
     pub limits: Limits,
+    /// Two-node active-active replication with a peer server.
+    #[serde(default)]
+    pub replication: Option<ReplicationConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplicationConfig {
+    /// This node: "a" or "b" (the other node uses the other letter).
+    pub node_id: String,
+    /// Base URL of the peer's replication listener, e.g.
+    /// "https://mx2.example.com:8443".
+    pub peer_url: String,
+    /// Replication listener for the peer to pull from.
+    #[serde(default = "default_repl_listen")]
+    pub listen: SocketAddr,
+    /// Serve the listener over TLS with this server's certificate. Set to
+    /// false only on a private link (VPN, WireGuard).
+    #[serde(default = "yes")]
+    pub tls: bool,
+    /// File with the key both nodes share (`onyx-server replication init`).
+    /// Defaults to `<data_dir>/replication.key`.
+    #[serde(default)]
+    pub shared_key_file: Option<PathBuf>,
+    /// Keep changes the peer has not fetched for this many days. A peer
+    /// away longer needs `onyx-server replication resync`.
+    #[serde(default = "default_log_retention")]
+    pub log_retention_days: u32,
+}
+
+fn default_repl_listen() -> SocketAddr {
+    "0.0.0.0:8443".parse().unwrap()
+}
+
+fn default_log_retention() -> u32 {
+    30
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -296,6 +332,21 @@ impl Config {
         {
             bail!("relay.security must be starttls, implicit or none");
         }
+        if let Some(r) = &self.replication {
+            if r.node_id != "a" && r.node_id != "b" {
+                bail!("replication.node_id must be \"a\" or \"b\"");
+            }
+            if !r.peer_url.starts_with("https://") && !r.peer_url.starts_with("http://") {
+                bail!(
+                    "replication.peer_url must start with https:// (or http:// on a private link)"
+                );
+            }
+            if r.tls && self.tls.is_none() && self.acme.is_none() {
+                bail!(
+                    "replication.tls = true needs a [tls] or [acme] certificate (or tls = false on a private link)"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -348,6 +399,13 @@ impl Config {
 
     pub fn dkim_dir(&self) -> PathBuf {
         self.data_dir.join("dkim")
+    }
+
+    pub fn replication_key_path(&self) -> PathBuf {
+        self.replication
+            .as_ref()
+            .and_then(|r| r.shared_key_file.clone())
+            .unwrap_or_else(|| self.data_dir.join("replication.key"))
     }
 
     pub fn example(hostname: &str, domain: &str, data_dir: &Path) -> String {
@@ -404,6 +462,13 @@ selector = "onyx"
 [limits]
 max_message_size = 26214400
 send_per_hour = 200
+
+# Two servers in two places, each with its own storage, both receiving mail
+# and serving users; changes are copied both ways. See doc/replication.md.
+# [replication]
+# node_id = "a"                               # "b" on the other server
+# peer_url = "https://mx2.{domain}:8443"
+# listen = "0.0.0.0:8443"
 "#,
             data_dir = data_dir.display()
         )

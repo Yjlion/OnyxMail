@@ -2,9 +2,10 @@
 //! here is already encrypted.
 
 use onyx_proto::{B64, Mailbox, MessageMeta, role};
-use sqlx::{AssertSqlSafe, Row, Sqlite, SqlitePool, Transaction};
+use sqlx::{AssertSqlSafe, Row, SqliteConnection, SqlitePool};
 
 use crate::error::{Error, Result};
+use crate::replication as repl;
 use crate::state::AppState;
 use crate::util::now;
 
@@ -23,6 +24,11 @@ pub struct User {
     pub locked_key: Option<Vec<u8>>,
     pub is_admin: bool,
     pub disabled: bool,
+    /// JSON, see `onyx_proto::Prefs`.
+    pub prefs: String,
+    /// Sealed TOTP secret (see `totp::seal`) when 2FA is enabled.
+    pub totp_secret: Option<Vec<u8>>,
+    pub totp_last_step: i64,
 }
 
 impl User {
@@ -30,9 +36,13 @@ impl User {
     pub fn is_active(&self) -> bool {
         !self.disabled && self.public_key.is_some() && self.auth_hash.is_some()
     }
+
+    pub fn prefs(&self) -> onyx_proto::Prefs {
+        serde_json::from_str(&self.prefs).unwrap_or_default()
+    }
 }
 
-const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled";
+const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_last_step";
 
 pub async fn user_by_id(db: &SqlitePool, id: i64) -> Result<Option<User>> {
     Ok(sqlx::query_as::<_, User>(AssertSqlSafe(format!(
@@ -82,13 +92,28 @@ pub async fn addresses(db: &SqlitePool, user: &User) -> Result<Vec<String>> {
 /// Create a user placeholder (before signup) with default mailboxes.
 pub async fn create_user(db: &SqlitePool, username: &str, is_admin: bool) -> Result<i64> {
     let mut tx = db.begin().await?;
+    let id = create_user_tx(&mut tx, &repl::new_guid(), username, is_admin, now()).await?;
+    repl::log_user(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Insert a user row and its system mailboxes.
+pub(crate) async fn create_user_tx(
+    conn: &mut SqliteConnection,
+    guid: &str,
+    username: &str,
+    is_admin: bool,
+    created_at: i64,
+) -> Result<i64> {
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO users (username, is_admin, created_at) VALUES (?, ?, ?) RETURNING id",
+        "INSERT INTO users (guid, username, is_admin, created_at) VALUES (?, ?, ?, ?) RETURNING id",
     )
+    .bind(guid)
     .bind(username.trim().to_lowercase())
     .bind(is_admin)
-    .bind(now())
-    .fetch_one(&mut *tx)
+    .bind(created_at)
+    .fetch_one(&mut *conn)
     .await
     .map_err(|e| match e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
@@ -98,17 +123,33 @@ pub async fn create_user(db: &SqlitePool, username: &str, is_admin: bool) -> Res
     })?;
     for r in role::ALL {
         sqlx::query(
-            "INSERT INTO mailboxes (user_id, name, role, uid_validity) VALUES (?, ?, ?, ?)",
+            "INSERT INTO mailboxes (guid, user_id, name, role, uid_validity) VALUES (?, ?, ?, ?, ?)",
         )
+        .bind(repl::role_mailbox_guid(guid, r))
         .bind(id)
         .bind(role::display_name(r))
         .bind(r)
         .bind(new_uid_validity())
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
     }
-    tx.commit().await?;
     Ok(id)
+}
+
+pub(crate) async fn user_guid(conn: &mut SqliteConnection, user_id: i64) -> Result<String> {
+    sqlx::query_scalar("SELECT guid FROM users WHERE id = ?")
+        .bind(user_id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+pub(crate) async fn mailbox_guid(conn: &mut SqliteConnection, mailbox_id: i64) -> Result<String> {
+    sqlx::query_scalar("SELECT guid FROM mailboxes WHERE id = ?")
+        .bind(mailbox_id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or(Error::NotFound)
 }
 
 fn new_uid_validity() -> i64 {
@@ -117,11 +158,11 @@ fn new_uid_validity() -> i64 {
 }
 
 /// Increment and return the user's modseq.
-pub async fn bump_modseq(tx: &mut Transaction<'_, Sqlite>, user_id: i64) -> Result<i64> {
+pub async fn bump_modseq(conn: &mut SqliteConnection, user_id: i64) -> Result<i64> {
     Ok(
         sqlx::query_scalar("UPDATE users SET modseq = modseq + 1 WHERE id = ? RETURNING modseq")
             .bind(user_id)
-            .fetch_one(&mut **tx)
+            .fetch_one(conn)
             .await?,
     )
 }
@@ -195,37 +236,65 @@ fn validate_mailbox_name(name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
-async fn record_mailbox_change(tx: &mut Transaction<'_, Sqlite>, user_id: i64) -> Result<i64> {
-    let m = bump_modseq(tx, user_id).await?;
+pub(crate) async fn record_mailbox_change(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+) -> Result<i64> {
+    let m = bump_modseq(conn, user_id).await?;
     sqlx::query("INSERT INTO mailbox_changes (user_id, modseq) VALUES (?, ?)")
         .bind(user_id)
         .bind(m)
-        .execute(&mut **tx)
+        .execute(&mut *conn)
         .await?;
     Ok(m)
 }
 
 pub async fn create_mailbox(st: &AppState, user_id: i64, name: &str) -> Result<i64> {
     let name = validate_mailbox_name(name)?;
+    let guid = repl::new_guid();
+    let hlc = repl::hlc_now();
     let mut tx = st.db.begin().await?;
-    let id: i64 = sqlx::query_scalar(
-        "INSERT INTO mailboxes (user_id, name, uid_validity) VALUES (?, ?, ?) RETURNING id",
+    let id = insert_mailbox_tx(&mut tx, user_id, &guid, &name, hlc).await?;
+    let m = record_mailbox_change(&mut tx, user_id).await?;
+    let user = user_guid(&mut tx, user_id).await?;
+    repl::log(
+        &mut tx,
+        &repl::Op::MailboxCreate {
+            guid,
+            user,
+            name,
+            hlc,
+        },
     )
+    .await?;
+    tx.commit().await?;
+    st.events.notify(user_id, m);
+    Ok(id)
+}
+
+pub(crate) async fn insert_mailbox_tx(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    guid: &str,
+    name: &str,
+    hlc: i64,
+) -> Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO mailboxes (guid, user_id, name, uid_validity, name_hlc) VALUES (?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(guid)
     .bind(user_id)
-    .bind(&name)
+    .bind(name)
     .bind(new_uid_validity())
-    .fetch_one(&mut *tx)
+    .bind(hlc)
+    .fetch_one(conn)
     .await
     .map_err(|e| match e {
         sqlx::Error::Database(d) if d.is_unique_violation() => {
             Error::Conflict("mailbox exists".into())
         }
         e => e.into(),
-    })?;
-    let m = record_mailbox_change(&mut tx, user_id).await?;
-    tx.commit().await?;
-    st.events.notify(user_id, m);
-    Ok(id)
+    })
 }
 
 pub async fn rename_mailbox(st: &AppState, user_id: i64, id: i64, name: &str) -> Result<()> {
@@ -234,9 +303,11 @@ pub async fn rename_mailbox(st: &AppState, user_id: i64, id: i64, name: &str) ->
     if r.as_deref() == Some(role::INBOX) {
         return Err(Error::BadRequest("cannot rename INBOX".into()));
     }
+    let hlc = repl::hlc_now();
     let mut tx = st.db.begin().await?;
-    sqlx::query("UPDATE mailboxes SET name = ? WHERE id = ?")
+    sqlx::query("UPDATE mailboxes SET name = ?, name_hlc = ? WHERE id = ?")
         .bind(&name)
+        .bind(hlc)
         .bind(id)
         .execute(&mut *tx)
         .await
@@ -247,6 +318,8 @@ pub async fn rename_mailbox(st: &AppState, user_id: i64, id: i64, name: &str) ->
             e => e.into(),
         })?;
     let m = record_mailbox_change(&mut tx, user_id).await?;
+    let guid = mailbox_guid(&mut tx, id).await?;
+    repl::log(&mut tx, &repl::Op::MailboxRename { guid, name, hlc }).await?;
     tx.commit().await?;
     st.events.notify(user_id, m);
     Ok(())
@@ -265,21 +338,54 @@ pub async fn delete_mailbox(st: &AppState, user_id: i64, id: i64) -> Result<()> 
         delete_message(st, user_id, mid).await?;
     }
     let mut tx = st.db.begin().await?;
-    sqlx::query("DELETE FROM mailboxes WHERE id = ?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    let m = record_mailbox_change(&mut tx, user_id).await?;
+    let guid = mailbox_guid(&mut tx, id).await?;
+    let (m, hashes) = delete_mailbox_tx(&mut tx, user_id, id).await?;
+    repl::mark_deleted(&mut tx, &guid).await?;
+    repl::log(
+        &mut tx,
+        &repl::Op::MailboxDelete {
+            guid,
+            hlc: repl::hlc_now(),
+        },
+    )
+    .await?;
     tx.commit().await?;
+    for h in hashes {
+        gc_blob(st, &h).await?;
+    }
     st.events.notify(user_id, m);
     Ok(())
+}
+
+/// Delete a mailbox and whatever messages are still in it. Returns the new
+/// modseq and the blob hashes to garbage-collect after commit.
+pub(crate) async fn delete_mailbox_tx(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    id: i64,
+) -> Result<(i64, Vec<String>)> {
+    let ids: Vec<i64> = sqlx::query_scalar("SELECT id FROM messages WHERE mailbox_id = ?")
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut hashes = vec![];
+    for mid in ids {
+        let (_, h) = delete_message_tx(conn, user_id, mid).await?;
+        hashes.push(h);
+    }
+    sqlx::query("DELETE FROM mailboxes WHERE id = ?")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    let m = record_mailbox_change(conn, user_id).await?;
+    Ok((m, hashes))
 }
 
 // ---------- messages ----------
 
 #[derive(sqlx::FromRow)]
-struct MsgRow {
-    id: i64,
+pub(crate) struct MsgRow {
+    pub id: i64,
     mailbox_id: i64,
     uid: i64,
     flags: String,
@@ -385,33 +491,110 @@ pub async fn insert_message(
     summary: &[u8],
 ) -> Result<MessageMeta> {
     let hash = st.blobs.put(body).await?;
-    let flags = serde_json::to_string(&normalize_flags(flags)).unwrap();
+    let flags = normalize_flags(flags);
+    let guid = repl::new_guid();
+    let hlc = repl::hlc_now();
     let mut tx = st.db.begin().await?;
-    let m = bump_modseq(&mut tx, user_id).await?;
-    let uid: i64 = sqlx::query_scalar("UPDATE mailboxes SET uid_next = uid_next + 1 WHERE id = ? AND user_id = ? RETURNING uid_next - 1")
-        .bind(mailbox_id)
-        .bind(user_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(Error::NotFound)?;
-    let row = sqlx::query_as::<_, MsgRow>(AssertSqlSafe(format!(
-        "INSERT INTO messages (user_id, mailbox_id, uid, flags, size, received_at, blob_hash, summary, modseq)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING {MSG_COLS}"
-    )))
-    .bind(user_id)
-    .bind(mailbox_id)
-    .bind(uid)
-    .bind(&flags)
-    .bind(body.len() as i64)
-    .bind(received_at)
-    .bind(&hash)
-    .bind(summary)
-    .bind(m)
-    .fetch_one(&mut *tx)
+    let (row, m) = insert_message_tx(
+        &mut tx,
+        &NewMessage {
+            user_id,
+            mailbox_id,
+            guid: &guid,
+            flags: &flags,
+            size: body.len() as i64,
+            received_at,
+            blob_hash: &hash,
+            summary,
+            flags_hlc: hlc,
+            place_hlc: hlc,
+        },
+    )
     .await?;
+    let op = repl::Op::MsgInsert(Box::new(repl::MsgInsert {
+        guid,
+        user: user_guid(&mut tx, user_id).await?,
+        mailbox: mailbox_guid(&mut tx, mailbox_id).await?,
+        flags,
+        size: body.len() as i64,
+        received_at,
+        blob: hash,
+        summary: B64(summary.to_vec()),
+        hlc,
+        flags_hlc: None,
+        place_hlc: None,
+    }));
+    repl::log(&mut tx, &op).await?;
     tx.commit().await?;
     st.events.notify(user_id, m);
     Ok(row.into())
+}
+
+pub(crate) struct NewMessage<'a> {
+    pub user_id: i64,
+    pub mailbox_id: i64,
+    pub guid: &'a str,
+    pub flags: &'a [String],
+    pub size: i64,
+    pub received_at: i64,
+    pub blob_hash: &'a str,
+    pub summary: &'a [u8],
+    pub flags_hlc: i64,
+    pub place_hlc: i64,
+}
+
+/// Insert a message row with the next UID of its mailbox. Returns the row
+/// and the new modseq.
+pub(crate) async fn insert_message_tx(
+    conn: &mut SqliteConnection,
+    n: &NewMessage<'_>,
+) -> Result<(MsgRow, i64)> {
+    let m = bump_modseq(conn, n.user_id).await?;
+    let uid: i64 = sqlx::query_scalar("UPDATE mailboxes SET uid_next = uid_next + 1 WHERE id = ? AND user_id = ? RETURNING uid_next - 1")
+        .bind(n.mailbox_id)
+        .bind(n.user_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(Error::NotFound)?;
+    let row = sqlx::query_as::<_, MsgRow>(AssertSqlSafe(format!(
+        "INSERT INTO messages (guid, user_id, mailbox_id, uid, flags, size, received_at, blob_hash, summary, modseq, flags_hlc, place_hlc)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING {MSG_COLS}"
+    )))
+    .bind(n.guid)
+    .bind(n.user_id)
+    .bind(n.mailbox_id)
+    .bind(uid)
+    .bind(serde_json::to_string(n.flags).unwrap())
+    .bind(n.size)
+    .bind(n.received_at)
+    .bind(n.blob_hash)
+    .bind(n.summary)
+    .bind(m)
+    .bind(n.flags_hlc)
+    .bind(n.place_hlc)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok((row, m))
+}
+
+fn merge_flags(
+    cur: &[String],
+    set: Option<&[String]>,
+    add: &[String],
+    remove: &[String],
+) -> Vec<String> {
+    let mut flags = match set {
+        Some(s) => normalize_flags(s),
+        None => cur.to_vec(),
+    };
+    for f in normalize_flags(add) {
+        if !flags.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
+            flags.push(f);
+        }
+    }
+    let rm = normalize_flags(remove);
+    flags.retain(|f| !rm.iter().any(|r| r.eq_ignore_ascii_case(f)));
+    flags
 }
 
 pub async fn update_flags(
@@ -423,47 +606,62 @@ pub async fn update_flags(
     remove: &[String],
 ) -> Result<MessageMeta> {
     let cur = message(&st.db, user_id, id).await?;
-    let mut flags = match set {
-        Some(s) => normalize_flags(s),
-        None => cur.flags.clone(),
-    };
-    for f in normalize_flags(add) {
-        if !flags.iter().any(|x| x.eq_ignore_ascii_case(&f)) {
-            flags.push(f);
-        }
-    }
-    let rm = normalize_flags(remove);
-    flags.retain(|f| !rm.iter().any(|r| r.eq_ignore_ascii_case(f)));
+    let flags = merge_flags(&cur.flags, set, add, remove);
     if flags == cur.flags {
         return Ok(cur);
     }
+    let hlc = repl::hlc_now();
     let mut tx = st.db.begin().await?;
-    let m = bump_modseq(&mut tx, user_id).await?;
-    sqlx::query("UPDATE messages SET flags = ?, modseq = ? WHERE id = ?")
-        .bind(serde_json::to_string(&flags).unwrap())
-        .bind(m)
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
+    let m = set_flags_tx(&mut tx, user_id, id, &flags, hlc).await?;
+    let guid = message_guid(&mut tx, id).await?;
+    repl::log(&mut tx, &repl::Op::MsgFlags { guid, flags, hlc }).await?;
     tx.commit().await?;
     st.events.notify(user_id, m);
     message(&st.db, user_id, id).await
 }
 
-async fn tombstone(
-    tx: &mut Transaction<'_, Sqlite>,
+pub(crate) async fn set_flags_tx(
+    conn: &mut SqliteConnection,
     user_id: i64,
-    msg: &MessageMeta,
+    id: i64,
+    flags: &[String],
+    hlc: i64,
+) -> Result<i64> {
+    let m = bump_modseq(conn, user_id).await?;
+    sqlx::query("UPDATE messages SET flags = ?, modseq = ?, flags_hlc = ? WHERE id = ?")
+        .bind(serde_json::to_string(flags).unwrap())
+        .bind(m)
+        .bind(hlc)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(m)
+}
+
+pub(crate) async fn message_guid(conn: &mut SqliteConnection, id: i64) -> Result<String> {
+    sqlx::query_scalar("SELECT guid FROM messages WHERE id = ?")
+        .bind(id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+async fn tombstone(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    id: i64,
+    mailbox_id: i64,
+    uid: i64,
     modseq: i64,
 ) -> Result<()> {
     sqlx::query("INSERT INTO tombstones (user_id, message_id, mailbox_id, uid, modseq, deleted_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(user_id)
-        .bind(msg.id)
-        .bind(msg.mailbox_id)
-        .bind(msg.uid as i64)
+        .bind(id)
+        .bind(mailbox_id)
+        .bind(uid)
         .bind(modseq)
         .bind(now())
-        .execute(&mut **tx)
+        .execute(conn)
         .await?;
     Ok(())
 }
@@ -480,32 +678,69 @@ pub async fn move_message(
     if cur.mailbox_id == target {
         return Ok(cur);
     }
+    let hlc = repl::hlc_now();
     let mut tx = st.db.begin().await?;
-    let m = bump_modseq(&mut tx, user_id).await?;
-    let uid: i64 = sqlx::query_scalar(
-        "UPDATE mailboxes SET uid_next = uid_next + 1 WHERE id = ? RETURNING uid_next - 1",
-    )
-    .bind(target)
-    .fetch_one(&mut *tx)
-    .await?;
-    let new_id: i64 = sqlx::query_scalar(
-        "INSERT INTO messages (user_id, mailbox_id, uid, flags, size, received_at, blob_hash, summary, modseq)
-         SELECT user_id, ?, ?, flags, size, received_at, blob_hash, summary, ? FROM messages WHERE id = ? RETURNING id",
-    )
-    .bind(target)
-    .bind(uid)
-    .bind(m)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
-    sqlx::query("DELETE FROM messages WHERE id = ?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tombstone(&mut tx, user_id, &cur, m).await?;
+    let (new_id, m) = move_message_tx(&mut tx, user_id, id, target, hlc).await?;
+    let guid = message_guid(&mut tx, new_id).await?;
+    let mailbox = mailbox_guid(&mut tx, target).await?;
+    repl::log(&mut tx, &repl::Op::MsgMove { guid, mailbox, hlc }).await?;
     tx.commit().await?;
     st.events.notify(user_id, m);
     message(&st.db, user_id, new_id).await
+}
+
+/// Move within a transaction; the message keeps its guid. Returns the new
+/// local id and modseq.
+pub(crate) async fn move_message_tx(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    id: i64,
+    target: i64,
+    hlc: i64,
+) -> Result<(i64, i64)> {
+    #[derive(sqlx::FromRow)]
+    struct Full {
+        guid: String,
+        mailbox_id: i64,
+        uid: i64,
+        flags: String,
+        size: i64,
+        received_at: i64,
+        blob_hash: String,
+        summary: Vec<u8>,
+        flags_hlc: i64,
+    }
+    let f: Full = sqlx::query_as(
+        "SELECT guid, mailbox_id, uid, flags, size, received_at, blob_hash, summary, flags_hlc FROM messages WHERE id = ? AND user_id = ?",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Error::NotFound)?;
+    sqlx::query("DELETE FROM messages WHERE id = ?")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    let flags: Vec<String> = serde_json::from_str(&f.flags).unwrap_or_default();
+    let (row, m) = insert_message_tx(
+        conn,
+        &NewMessage {
+            user_id,
+            mailbox_id: target,
+            guid: &f.guid,
+            flags: &flags,
+            size: f.size,
+            received_at: f.received_at,
+            blob_hash: &f.blob_hash,
+            summary: &f.summary,
+            flags_hlc: f.flags_hlc,
+            place_hlc: hlc,
+        },
+    )
+    .await?;
+    tombstone(conn, user_id, id, f.mailbox_id, f.uid, m).await?;
+    Ok((row.id, m))
 }
 
 pub async fn copy_message(
@@ -514,48 +749,92 @@ pub async fn copy_message(
     id: i64,
     target: i64,
 ) -> Result<MessageMeta> {
-    message(&st.db, user_id, id).await?;
+    let cur = message(&st.db, user_id, id).await?;
     mailbox_owned(&st.db, user_id, target).await?;
+    let hash = message_blob_hash(&st.db, user_id, id).await?;
+    let guid = repl::new_guid();
+    let hlc = repl::hlc_now();
     let mut tx = st.db.begin().await?;
-    let m = bump_modseq(&mut tx, user_id).await?;
-    let uid: i64 = sqlx::query_scalar(
-        "UPDATE mailboxes SET uid_next = uid_next + 1 WHERE id = ? RETURNING uid_next - 1",
+    let (row, m) = insert_message_tx(
+        &mut tx,
+        &NewMessage {
+            user_id,
+            mailbox_id: target,
+            guid: &guid,
+            flags: &cur.flags,
+            size: cur.size as i64,
+            received_at: cur.received_at,
+            blob_hash: &hash,
+            summary: &cur.summary.0,
+            flags_hlc: hlc,
+            place_hlc: hlc,
+        },
     )
-    .bind(target)
-    .fetch_one(&mut *tx)
     .await?;
-    let new_id: i64 = sqlx::query_scalar(
-        "INSERT INTO messages (user_id, mailbox_id, uid, flags, size, received_at, blob_hash, summary, modseq)
-         SELECT user_id, ?, ?, flags, size, received_at, blob_hash, summary, ? FROM messages WHERE id = ? RETURNING id",
-    )
-    .bind(target)
-    .bind(uid)
-    .bind(m)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let op = repl::Op::MsgInsert(Box::new(repl::MsgInsert {
+        guid,
+        user: user_guid(&mut tx, user_id).await?,
+        mailbox: mailbox_guid(&mut tx, target).await?,
+        flags: cur.flags.clone(),
+        size: cur.size as i64,
+        received_at: cur.received_at,
+        blob: hash,
+        summary: cur.summary.clone(),
+        hlc,
+        flags_hlc: None,
+        place_hlc: None,
+    }));
+    repl::log(&mut tx, &op).await?;
     tx.commit().await?;
     st.events.notify(user_id, m);
-    message(&st.db, user_id, new_id).await
+    Ok(row.into())
 }
 
 pub async fn delete_message(st: &AppState, user_id: i64, id: i64) -> Result<()> {
-    let cur = message(&st.db, user_id, id).await?;
-    let hash = message_blob_hash(&st.db, user_id, id).await?;
+    message(&st.db, user_id, id).await?;
     let mut tx = st.db.begin().await?;
-    let m = bump_modseq(&mut tx, user_id).await?;
-    sqlx::query("DELETE FROM messages WHERE id = ?")
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-    tombstone(&mut tx, user_id, &cur, m).await?;
+    let guid = message_guid(&mut tx, id).await?;
+    let (m, hash) = delete_message_tx(&mut tx, user_id, id).await?;
+    repl::mark_deleted(&mut tx, &guid).await?;
+    repl::log(
+        &mut tx,
+        &repl::Op::MsgDelete {
+            guid,
+            hlc: repl::hlc_now(),
+        },
+    )
+    .await?;
     tx.commit().await?;
     gc_blob(st, &hash).await?;
     st.events.notify(user_id, m);
     Ok(())
 }
 
-async fn gc_blob(st: &AppState, hash: &str) -> Result<()> {
+/// Delete a message row (with a tombstone for clients). Returns the new
+/// modseq and the blob hash to garbage-collect after commit.
+pub(crate) async fn delete_message_tx(
+    conn: &mut SqliteConnection,
+    user_id: i64,
+    id: i64,
+) -> Result<(i64, String)> {
+    let (mailbox_id, uid, hash): (i64, i64, String) = sqlx::query_as(
+        "SELECT mailbox_id, uid, blob_hash FROM messages WHERE id = ? AND user_id = ?",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(Error::NotFound)?;
+    let m = bump_modseq(conn, user_id).await?;
+    sqlx::query("DELETE FROM messages WHERE id = ?")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    tombstone(conn, user_id, id, mailbox_id, uid, m).await?;
+    Ok((m, hash))
+}
+
+pub(crate) async fn gc_blob(st: &AppState, hash: &str) -> Result<()> {
     let refs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE blob_hash = ?")
         .bind(hash)
         .fetch_one(&st.db)

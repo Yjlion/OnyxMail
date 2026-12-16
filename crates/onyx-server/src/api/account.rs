@@ -129,6 +129,7 @@ pub async fn signup(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    crate::replication::log_user(&mut tx, user.id).await?;
     tx.commit().await?;
     tracing::info!(user = user.username, "signup completed");
     let user = store::user_by_id(&st.db, user.id)
@@ -147,6 +148,8 @@ async fn account_of(st: &State, u: &User) -> Result<Account> {
         public_key: B64(u.public_key.clone().unwrap_or_default()),
         fingerprint: u.fingerprint.clone().unwrap_or_default(),
         is_admin: u.is_admin,
+        prefs: u.prefs(),
+        totp_enabled: u.totp_secret.is_some(),
     })
 }
 
@@ -189,6 +192,25 @@ pub async fn login(
         return Err(Error::InvalidCredentials);
     }
     let user = user.unwrap();
+    if user.totp_secret.is_some() {
+        match second_factor(
+            &st,
+            &user,
+            req.totp.as_deref(),
+            req.recovery_code.as_deref(),
+        )
+        .await
+        {
+            Ok(()) => {}
+            Err(Error::TotpInvalid) => {
+                st.login_limiter.hit(&ip_key);
+                st.login_limiter.hit(&user_key);
+                tracing::info!(user = name, ip, "login failed: wrong second factor");
+                return Err(Error::TotpInvalid);
+            }
+            Err(e) => return Err(e),
+        }
+    }
     st.login_limiter.reset(&user_key);
     let token = auth::create_session(&st.db, user.id, req.client.as_deref()).await?;
     Ok(Json(login_response(&st, &user, token).await?))
@@ -233,6 +255,7 @@ pub async fn change_password(
         .bind(sha256_hex(a.token.as_bytes()))
         .execute(&mut *tx)
         .await?;
+    crate::replication::log_user(&mut tx, a.user.id).await?;
     tx.commit().await?;
     Ok(Json(serde_json::json!({})))
 }
@@ -289,6 +312,7 @@ pub async fn add_alias(
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
     list_aliases(S(st), a).await
 }
 
@@ -302,5 +326,192 @@ pub async fn delete_alias(
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
     list_aliases(S(st), a).await
+}
+
+/// Check a TOTP code or a recovery code for a user with 2FA enabled. A code
+/// is consumed: the same TOTP step or recovery code never works twice.
+async fn second_factor(
+    st: &State,
+    user: &User,
+    totp: Option<&str>,
+    recovery: Option<&str>,
+) -> Result<()> {
+    let totp_given = totp.is_some_and(|c| !c.trim().is_empty());
+    let recovery_given = recovery.is_some_and(|c| !c.trim().is_empty());
+    if totp_given {
+        let secret = user
+            .totp_secret
+            .as_deref()
+            .and_then(|s| crate::totp::open(&st.secret, s))
+            .ok_or_else(|| Error::Internal(anyhow::anyhow!("cannot unseal TOTP secret")))?;
+        let step = crate::totp::verify(&secret, totp.unwrap(), now(), user.totp_last_step)
+            .ok_or(Error::TotpInvalid)?;
+        // Compare-and-set, so two concurrent logins cannot share one code.
+        let n =
+            sqlx::query("UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?")
+                .bind(step)
+                .bind(user.id)
+                .bind(step)
+                .execute(&st.db)
+                .await?
+                .rows_affected();
+        if n != 1 {
+            return Err(Error::TotpInvalid);
+        }
+        // The used step travels to the peer so the code fails there too.
+        crate::replication::log_user_now(&st.db, user.id).await?;
+        return Ok(());
+    }
+    if recovery_given {
+        let n = sqlx::query("DELETE FROM recovery_codes WHERE user_id = ? AND code_hash = ?")
+            .bind(user.id)
+            .bind(crate::totp::recovery_hash(recovery.unwrap()))
+            .execute(&st.db)
+            .await?
+            .rows_affected();
+        if n != 1 {
+            return Err(Error::TotpInvalid);
+        }
+        tracing::info!(user = user.username, "recovery code used");
+        crate::replication::log_user_now(&st.db, user.id).await?;
+        return Ok(());
+    }
+    Err(Error::TotpRequired)
+}
+
+pub async fn set_prefs(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(prefs): Json<Prefs>,
+) -> Result<Json<Account>> {
+    prefs.validate().map_err(Error::BadRequest)?;
+    sqlx::query("UPDATE users SET prefs = ? WHERE id = ?")
+        .bind(serde_json::to_string(&prefs).unwrap())
+        .bind(a.user.id)
+        .execute(&st.db)
+        .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
+    let user = store::user_by_id(&st.db, a.user.id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    Ok(Json(account_of(&st, &user).await?))
+}
+
+/// Start 2FA enrolment: a new pending secret, active once confirmed.
+pub async fn totp_setup(S(st): S<State>, a: AuthUser) -> Result<Json<TotpSetupResponse>> {
+    if a.user.totp_secret.is_some() {
+        return Err(Error::Conflict(
+            "two-factor authentication is already enabled".into(),
+        ));
+    }
+    let secret = crate::totp::new_secret();
+    sqlx::query("UPDATE users SET totp_pending = ? WHERE id = ?")
+        .bind(crate::totp::seal(&st.secret, &secret))
+        .bind(a.user.id)
+        .execute(&st.db)
+        .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
+    Ok(Json(TotpSetupResponse {
+        secret: crate::totp::base32_encode(&secret),
+        uri: crate::totp::uri(&secret, &st.cfg.hostname, &a.user.username),
+    }))
+}
+
+async fn store_recovery_codes(st: &State, user_id: i64) -> Result<Vec<String>> {
+    let codes = crate::totp::new_recovery_codes();
+    let mut tx = st.db.begin().await?;
+    sqlx::query("DELETE FROM recovery_codes WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    for c in &codes {
+        sqlx::query("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)")
+            .bind(user_id)
+            .bind(crate::totp::recovery_hash(c))
+            .execute(&mut *tx)
+            .await?;
+    }
+    crate::replication::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(codes)
+}
+
+/// Confirm enrolment with a first code; returns the recovery codes.
+pub async fn totp_enable(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(req): Json<TotpCodeRequest>,
+) -> Result<Json<RecoveryCodes>> {
+    if a.user.totp_secret.is_some() {
+        return Err(Error::Conflict(
+            "two-factor authentication is already enabled".into(),
+        ));
+    }
+    let pending: Option<Vec<u8>> =
+        sqlx::query_scalar("SELECT totp_pending FROM users WHERE id = ?")
+            .bind(a.user.id)
+            .fetch_one(&st.db)
+            .await?;
+    let sealed = pending.ok_or_else(|| Error::BadRequest("start the setup first".into()))?;
+    let secret = crate::totp::open(&st.secret, &sealed)
+        .ok_or_else(|| Error::Internal(anyhow::anyhow!("cannot unseal TOTP secret")))?;
+    let step = crate::totp::verify(&secret, &req.code, now(), 0).ok_or(Error::TotpInvalid)?;
+    sqlx::query(
+        "UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = ? WHERE id = ?",
+    )
+    .bind(step)
+    .bind(a.user.id)
+    .execute(&st.db)
+    .await?;
+    tracing::info!(user = a.user.username, "two-factor authentication enabled");
+    Ok(Json(RecoveryCodes {
+        codes: store_recovery_codes(&st, a.user.id).await?,
+    }))
+}
+
+/// Turn 2FA off. Needs a current code (or a recovery code).
+pub async fn totp_disable(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(req): Json<TotpCodeRequest>,
+) -> Result<Json<Account>> {
+    if a.user.totp_secret.is_none() {
+        return Ok(Json(account_of(&st, &a.user).await?));
+    }
+    let code = req.code.trim();
+    let is_totp = code.chars().filter(|c| !c.is_whitespace()).count() == 6
+        && code
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace());
+    let (t, r) = if is_totp {
+        (Some(code), None)
+    } else {
+        (None, Some(code))
+    };
+    second_factor(&st, &a.user, t, r).await?;
+    crate::admin::reset_2fa(&st.db, a.user.id).await?;
+    tracing::info!(user = a.user.username, "two-factor authentication disabled");
+    let user = store::user_by_id(&st.db, a.user.id)
+        .await?
+        .ok_or(Error::NotFound)?;
+    Ok(Json(account_of(&st, &user).await?))
+}
+
+/// Replace the recovery codes. Needs a current TOTP code.
+pub async fn regenerate_recovery_codes(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(req): Json<TotpCodeRequest>,
+) -> Result<Json<RecoveryCodes>> {
+    if a.user.totp_secret.is_none() {
+        return Err(Error::BadRequest(
+            "two-factor authentication is not enabled".into(),
+        ));
+    }
+    second_factor(&st, &a.user, Some(&req.code), None).await?;
+    Ok(Json(RecoveryCodes {
+        codes: store_recovery_codes(&st, a.user.id).await?,
+    }))
 }

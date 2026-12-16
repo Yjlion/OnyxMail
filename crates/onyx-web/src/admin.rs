@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use onyx_proto::{AdminOverview, AdminUser, DnsRecord, InviteResponse, QueueItem};
 
+use crate::i18n::{t, tf};
 use crate::state::{Ctx, session};
 use crate::util;
 
@@ -45,16 +46,16 @@ pub fn AdminPage() -> impl IntoView {
     };
     view! {
         <section class="settings admin">
-            <h2>"Administration"</h2>
+            <h2>{t("admin.title")}</h2>
             <Show
                 when=is_admin
-                fallback=|| view! { <p class="muted">"Only administrators can open this page."</p> }
+                fallback=|| view! { <p class="muted">{t("admin.only")}</p> }
             >
                 <nav class="tabs" role="tablist">
-                    {tab_btn(Tab::Overview, "Overview")}
-                    {tab_btn(Tab::Users, "Users")}
-                    {tab_btn(Tab::Queue, "Outbound queue")}
-                    {tab_btn(Tab::Dns, "DNS records")}
+                    {tab_btn(Tab::Overview, t("admin.tab.overview"))}
+                    {tab_btn(Tab::Users, t("admin.tab.users"))}
+                    {tab_btn(Tab::Queue, t("admin.tab.queue"))}
+                    {tab_btn(Tab::Dns, t("admin.tab.dns"))}
                 </nav>
                 {move || match tab.get() {
                     Tab::Overview => view! { <Overview /> }.into_any(),
@@ -81,21 +82,28 @@ fn Overview() -> impl IntoView {
     }
     move || {
         let Some(o) = data.get() else {
-            return view! { <p class="muted">"Loading…"</p> }.into_any();
+            return view! { <p class="muted">{t("app.loading_short")}</p> }.into_any();
         };
         let tls = match &o.tls {
-            None => "Not configured (behind a reverse proxy?)".to_string(),
-            Some(t) if t.pending => "Let's Encrypt: waiting for the first certificate".to_string(),
-            Some(t) => {
-                let src = if t.source == "acme" {
-                    "Let's Encrypt"
+            None => t("admin.tls_none").to_string(),
+            Some(ts) if ts.pending => t("admin.tls_pending").to_string(),
+            Some(ts) => {
+                let src = if ts.source == "acme" {
+                    t("admin.tls_acme")
                 } else {
-                    "Certificate files"
+                    t("admin.tls_files")
                 };
-                match t.expires_at {
+                match ts.expires_at {
                     Some(e) => {
                         let days = (e - js_sys::Date::now() as i64 / 1000) / 86400;
-                        format!("{src} · {} · expires in {days} days", t.names.join(", "))
+                        tf(
+                            "admin.tls_expires",
+                            &[
+                                ("source", src),
+                                ("names", &ts.names.join(", ")),
+                                ("days", &days.to_string()),
+                            ],
+                        )
                     }
                     None => src.to_string(),
                 }
@@ -108,28 +116,49 @@ fn Overview() -> impl IntoView {
         });
         view! {
             <div class="stats">
-                <div class="stat"><span class="num">{o.active_users}</span><span class="lbl">{format!("active users ({} total)", o.users)}</span></div>
-                <div class="stat"><span class="num">{o.messages}</span><span class="lbl">"stored messages"</span></div>
-                <div class="stat"><span class="num">{util::human_size(o.storage_bytes.max(0) as usize)}</span><span class="lbl">"encrypted mail"</span></div>
-                <div class="stat" class:alert={o.queue_len > 0}><span class="num">{o.queue_len}</span><span class="lbl">"queued outbound"</span></div>
+                <div class="stat"><span class="num">{o.active_users}</span><span class="lbl">{tf("admin.active_users", &[("total", &o.users.to_string())])}</span></div>
+                <div class="stat"><span class="num">{o.messages}</span><span class="lbl">{t("admin.stored_messages")}</span></div>
+                <div class="stat"><span class="num">{util::human_size(o.storage_bytes.max(0) as usize)}</span><span class="lbl">{t("admin.encrypted_mail")}</span></div>
+                <div class="stat" class:alert={o.queue_len > 0}><span class="num">{o.queue_len}</span><span class="lbl">{t("admin.queued")}</span></div>
             </div>
             <div class="card">
-                <h3>"Server"</h3>
+                <h3>{t("admin.server")}</h3>
                 <dl class="details">
-                    <dt>"Host name"</dt><dd>{o.hostname.clone()}</dd>
-                    <dt>"Mail domains"</dt><dd>{o.domains.join(", ")}</dd>
-                    <dt>"Version"</dt><dd>{format!("OnyxMail {}", o.version)}</dd>
-                    <dt>"Uptime"</dt><dd>{uptime(o.uptime_secs)}</dd>
-                    <dt>"TLS"</dt><dd class:warn-text=tls_warn>{tls}</dd>
-                    <dt>"Inbound SMTP"</dt><dd>{o.smtp_listen.clone().unwrap_or_else(|| "disabled".into())}</dd>
-                    <dt>"LMTP"</dt><dd>{o.lmtp.clone().unwrap_or_else(|| "disabled".into())}</dd>
-                    <dt>"Outbound"</dt><dd>{o.relay.clone().map(|r| format!("via relay {r}")).unwrap_or_else(|| "direct to MX".into())}</dd>
-                    <dt>"DKIM selector"</dt><dd>{o.dkim_selector.clone().unwrap_or_else(|| "disabled".into())}</dd>
+                    <dt>{t("admin.hostname")}</dt><dd>{o.hostname.clone()}</dd>
+                    <dt>{t("admin.domains")}</dt><dd>{o.domains.join(", ")}</dd>
+                    <dt>{t("admin.version")}</dt><dd>{format!("OnyxMail {}", o.version)}</dd>
+                    <dt>{t("admin.uptime")}</dt><dd>{uptime(o.uptime_secs)}</dd>
+                    <dt>{t("admin.tls")}</dt><dd class:warn-text=tls_warn>{tls}</dd>
+                    <dt>{t("admin.smtp_in")}</dt><dd>{o.smtp_listen.clone().unwrap_or_else(|| t("admin.disabled").into())}</dd>
+                    <dt>{t("admin.lmtp")}</dt><dd>{o.lmtp.clone().unwrap_or_else(|| t("admin.disabled").into())}</dd>
+                    <dt>{t("admin.outbound")}</dt><dd>{o.relay.clone().map(|r| tf("admin.via_relay", &[("relay", &r)])).unwrap_or_else(|| t("admin.direct").into())}</dd>
+                    <dt>{t("admin.dkim")}</dt><dd>{o.dkim_selector.clone().unwrap_or_else(|| t("admin.disabled").into())}</dd>
                 </dl>
-                <p class="muted small">
-                    "Message contents, subjects and senders are encrypted with each user's key. Administrators cannot read them."
-                </p>
+                <p class="muted small">{t("admin.cannot_read")}</p>
             </div>
+            {o.replication.clone().map(|r| {
+                let changes = |n: i64| tf("admin.repl.changes", &[("n", &n.to_string())]);
+                view! {
+                    <div class="card">
+                        <h3>{t("admin.replication")}</h3>
+                        <dl class="details">
+                            <dt>{t("admin.repl.peer")}</dt>
+                            <dd><span class="mono" dir="ltr">{r.peer_url.clone()}</span> {format!(" ({} → {})", r.node_id, if r.node_id == "a" { "b" } else { "a" })}</dd>
+                            <dt>{t("admin.repl.status")}</dt>
+                            <dd class:warn-text=!r.connected>
+                                {if r.connected { t("admin.repl.connected") } else { t("admin.repl.unreachable") }}
+                                {r.last_error.clone().map(|e| view! { <span class="muted small">{format!(" — {e}")}</span> })}
+                            </dd>
+                            <dt>{t("admin.repl.last_contact")}</dt>
+                            <dd>{r.last_contact.map(util::long_date).unwrap_or_else(|| t("admin.repl.never").into())}</dd>
+                            <dt>{t("admin.repl.behind")}</dt><dd>{changes(r.behind)}</dd>
+                            <dt>{t("admin.repl.unsent")}</dt><dd>{changes(r.unsent)}</dd>
+                            <dt>{t("admin.repl.conflicts")}</dt><dd>{r.conflicts}</dd>
+                        </dl>
+                        <p class="muted small">{t("admin.repl.hint")}</p>
+                    </div>
+                }
+            })}
         }
         .into_any()
     }
@@ -142,8 +171,8 @@ fn InviteBox(inv: InviteResponse) -> impl IntoView {
     view! {
         <div class="invite">
             <p>
-                "Send this one-time signup link to " <strong>{inv.address.clone()}</strong>
-                {format!(" (valid until {}):", util::long_date(inv.expires_at))}
+                {t("admin.invite_send")} <strong dir="ltr">{inv.address.clone()}</strong>
+                {tf("admin.invite_valid", &[("date", &util::long_date(inv.expires_at))])}
             </p>
             <div class="hrow">
                 <input type="text" class="mono" readonly value=url on:focus=|ev| {
@@ -152,9 +181,9 @@ fn InviteBox(inv: InviteResponse) -> impl IntoView {
                         i.select();
                     }
                 } />
-                <button on:click=move |_| copy(&url2)>"Copy"</button>
+                <button on:click=move |_| copy(&url2)>{t("app.copy")}</button>
             </div>
-            <p class="muted small">"They choose their password in the browser; their keys are created on their device."</p>
+            <p class="muted small">{t("admin.invite_hint")}</p>
         </div>
     }
 }
@@ -214,15 +243,10 @@ fn Users() -> impl IntoView {
 
     let act = move |u: AdminUser, action: &'static str| {
         let question = match action {
-            "disable" => format!(
-                "Disable {}? They are signed out everywhere and their mail is refused until re-enabled.",
-                u.address
-            ),
-            "reset" => format!(
-                "Reset {}?\n\nTheir encryption keys and ALL their mail are permanently deleted — nobody can decrypt it without their old password. They get a new signup link.",
-                u.address
-            ),
-            "delete" => format!("Permanently delete {} and all their mail?", u.address),
+            "disable" => tf("admin.confirm_disable", &[("user", &u.address)]),
+            "reset" => tf("admin.confirm_reset", &[("user", &u.address)]),
+            "reset-2fa" => tf("admin.confirm_reset_2fa", &[("user", &u.address)]),
+            "delete" => tf("admin.confirm_delete", &[("user", &u.address)]),
             _ => String::new(),
         };
         if !question.is_empty() && !util::confirm(&question) {
@@ -249,42 +273,44 @@ fn Users() -> impl IntoView {
 
     view! {
         <form class="card" on:submit=add>
-            <h3>"Add a user"</h3>
+            <h3>{t("admin.add_user")}</h3>
             <div class="hrow">
-                <input type="text" placeholder=placeholder bind:value=address aria-label="Address" />
-                <label class="check"><input type="checkbox" bind:checked=make_admin /> "Administrator"</label>
-                <button type="submit" class="primary" disabled=busy>"Create signup link"</button>
+                <input type="text" placeholder=placeholder bind:value=address aria-label=t("admin.col.address") dir="ltr" />
+                <label class="check"><input type="checkbox" bind:checked=make_admin /> {t("admin.make_admin")}</label>
+                <button type="submit" class="primary" disabled=busy>{t("admin.create_link")}</button>
             </div>
             {move || invite.get().map(|inv| view! { <InviteBox inv /> })}
         </form>
         <div class="card">
-            <h3>"Users"</h3>
+            <h3>{t("admin.users")}</h3>
             {move || match users.get() {
-                None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+                None => view! { <p class="muted">{t("app.loading_short")}</p> }.into_any(),
                 Some(list) => view! {
                     <div class="table-wrap">
                     <table class="table">
-                        <thead><tr><th>"Address"</th><th>"State"</th><th class="num">"Messages"</th><th class="num">"Storage"</th><th></th></tr></thead>
+                        <thead><tr><th>{t("admin.col.address")}</th><th>{t("admin.col.state")}</th><th class="num">{t("admin.col.messages")}</th><th class="num">{t("admin.col.storage")}</th><th></th></tr></thead>
                         <tbody>
                             {list.into_iter().map(|u| {
                                 let me = my_id() == Some(u.id);
                                 let state = u.state.clone();
-                                let (u1, u2, u3, u4, u5) = (u.clone(), u.clone(), u.clone(), u.clone(), u.clone());
+                                let (u1, u2, u3, u4, u5, u6) = (u.clone(), u.clone(), u.clone(), u.clone(), u.clone(), u.clone());
+                                let state_label = match state.as_str() { "active" => t("admin.state.active"), "invited" => t("admin.state.invited"), _ => t("admin.state.disabled") };
                                 view! {
                                     <tr>
                                         <td>
-                                            <div>{u.address.clone()} {u.is_admin.then(|| view! { <span class="badge">"admin"</span> })} {me.then(|| view! { <span class="muted small">" (you)"</span> })}</div>
-                                            {(!u.aliases.is_empty()).then(|| view! { <div class="muted small">{format!("aliases: {}", u.aliases.join(", "))}</div> })}
+                                            <div><span dir="ltr">{u.address.clone()}</span> {u.is_admin.then(|| view! { <span class="badge">{t("admin.badge_admin")}</span> })} {u.totp.then(|| view! { <span class="badge">"2FA"</span> })} {me.then(|| view! { <span class="muted small">{t("admin.you")}</span> })}</div>
+                                            {(!u.aliases.is_empty()).then(|| view! { <div class="muted small" dir="auto">{tf("admin.aliases", &[("list", &u.aliases.join(", "))])}</div> })}
                                         </td>
-                                        <td><span class=format!("pill state-{state}")>{state.clone()}</span></td>
+                                        <td><span class=format!("pill state-{state}")>{state_label}</span></td>
                                         <td class="num">{u.messages}</td>
                                         <td class="num">{util::human_size(u.storage_bytes.max(0) as usize)}</td>
                                         <td class="actions">
-                                            {(state == "invited").then(|| view! { <button class="small" on:click=move |_| act(u1.clone(), "invite")>"New link"</button> })}
-                                            {(!me && state == "disabled").then(|| view! { <button class="small" on:click=move |_| act(u2.clone(), "enable")>"Enable"</button> })}
-                                            {(!me && state != "disabled").then(|| view! { <button class="small" on:click=move |_| act(u5.clone(), "disable")>"Disable"</button> })}
-                                            {(!me && state == "active").then(|| view! { <button class="small danger" on:click=move |_| act(u3.clone(), "reset")>"Reset"</button> })}
-                                            {(!me).then(|| view! { <button class="small danger" on:click=move |_| act(u4.clone(), "delete")>"Delete"</button> })}
+                                            {(state == "invited").then(|| view! { <button class="small" on:click=move |_| act(u1.clone(), "invite")>{t("admin.new_link")}</button> })}
+                                            {(!me && state == "disabled").then(|| view! { <button class="small" on:click=move |_| act(u2.clone(), "enable")>{t("admin.enable")}</button> })}
+                                            {(!me && state != "disabled").then(|| view! { <button class="small" on:click=move |_| act(u5.clone(), "disable")>{t("admin.disable")}</button> })}
+                                            {(!me && state == "active").then(|| view! { <button class="small danger" on:click=move |_| act(u3.clone(), "reset")>{t("admin.reset")}</button> })}
+                                            {(!me && u.totp).then(|| view! { <button class="small" on:click=move |_| act(u6.clone(), "reset-2fa")>{t("admin.reset_2fa")}</button> })}
+                                            {(!me).then(|| view! { <button class="small danger" on:click=move |_| act(u4.clone(), "delete")>{t("admin.delete")}</button> })}
                                         </td>
                                     </tr>
                                 }
@@ -294,9 +320,7 @@ fn Users() -> impl IntoView {
                     </div>
                 }.into_any(),
             }}
-            <p class="muted small">
-                "Forgotten passwords cannot be recovered: mail is encrypted with a key only the user's password unlocks. Reset gives the user a fresh, empty account."
-            </p>
+            <p class="muted small">{t("admin.users_hint")}</p>
         </div>
     }
 }
@@ -319,7 +343,7 @@ fn Queue() -> impl IntoView {
         let Some(s) = session() else { return };
         spawn_local(async move {
             match s.admin_queue_retry().await {
-                Ok(n) => ctx.info(format!("Retrying {n} message(s) now.")),
+                Ok(n) => ctx.info(tf("admin.retrying", &[("n", &n.to_string())])),
                 Err(e) => ctx.api_error(e),
             }
             util::sleep(1500).await;
@@ -327,7 +351,7 @@ fn Queue() -> impl IntoView {
         });
     };
     let drop_item = move |id: i64| {
-        if !util::confirm("Drop this message from the queue? The sender is not notified.") {
+        if !util::confirm(t("admin.drop_confirm")) {
             return;
         }
         let Some(s) = session() else { return };
@@ -341,20 +365,20 @@ fn Queue() -> impl IntoView {
     view! {
         <div class="card">
             <div class="hrow spread">
-                <h3>"Outbound queue"</h3>
+                <h3>{t("admin.tab.queue")}</h3>
                 <div class="hrow">
-                    <button class="small" on:click=move |_| reload()>"Refresh"</button>
-                    <button class="small primary" on:click=retry>"Retry all now"</button>
+                    <button class="small" on:click=move |_| reload()>{t("admin.refresh")}</button>
+                    <button class="small primary" on:click=retry>{t("admin.retry_all")}</button>
                 </div>
             </div>
-            <p class="muted small">"Messages to other servers that could not be delivered yet. They are retried with back-off and bounced to the sender after the retry period."</p>
+            <p class="muted small">{t("admin.queue_hint")}</p>
             {move || match items.get() {
-                None => view! { <p class="muted">"Loading…"</p> }.into_any(),
-                Some(q) if q.is_empty() => view! { <p class="empty-note">"The queue is empty: all outbound mail has been delivered."</p> }.into_any(),
+                None => view! { <p class="muted">{t("app.loading_short")}</p> }.into_any(),
+                Some(q) if q.is_empty() => view! { <p class="empty-note">{t("admin.queue_empty")}</p> }.into_any(),
                 Some(q) => view! {
                     <div class="table-wrap">
                     <table class="table">
-                        <thead><tr><th>"From"</th><th>"To"</th><th class="num">"Attempts"</th><th>"Next try"</th><th>"Last error"</th><th></th></tr></thead>
+                        <thead><tr><th>{t("admin.col.from")}</th><th>{t("admin.col.to")}</th><th class="num">{t("admin.col.attempts")}</th><th>{t("admin.col.next")}</th><th>{t("admin.col.error")}</th><th></th></tr></thead>
                         <tbody>
                             {q.into_iter().map(|i| {
                                 let id = i.id;
@@ -365,7 +389,7 @@ fn Queue() -> impl IntoView {
                                         <td class="num">{i.attempts}</td>
                                         <td>{util::short_date(i.next_attempt)}</td>
                                         <td class="small mono err-cell">{i.last_error.unwrap_or_default()}</td>
-                                        <td class="actions"><button class="small danger" on:click=move |_| drop_item(id)>"Drop"</button></td>
+                                        <td class="actions"><button class="small danger" on:click=move |_| drop_item(id)>{t("admin.drop")}</button></td>
                                     </tr>
                                 }
                             }).collect_view()}
@@ -392,14 +416,14 @@ fn Dns() -> impl IntoView {
     }
     view! {
         <div class="card">
-            <h3>"DNS records"</h3>
-            <p class="muted small">"Publish these at your DNS provider so other servers deliver to you and trust your mail (SPF, DKIM, DMARC)."</p>
+            <h3>{t("admin.tab.dns")}</h3>
+            <p class="muted small">{t("admin.dns_hint")}</p>
             {move || match recs.get() {
-                None => view! { <p class="muted">"Loading…"</p> }.into_any(),
+                None => view! { <p class="muted">{t("app.loading_short")}</p> }.into_any(),
                 Some(r) => view! {
                     <div class="table-wrap">
                     <table class="table dns">
-                        <thead><tr><th>"Name"</th><th>"Type"</th><th>"Value"</th><th></th></tr></thead>
+                        <thead><tr><th>{t("admin.col.name")}</th><th>{t("admin.col.type")}</th><th>{t("admin.col.value")}</th><th></th></tr></thead>
                         <tbody>
                             {r.into_iter().map(|r| {
                                 let v = r.value.clone();
@@ -411,7 +435,7 @@ fn Dns() -> impl IntoView {
                                             <div class="mono value">{r.value}</div>
                                             {r.note.map(|n| view! { <div class="muted small">{n}</div> })}
                                         </td>
-                                        <td class="actions"><button class="small" on:click=move |_| copy(&v)>"Copy"</button></td>
+                                        <td class="actions"><button class="small" on:click=move |_| copy(&v)>{t("app.copy")}</button></td>
                                     </tr>
                                 }
                             }).collect_view()}

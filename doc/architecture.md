@@ -11,6 +11,7 @@
  Bridge  ─HTTPS─▶│      SSE live updates, WKD                                          │
                  │ outbound queue ─▶ DKIM sign ─▶ recipient MX or relay               │
  LE CA ──HTTP───▶│ :80 ACME challenges + redirect; certificate renewal task            │
+ Peer  ◀─HTTPS──▶│ :8443 replication: change log, blobs, snapshots (optional)          │
                  └─────────────────────────────────────────────────────────────────────┘
 ```
 

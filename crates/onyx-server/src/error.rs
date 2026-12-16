@@ -10,6 +10,10 @@ pub enum Error {
     Unauthorized,
     #[error("invalid credentials")]
     InvalidCredentials,
+    #[error("a code from your authenticator app is required")]
+    TotpRequired,
+    #[error("the authentication code is wrong or was already used")]
+    TotpInvalid,
     #[error("{0}")]
     Forbidden(String),
     #[error("not found")]
@@ -40,6 +44,8 @@ impl IntoResponse for Error {
             Error::BadRequest(_) => (StatusCode::BAD_REQUEST, "bad_request"),
             Error::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
             Error::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            Error::TotpRequired => (StatusCode::UNAUTHORIZED, onyx_proto::error::TOTP_REQUIRED),
+            Error::TotpInvalid => (StatusCode::UNAUTHORIZED, onyx_proto::error::TOTP_INVALID),
             Error::Forbidden(_) => (StatusCode::FORBIDDEN, "forbidden"),
             Error::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             Error::Conflict(_) => (StatusCode::CONFLICT, "conflict"),

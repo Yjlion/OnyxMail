@@ -6,6 +6,7 @@ use wasm_bindgen::prelude::Closure;
 use crate::admin::AdminPage;
 use crate::auth::{Login, Signup};
 use crate::compose::Composer;
+use crate::i18n::t;
 use crate::mail::MailPage;
 use crate::settings::SettingsPage;
 use crate::state::{Ctx, Page, Route, mailbox_label, session, sorted_mailboxes};
@@ -15,6 +16,7 @@ use crate::util::{self, navigate};
 pub fn App() -> impl IntoView {
     let ctx = Ctx::new();
     provide_context(ctx);
+    crate::prefs::init(&ctx);
 
     let on_hash = Closure::<dyn Fn()>::new(move || ctx.route.set(Route::parse(&util::hash())));
     let _ = util::window()
@@ -23,18 +25,23 @@ pub fn App() -> impl IntoView {
 
     let page = Memo::new(move |_| ctx.page());
 
-    view! {
-        <Toast />
-        {move || match page.get() {
-            Page::Signup(token) => view! { <Signup token /> }.into_any(),
-            Page::Login => view! { <Login /> }.into_any(),
-            Page::Mail => view! { <Shell><MailPage /></Shell> }.into_any(),
-            Page::Settings => view! { <Shell><SettingsPage /></Shell> }.into_any(),
-            Page::Admin => view! { <Shell><AdminPage /></Shell> }.into_any(),
-        }}
-        <Show when=move || ctx.compose.with(Option::is_some)>
-            <Composer />
-        </Show>
+    // Everything below re-renders when the language changes, so views can
+    // use plain `t("key")` lookups.
+    move || {
+        ctx.lang.track();
+        view! {
+            <Toast />
+            {move || match page.get() {
+                Page::Signup(token) => view! { <Signup token /> }.into_any(),
+                Page::Login => view! { <Login /> }.into_any(),
+                Page::Mail => view! { <Shell><MailPage /></Shell> }.into_any(),
+                Page::Settings => view! { <Shell><SettingsPage /></Shell> }.into_any(),
+                Page::Admin => view! { <Shell><AdminPage /></Shell> }.into_any(),
+            }}
+            <Show when=move || ctx.compose.with(Option::is_some)>
+                <Composer />
+            </Show>
+        }
     }
 }
 
@@ -64,7 +71,7 @@ fn Shell(children: Children) -> impl IntoView {
     let reading = Memo::new(move |_| ctx.selected_msg().is_some());
 
     let new_folder = move |_| {
-        let Some(name) = util::prompt("New folder name", "") else {
+        let Some(name) = util::prompt(t("app.new_folder_prompt"), "") else {
             return;
         };
         let name = name.trim().to_string();
@@ -88,7 +95,7 @@ fn Shell(children: Children) -> impl IntoView {
                     "OnyxMail"
                 </div>
                 <button class="primary compose-btn" on:click=move |_| ctx.compose.set(Some(Default::default()))>
-                    "New message"
+                    {t("app.new_message")}
                 </button>
                 <nav class="mailboxes">
                     <For
@@ -111,23 +118,23 @@ fn Shell(children: Children) -> impl IntoView {
                             }
                         }
                     />
-                    <button class="link small" on:click=new_folder>"+ New folder"</button>
+                    <button class="link small" on:click=new_folder>{t("app.new_folder")}</button>
                 </nav>
                 <div class="account">
                     <div class="who" title=move || ctx.account.get().map(|a| a.fingerprint).unwrap_or_default()>
                         {move || ctx.account.get().map(|a| a.username).unwrap_or_default()}
                     </div>
-                    <a href="#/settings" class:active=move || matches!(ctx.route.get(), Route::Settings)>"Settings"</a>
+                    <a href="#/settings" class:active=move || matches!(ctx.route.get(), Route::Settings)>{t("app.settings")}</a>
                     <Show when=move || ctx.account.with(|a| a.as_ref().is_some_and(|a| a.is_admin))>
-                        <a href="#/admin" class:active=move || matches!(ctx.route.get(), Route::Admin)>"Administration"</a>
+                        <a href="#/admin" class:active=move || matches!(ctx.route.get(), Route::Admin)>{t("app.admin")}</a>
                     </Show>
-                    <button class="link" on:click=move |_| ctx.logout()>"Sign out"</button>
+                    <button class="link" on:click=move |_| ctx.logout()>{t("app.sign_out")}</button>
                 </div>
             </aside>
             <div class="content">
                 <button
                     class="menu-btn"
-                    aria-label="Folders"
+                    aria-label=t("app.folders")
                     on:click=move |ev| {
                         ev.stop_propagation();
                         menu_open.update(|v| *v = !*v)

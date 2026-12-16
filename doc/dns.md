@@ -14,6 +14,10 @@ Run `onyx-server dns` (or open **Administration → DNS records** in the web cli
 
 Also ask your hosting provider to set the **reverse DNS (PTR)** of the server's IP address to `mail.example.com`. Many large providers reject mail from addresses without matching reverse DNS.
 
+## Two servers
+
+With [replication](replication.md), publish one MX record per server (same priority to share the load, or different for primary and backup). Both servers' addresses must pass SPF: `v=spf1 mx -all` covers every MX host.
+
 ## Several domains
 
 List them all in `domains = ["example.com", "example.org"]`. Each one needs its own MX, SPF, DMARC and DKIM records, all pointing at the same host name. `onyx-server dns` prints all of them.

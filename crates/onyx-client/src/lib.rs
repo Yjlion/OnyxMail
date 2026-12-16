@@ -11,6 +11,7 @@ use onyx_crypto::{KdfParams, PrivateKey, PublicKey, kdf, mime};
 use onyx_proto::*;
 use serde::{Deserialize, Serialize};
 
+pub mod html;
 pub mod pgpmime;
 
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +35,16 @@ pub enum Error {
 impl Error {
     pub fn is_unauthorized(&self) -> bool {
         matches!(self, Error::Api { status: 401, .. })
+    }
+
+    /// Login needs a code from the authenticator app.
+    pub fn needs_totp(&self) -> bool {
+        matches!(self, Error::Api { code, .. } if code == onyx_proto::error::TOTP_REQUIRED)
+    }
+
+    /// The second factor was wrong (or already used).
+    pub fn bad_totp(&self) -> bool {
+        matches!(self, Error::Api { code, .. } if code == onyx_proto::error::TOTP_INVALID)
     }
 }
 
@@ -214,12 +225,20 @@ impl Client {
     }
 
     /// Log in with username + password. The password never leaves this process.
-    pub async fn login(
-        mut self,
-        username: &str,
-        password: &str,
-        client_name: &str,
-    ) -> Result<Session> {
+    ///
+    /// For accounts with two-factor authentication this fails with an error
+    /// for which [`Error::needs_totp`] is true; use [`Client::prepare_login`]
+    /// and [`PendingLogin::finish`] to supply the code without running the
+    /// (slow) key derivation again.
+    pub async fn login(self, username: &str, password: &str, client_name: &str) -> Result<Session> {
+        self.prepare_login(username, password)
+            .await?
+            .finish(client_name, None)
+            .await
+    }
+
+    /// First half of a login: fetch the KDF parameters and derive the keys.
+    pub async fn prepare_login(self, username: &str, password: &str) -> Result<PendingLogin> {
         let username = username.trim().to_lowercase();
         let pre: PreloginResponse = self
             .post(
@@ -234,26 +253,70 @@ impl Client {
             return Err(Error::WeakKdf);
         }
         let keys = kdf::derive(password, &username, &pre.salt.0, params)?;
-        let resp: LoginResponse = self
+        Ok(PendingLogin {
+            client: self,
+            username,
+            auth_key: keys.auth_key.to_vec(),
+            kek: keys.kek,
+        })
+    }
+}
+
+/// Second factor for [`PendingLogin::finish`].
+#[derive(Debug, Clone, Copy)]
+pub enum SecondFactor<'a> {
+    Totp(&'a str),
+    RecoveryCode(&'a str),
+}
+
+/// Keys derived from the password, waiting for the server to accept them
+/// (possibly after a second factor). Holds secrets: drop it when done.
+#[derive(Clone)]
+pub struct PendingLogin {
+    client: Client,
+    username: String,
+    auth_key: Vec<u8>,
+    kek: [u8; 32],
+}
+
+impl PendingLogin {
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub async fn finish(
+        &self,
+        client_name: &str,
+        second: Option<SecondFactor<'_>>,
+    ) -> Result<Session> {
+        let mut client = self.client.clone();
+        let (totp, recovery_code) = match second {
+            Some(SecondFactor::Totp(c)) => (Some(c.trim().to_string()), None),
+            Some(SecondFactor::RecoveryCode(c)) => (None, Some(c.trim().to_string())),
+            None => (None, None),
+        };
+        let resp: LoginResponse = client
             .post(
                 "/auth/login",
                 &LoginRequest {
-                    username: username.clone(),
-                    auth_key: B64(keys.auth_key.to_vec()),
+                    username: self.username.clone(),
+                    auth_key: B64(self.auth_key.clone()),
                     client: Some(client_name.to_string()),
+                    totp,
+                    recovery_code,
                 },
             )
             .await?;
-        let key = PrivateKey::unlock(&resp.locked_private_key.0, &keys.kek, &username)?;
+        let key = PrivateKey::unlock(&resp.locked_private_key.0, &self.kek, &self.username)?;
         // Make sure the server handed us the key that matches our account.
         if key.fingerprint() != resp.account.fingerprint {
             return Err(Error::Other(
                 "server returned a private key that does not match the account".into(),
             ));
         }
-        self.token = Some(resp.token);
+        client.token = Some(resp.token);
         Ok(Session {
-            client: self,
+            client,
             account: resp.account,
             key,
         })
@@ -327,6 +390,52 @@ impl Session {
     pub async fn refresh_account(&mut self) -> Result<&Account> {
         self.account = self.client.get("/account").await?;
         Ok(&self.account)
+    }
+
+    /// Save web client preferences; returns the updated account.
+    pub async fn set_prefs(&mut self, prefs: &Prefs) -> Result<&Account> {
+        self.account = self
+            .client
+            .send_json(reqwest::Method::PUT, "/account/prefs", prefs)
+            .await?;
+        Ok(&self.account)
+    }
+
+    // ----- two-factor authentication -----
+
+    /// Start enrolment: returns the secret to show as a QR code.
+    pub async fn totp_setup(&self) -> Result<TotpSetupResponse> {
+        self.client.post("/auth/totp/setup", &()).await
+    }
+
+    /// Confirm enrolment with a first code; returns the recovery codes.
+    pub async fn totp_enable(&mut self, code: &str) -> Result<Vec<String>> {
+        let r: RecoveryCodes = self
+            .client
+            .post("/auth/totp/enable", &TotpCodeRequest { code: code.into() })
+            .await?;
+        self.refresh_account().await?;
+        Ok(r.codes)
+    }
+
+    /// Turn 2FA off with a current code or a recovery code.
+    pub async fn totp_disable(&mut self, code: &str) -> Result<()> {
+        self.account = self
+            .client
+            .post("/auth/totp/disable", &TotpCodeRequest { code: code.into() })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn regenerate_recovery_codes(&self, code: &str) -> Result<Vec<String>> {
+        let r: RecoveryCodes = self
+            .client
+            .post(
+                "/auth/recovery-codes",
+                &TotpCodeRequest { code: code.into() },
+            )
+            .await?;
+        Ok(r.codes)
     }
 
     // ----- mailboxes -----
@@ -708,7 +817,7 @@ impl Session {
         body: &str,
         in_reply_to: Option<&str>,
     ) -> Result<SendResponse> {
-        let raw = self.build_message(to, cc, bcc, subject, body, in_reply_to, &[]);
+        let raw = self.build_message(to, cc, bcc, subject, body, None, in_reply_to, &[]);
         let mut all: Vec<String> = to.to_vec();
         all.extend_from_slice(cc);
         all.extend_from_slice(bcc);
@@ -716,6 +825,8 @@ impl Session {
     }
 
     /// Build an RFC 5322 message from the account's primary address.
+    /// With `html`, the message is `multipart/alternative`: the HTML is
+    /// sanitized, and the text part is derived from it when `body` is empty.
     /// `attachments` are `(filename, content-type, data)`.
     #[allow(clippy::too_many_arguments)]
     pub fn build_message(
@@ -725,6 +836,7 @@ impl Session {
         bcc: &[String],
         subject: &str,
         body: &str,
+        html: Option<&str>,
         in_reply_to: Option<&str>,
         attachments: &[(String, String, Vec<u8>)],
     ) -> Vec<u8> {
@@ -756,11 +868,19 @@ impl Session {
             .rsplit_once('@')
             .map(|(_, d)| d)
             .unwrap_or("localhost");
+        let html = html.map(html::sanitize);
+        let text = match &html {
+            Some(h) if body.trim().is_empty() => html::to_text(h),
+            _ => body.to_string(),
+        };
         let mut m = mail_builder::MessageBuilder::new()
             .from(from)
             .subject(subject)
             .message_id(format!("{}@{domain}", random_id()))
-            .text_body(body.to_string());
+            .text_body(text);
+        if let Some(h) = html {
+            m = m.html_body(h);
+        }
         if !to.is_empty() {
             m = m.to(list(to));
         }

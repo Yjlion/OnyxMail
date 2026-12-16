@@ -11,6 +11,7 @@ OnyxMail is a small, self-hosted mail server that stores mail encrypted with eac
 5. [Administration](admin.md): the web admin portal and the `onyx-server` command line.
 6. [Backups and upgrades](backup.md).
 7. [LMTP: OnyxMail behind Postfix or Exim](lmtp.md).
+8. [Two servers in two places: replication](replication.md).
 
 ## Using it
 

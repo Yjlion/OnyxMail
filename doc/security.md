@@ -33,6 +33,7 @@ The test suite checks that no message text or subject is ever written to the dat
 - HTML mail is rendered in a **sandboxed iframe without scripts**, with its own CSP that blocks all remote content (tracking pixels, remote images, fonts, CSS). The real-browser test asserts that a reachable tracking server receives no request.
 - Links in mail open in a new tab without a referrer.
 - The unlocked key lives only in page memory: nothing in `localStorage`/`IndexedDB`. Reloading signs you out.
+- Optional **two-factor authentication** (TOTP, RFC 6238, with 10 single-use recovery codes). The TOTP secret is stored encrypted with a key derived from the server secret, recovery codes only as SHA-256 hashes, and each code is accepted once. Failed codes count towards the login rate limit. 2FA protects sign-in; the mail itself still needs the password to decrypt.
 - Session tokens are random 256-bit values, stored hashed on the server. Login attempts are rate-limited per IP and account.
 
 ## Limitations

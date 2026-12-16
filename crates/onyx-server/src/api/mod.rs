@@ -4,7 +4,7 @@ use axum::routing::{delete, get, post};
 
 use crate::state::State;
 
-mod account;
+pub(crate) mod account;
 mod admin;
 mod keys;
 
@@ -26,6 +26,14 @@ pub fn router(st: State) -> Router {
         .route("/auth/logout", post(account::logout))
         .route("/auth/password", post(account::change_password))
         .route("/account", get(account::account))
+        .route("/account/prefs", axum::routing::put(account::set_prefs))
+        .route("/auth/totp/setup", post(account::totp_setup))
+        .route("/auth/totp/enable", post(account::totp_enable))
+        .route("/auth/totp/disable", post(account::totp_disable))
+        .route(
+            "/auth/recovery-codes",
+            post(account::regenerate_recovery_codes),
+        )
         .route(
             "/aliases",
             get(account::list_aliases).post(account::add_alias),

@@ -14,6 +14,10 @@ Open the signup link your administrator sent you, pick a display name and a pass
 
 Enter your address (or just the name before `@`) and password. Deriving your keys takes a second or two by design: it makes password guessing expensive. The unlocked key is kept in memory only, so **reloading the page signs you out**.
 
+Users with two-factor authentication then enter the 6-digit code from their authenticator app, or one of their recovery codes.
+
+![Two-factor sign-in](../screenshot/login-2fa.png)
+
 ## Reading
 
 - The list shows sender, subject and a preview. These are stored encrypted and decrypted by your browser.
@@ -36,20 +40,36 @@ As you type recipients, the composer shows how the message will travel:
 | 🔒 **PGP** | External recipient who publishes an OpenPGP key (WKD). The message is sent as PGP/MIME. |
 | **Not end-to-end** | Ordinary external recipient. The message leaves over TLS when the receiving server supports it, like normal email. |
 
+New messages are written as **rich text** by default: the toolbar has bold, italic, underline, strike-through, lists, quotes and links. The message is sent as HTML with a plain-text alternative made from it, and only a small set of safe tags and `http`/`https`/`mailto` links is kept. Press **Plain text** to write plain text instead (formatting is removed after a confirmation); *Settings → Appearance* chooses the default. Replies and forwards quote the original in the same format.
+
 Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are stored encrypted to your own key.
 
 ## Settings
 
 ![Settings](../screenshot/settings.png)
 
+- **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
+- **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
+![Two-factor setup](../screenshot/settings-2fa.png)
+
 - **Change password**: re-encrypts your private key with the new password on your device and signs out other sessions.
 - **Aliases**: extra addresses that deliver to your inbox and that you can send from.
 - **Folders**: create, rename, delete.
 - **Keys**: your fingerprint (give it to correspondents so they can verify your key), and export of your public key, or of your private key (as an armored, unencrypted file; keep it safe).
 
+## Languages
+
+The web client is available in English, Nederlands, Deutsch, Français, Español, Português, Italiano, Polski, Svenska, עברית (Hebrew), ייִדיש (Yiddish), 中文 and 日本語. It starts in the browser's language and can be changed on the sign-in page or in *Settings → Appearance*. Hebrew and Yiddish use a right-to-left layout.
+
+![Hebrew, dark theme with the teal accent](../screenshot/settings-he.png)
+
+![Replying in Hebrew to an English message](../screenshot/compose-he.png)
+
+Translations live in [`crates/onyx-web/locales/`](../crates/onyx-web/locales/), one flat JSON file per language; `en.json` is the source. The non-English files were machine-assisted and **would benefit from review by native speakers**: corrections are welcome. A test checks that every file has every key and the same `{placeholders}`.
+
 ## Phones and dark mode
 
-The layout adapts to small screens, and it follows the system's dark mode.
+The layout adapts to small screens. It follows the system's dark mode unless you pick light or dark in Settings.
 
 <p>
 <img src="../screenshot/mobile-inbox.png" width="260" alt="Phone inbox">

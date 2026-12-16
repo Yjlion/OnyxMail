@@ -50,3 +50,11 @@ selector = "onyx"
 [limits]
 max_message_size = 26214400
 send_per_hour = 200
+
+# Two servers in two places, each with its own storage, both receiving mail
+# and serving users; changes are copied both ways. See
+# /usr/share/doc/onyxmail or doc/replication.md.
+# [replication]
+# node_id = "a"                               # "b" on the other server
+# peer_url = "https://mx2.example.com:8443"
+# listen = "0.0.0.0:8443"

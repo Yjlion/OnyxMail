@@ -102,11 +102,10 @@ pub fn download(name: &str, ctype: &str, data: &[u8]) {
     let _ = web_sys::Url::revoke_object_url(&url);
 }
 
+/// The `value` of the element an event came from: `<input>`, `<select>` or
+/// `<textarea>`.
 pub fn input_value(ev: &web_sys::Event) -> String {
-    ev.target()
-        .and_then(|t| t.dyn_into::<web_sys::HtmlInputElement>().ok())
-        .map(|i| i.value())
-        .unwrap_or_default()
+    leptos::prelude::event_target_value(ev)
 }
 
 /// Read the files picked in an `<input type=file>`.

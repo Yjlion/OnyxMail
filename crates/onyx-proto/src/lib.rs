@@ -134,6 +134,21 @@ pub struct LoginRequest {
     /// Free-form client name shown in the session list, e.g. "onyx-bridge".
     #[serde(default)]
     pub client: Option<String>,
+    /// Current code from the authenticator app, if two-factor authentication
+    /// is enabled. Without it the server answers 401 [`error::TOTP_REQUIRED`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub totp: Option<String>,
+    /// A single-use recovery code instead of `totp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_code: Option<String>,
+}
+
+/// Machine-readable `ApiError::error` codes clients act on.
+pub mod error {
+    /// Password was right, but the account needs a second factor.
+    pub const TOTP_REQUIRED: &str = "totp_required";
+    /// The second factor (TOTP or recovery code) was wrong.
+    pub const TOTP_INVALID: &str = "totp_invalid";
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -154,6 +169,85 @@ pub struct Account {
     pub public_key: B64,
     pub fingerprint: String,
     pub is_admin: bool,
+    #[serde(default)]
+    pub prefs: Prefs,
+    /// Two-factor authentication is enabled.
+    #[serde(default)]
+    pub totp_enabled: bool,
+}
+
+/// Web client preferences, stored on the server so they follow the user.
+/// Every field is optional: `None` means "use the default".
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Prefs {
+    /// UI language, one of [`prefs::LANGUAGES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    /// "system", "light" or "dark".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// One of [`prefs::ACCENTS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<String>,
+    /// Compose rich text (HTML) instead of plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compose_html: Option<bool>,
+}
+
+pub mod prefs {
+    /// UI languages the web client ships (BCP 47 codes). The first is the default.
+    pub const LANGUAGES: [&str; 13] = [
+        "en", "nl", "de", "fr", "es", "pt", "it", "pl", "sv", "he", "yi", "zh", "ja",
+    ];
+    pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+    /// Accent colour presets. The first is the default.
+    pub const ACCENTS: [&str; 8] = [
+        "onyx", "blue", "teal", "green", "amber", "orange", "rose", "purple",
+    ];
+
+    impl super::Prefs {
+        /// Check every set field against the known values.
+        pub fn validate(&self) -> Result<(), String> {
+            if let Some(l) = &self.lang
+                && !LANGUAGES.contains(&l.as_str())
+            {
+                return Err(format!("unknown language {l:?}"));
+            }
+            if let Some(t) = &self.theme
+                && !THEMES.contains(&t.as_str())
+            {
+                return Err(format!("unknown theme {t:?}"));
+            }
+            if let Some(a) = &self.accent
+                && !ACCENTS.contains(&a.as_str())
+            {
+                return Err(format!("unknown accent {a:?}"));
+            }
+            Ok(())
+        }
+    }
+}
+
+// ---------- two-factor authentication ----------
+
+/// Start enrolment: a new secret, not active until confirmed with a code.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TotpSetupResponse {
+    /// Base32 secret, for manual entry.
+    pub secret: String,
+    /// `otpauth://totp/...` URI, for the QR code.
+    pub uri: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TotpCodeRequest {
+    pub code: String,
+}
+
+/// Fresh single-use recovery codes (shown once).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecoveryCodes {
+    pub codes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -389,6 +483,29 @@ pub struct AdminOverview {
     pub lmtp: Option<String>,
     pub smtp_listen: Option<String>,
     pub dkim_selector: Option<String>,
+    /// Two-node replication, when configured.
+    #[serde(default)]
+    pub replication: Option<ReplicationStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplicationStatus {
+    /// This node, "a" or "b".
+    pub node_id: String,
+    pub peer_url: String,
+    /// The peer answered within the last two minutes without error.
+    pub connected: bool,
+    /// Unix seconds we last reached the peer.
+    pub last_contact: Option<i64>,
+    /// Unix seconds the peer last fetched our changes.
+    pub peer_pulled_at: Option<i64>,
+    /// Changes made on the peer not yet applied here.
+    pub behind: i64,
+    /// Changes made here the peer has not applied yet.
+    pub unsent: i64,
+    /// Conflicts settled automatically (same name created on both nodes...).
+    pub conflicts: i64,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -423,6 +540,9 @@ pub struct AdminUser {
     pub storage_bytes: i64,
     pub aliases: Vec<String>,
     pub created_at: i64,
+    /// Two-factor authentication is enabled.
+    #[serde(default)]
+    pub totp: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

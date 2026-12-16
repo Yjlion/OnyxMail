@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -37,6 +38,9 @@ enum Cmd {
         /// Read the password from this environment variable instead of prompting.
         #[arg(long)]
         password_env: Option<String>,
+        /// Code from your authenticator app (asked for when needed if not given).
+        #[arg(long)]
+        totp: Option<String>,
     },
     /// Remove an account from this computer.
     Logout { user: String },
@@ -84,16 +88,41 @@ async fn main() -> anyhow::Result<()> {
             server,
             user,
             password_env,
+            totp,
         } => {
             let password = match password_env {
                 Some(var) => std::env::var(&var).with_context(|| format!("${var} is not set"))?,
                 None => rpassword::prompt_password(format!("Password for {user}: "))?,
             };
             println!("Deriving keys (this takes a few seconds)...");
-            let session = Client::new(&server)
-                .login(&user, &password, "onyx-bridge")
+            let pending = Client::new(&server)
+                .prepare_login(&user, &password)
                 .await
                 .context("login failed")?;
+            let mut code = totp;
+            let session = loop {
+                let second = code.as_deref().map(|c| {
+                    if c.trim().len() > 8 {
+                        onyx_client::SecondFactor::RecoveryCode(c)
+                    } else {
+                        onyx_client::SecondFactor::Totp(c)
+                    }
+                });
+                match pending.finish("onyx-bridge", second).await {
+                    Ok(s) => break s,
+                    Err(e)
+                        if e.needs_totp() || (e.bad_totp() && std::io::stdin().is_terminal()) =>
+                    {
+                        if e.bad_totp() {
+                            eprintln!("That code was wrong or already used.");
+                        }
+                        code = Some(rpassword::prompt_password(
+                            "Two-factor code (or a recovery code): ",
+                        )?);
+                    }
+                    Err(e) => return Err(anyhow::Error::from(e).context("login failed")),
+                }
+            };
             let addr = session.account.username.clone();
             let bridge_password = match vault.load_account(&addr) {
                 Ok(a) => a.bridge_password,
