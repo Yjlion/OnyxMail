@@ -1,6 +1,9 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use onyx_proto::{TotpSetupResponse, prefs::ACCENTS};
 
+use crate::auth::LangPicker;
+use crate::i18n::{t, tf};
 use crate::state::{Ctx, session, sorted_mailboxes, with_session_mut};
 use crate::util;
 
@@ -8,9 +11,11 @@ use crate::util;
 pub fn SettingsPage() -> impl IntoView {
     view! {
         <section class="settings">
-            <h2>"Settings"</h2>
+            <h2>{t("settings.title")}</h2>
             <AccountCard />
+            <AppearanceCard />
             <PasswordCard />
+            <TwoFactorCard />
             <AliasCard />
             <FolderCard />
             <KeyCard />
@@ -25,20 +30,106 @@ fn AccountCard() -> impl IntoView {
         ctx.account.get().map(|a| {
             view! {
                 <div class="card">
-                    <h3>"Account"</h3>
+                    <h3>{t("settings.account")}</h3>
                     <dl class="details">
-                        <dt>"Address"</dt><dd>{a.username.clone()}</dd>
-                        <dt>"Name"</dt><dd>{a.display_name.clone().unwrap_or_else(|| "—".into())}</dd>
-                        <dt>"All addresses"</dt><dd>{a.addresses.join(", ")}</dd>
-                        <dt>"Key fingerprint"</dt><dd class="mono">{a.fingerprint.clone()}</dd>
-                        {a.is_admin.then(|| view! { <dt>"Role"</dt><dd>"Administrator"</dd> })}
+                        <dt>{t("settings.address")}</dt><dd dir="ltr">{a.username.clone()}</dd>
+                        <dt>{t("settings.name")}</dt><dd dir="auto">{a.display_name.clone().unwrap_or_else(|| "—".into())}</dd>
+                        <dt>{t("settings.all_addresses")}</dt><dd dir="ltr">{a.addresses.join(", ")}</dd>
+                        <dt>{t("settings.fingerprint")}</dt><dd class="mono" dir="ltr">{a.fingerprint.clone()}</dd>
+                        {a.is_admin.then(|| view! { <dt>{t("settings.role")}</dt><dd>{t("settings.administrator")}</dd> })}
                     </dl>
-                    <p class="muted small">
-                        "Give your fingerprint to correspondents so they can verify your key. Others can fetch your public key through Web Key Directory (WKD)."
-                    </p>
+                    <p class="muted small">{t("settings.fingerprint_hint")}</p>
                 </div>
             }
         })
+    }
+}
+
+/// Language, colour theme, accent and compose format.
+#[component]
+fn AppearanceCard() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let theme = move || {
+        ctx.prefs
+            .with(|p| p.theme.clone().unwrap_or_else(|| "system".into()))
+    };
+    let accent = move || {
+        ctx.prefs
+            .with(|p| p.accent.clone().unwrap_or_else(|| ACCENTS[0].into()))
+    };
+    let theme_btn = move |value: &'static str, label: &'static str| {
+        view! {
+            <button
+                type="button"
+                class="seg"
+                class:active=move || theme() == value
+                aria-pressed=move || (theme() == value).to_string()
+                on:click=move |_| crate::prefs::update(&ctx, |p| p.theme = Some(value.into()))
+            >
+                {label}
+            </button>
+        }
+    };
+    let accent_label = |a: &str| -> &'static str {
+        match a {
+            "blue" => t("settings.accent.blue"),
+            "teal" => t("settings.accent.teal"),
+            "green" => t("settings.accent.green"),
+            "amber" => t("settings.accent.amber"),
+            "orange" => t("settings.accent.orange"),
+            "rose" => t("settings.accent.rose"),
+            "purple" => t("settings.accent.purple"),
+            _ => t("settings.accent.onyx"),
+        }
+    };
+    view! {
+        <div class="card">
+            <h3>{t("settings.appearance")}</h3>
+            <label class="row-label">
+                {t("app.language")}
+                <LangPicker />
+                <span class="muted small">{t("settings.language_hint")}</span>
+            </label>
+            <div class="row-label">
+                <span class="label">{t("settings.theme")}</span>
+                <div class="segmented" role="group" aria-label=t("settings.theme")>
+                    {theme_btn("system", t("settings.theme_system"))}
+                    {theme_btn("light", t("settings.theme_light"))}
+                    {theme_btn("dark", t("settings.theme_dark"))}
+                </div>
+            </div>
+            <div class="row-label">
+                <span class="label">{t("settings.accent")}</span>
+                <div class="swatches" role="radiogroup" aria-label=t("settings.accent")>
+                    {ACCENTS.into_iter().map(|a| {
+                        let label = accent_label(a);
+                        view! {
+                            <button
+                                type="button"
+                                class=format!("swatch accent-{a}")
+                                role="radio"
+                                title=label
+                                aria-label=label
+                                aria-checked=move || (accent() == a).to_string()
+                                class:active=move || accent() == a
+                                on:click=move |_| crate::prefs::update(&ctx, |p| p.accent = Some(a.into()))
+                            ></button>
+                        }
+                    }).collect_view()}
+                </div>
+            </div>
+            <label class="check">
+                <input
+                    type="checkbox"
+                    prop:checked=move || ctx.prefs.with(|p| p.compose_html.unwrap_or(true))
+                    on:change=move |ev| {
+                        let on = event_target_checked(&ev);
+                        crate::prefs::update(&ctx, |p| p.compose_html = Some(on));
+                    }
+                />
+                {t("settings.compose_html")}
+            </label>
+        </div>
     }
 }
 
@@ -54,11 +145,11 @@ fn PasswordCard() -> impl IntoView {
     let submit = move |_| {
         let (c, n) = (current.get_untracked(), new.get_untracked());
         if n.chars().count() < 10 {
-            err.set(Some("Use at least 10 characters.".into()));
+            err.set(Some(t("settings.min_10").into()));
             return;
         }
         if n != new2.get_untracked() {
-            err.set(Some("The new passwords do not match.".into()));
+            err.set(Some(t("settings.new_mismatch").into()));
             return;
         }
         let Some(mut s) = session() else { return };
@@ -72,11 +163,9 @@ fn PasswordCard() -> impl IntoView {
                     current.set(String::new());
                     new.set(String::new());
                     new2.set(String::new());
-                    ctx.info("Password changed. Your other sessions were signed out.");
+                    ctx.info(t("settings.password_changed"));
                 }
-                Err(e) if e.is_unauthorized() => {
-                    err.set(Some("The current password is wrong.".into()))
-                }
+                Err(e) if e.is_unauthorized() => err.set(Some(t("settings.current_wrong").into())),
                 Err(e) => err.set(Some(e.to_string())),
             }
             busy.set(false);
@@ -85,17 +174,201 @@ fn PasswordCard() -> impl IntoView {
 
     view! {
         <form class="card" on:submit=|ev| ev.prevent_default()>
-            <h3>"Change password"</h3>
-            <p class="muted small">
-                "Your private key is re-encrypted with the new password on this device. The server never sees either password."
-            </p>
-            <label>"Current password" <input type="password" autocomplete="current-password" bind:value=current /></label>
-            <label>"New password" <input type="password" autocomplete="new-password" bind:value=new /></label>
-            <label>"Repeat new password" <input type="password" autocomplete="new-password" bind:value=new2 /></label>
+            <h3>{t("settings.change_password")}</h3>
+            <p class="muted small">{t("settings.password_hint")}</p>
+            <label>{t("settings.current_password")} <input type="password" autocomplete="current-password" bind:value=current /></label>
+            <label>{t("settings.new_password")} <input type="password" autocomplete="new-password" bind:value=new /></label>
+            <label>{t("settings.repeat_new")} <input type="password" autocomplete="new-password" bind:value=new2 /></label>
             {move || err.get().map(|e| view! { <p class="error">{e}</p> })}
             <button type="submit" class="primary" disabled=busy on:click=submit>
-                {move || if busy.get() { "Re-encrypting key…" } else { "Change password" }}
+                {move || if busy.get() { t("settings.reencrypting") } else { t("settings.change_password") }}
             </button>
+        </form>
+    }
+}
+
+#[derive(Clone)]
+enum TfaStep {
+    Idle,
+    /// Enrolment started: show the QR code and ask for a first code.
+    Setup(TotpSetupResponse),
+    /// Show freshly generated recovery codes once.
+    Codes(Vec<String>),
+    /// Ask for a code to turn 2FA off.
+    Disable,
+    /// Ask for a code to replace the recovery codes.
+    Regenerate,
+}
+
+fn qr_svg(data: &str) -> String {
+    qrcode::QrCode::new(data.as_bytes())
+        .map(|q| {
+            q.render::<qrcode::render::svg::Color>()
+                .min_dimensions(180, 180)
+                .dark_color(qrcode::render::svg::Color("#000000"))
+                .light_color(qrcode::render::svg::Color("#ffffff"))
+                .build()
+        })
+        .unwrap_or_default()
+}
+
+#[component]
+fn TwoFactorCard() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let step = RwSignal::new(TfaStep::Idle);
+    let code = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let err = RwSignal::new(None::<String>);
+    let enabled = move || {
+        ctx.account
+            .with(|a| a.as_ref().is_some_and(|a| a.totp_enabled))
+    };
+
+    let sync_account = move |s: &onyx_client::Session| {
+        let a = s.account.clone();
+        with_session_mut(|cur| cur.account = a.clone());
+        ctx.account.set(Some(a));
+    };
+    let fail = move |e: onyx_client::Error| {
+        if e.bad_totp() {
+            err.set(Some(t("auth.totp_wrong").into()));
+        } else if e.is_unauthorized() {
+            ctx.api_error(e);
+        } else {
+            err.set(Some(e.to_string()));
+        }
+    };
+
+    let start = move |_| {
+        let Some(s) = session() else { return };
+        err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match s.totp_setup().await {
+                Ok(r) => step.set(TfaStep::Setup(r)),
+                Err(e) => fail(e),
+            }
+            busy.set(false);
+        });
+    };
+
+    let submit = move |_| {
+        let c = code.get_untracked();
+        if c.trim().is_empty() || busy.get_untracked() {
+            return;
+        }
+        let Some(mut s) = session() else { return };
+        let current = step.get_untracked();
+        err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            match current {
+                TfaStep::Setup(_) => match s.totp_enable(&c).await {
+                    Ok(codes) => {
+                        sync_account(&s);
+                        step.set(TfaStep::Codes(codes));
+                        ctx.info(t("tfa.enabled"));
+                    }
+                    Err(e) => fail(e),
+                },
+                TfaStep::Disable => match s.totp_disable(&c).await {
+                    Ok(()) => {
+                        sync_account(&s);
+                        step.set(TfaStep::Idle);
+                        ctx.info(t("tfa.disabled"));
+                    }
+                    Err(e) => fail(e),
+                },
+                TfaStep::Regenerate => match s.regenerate_recovery_codes(&c).await {
+                    Ok(codes) => step.set(TfaStep::Codes(codes)),
+                    Err(e) => fail(e),
+                },
+                _ => {}
+            }
+            code.set(String::new());
+            busy.set(false);
+        });
+    };
+
+    let code_form = move |prompt: &'static str, button: &'static str, danger: bool| {
+        view! {
+            <p class="small">{prompt}</p>
+            <div class="inline">
+                <input
+                    type="text"
+                    class="code-input"
+                    autocomplete="one-time-code"
+                    inputmode="numeric"
+                    dir="ltr"
+                    placeholder=t("tfa.code_placeholder")
+                    bind:value=code
+                />
+                <button type="submit" class:primary=!danger class:danger=danger disabled=busy on:click=submit>{button}</button>
+                <button type="button" class="link" on:click=move |_| { step.set(TfaStep::Idle); err.set(None); code.set(String::new()); }>
+                    {t("app.cancel")}
+                </button>
+            </div>
+        }
+    };
+
+    view! {
+        <form class="card" on:submit=|ev| ev.prevent_default()>
+            <h3>{t("tfa.title")}</h3>
+            {move || match step.get() {
+                TfaStep::Idle if enabled() => view! {
+                    <p class="small"><span class="badge ok">"✓"</span> " " {t("tfa.on")}</p>
+                    <p class="muted small">{t("tfa.bridge_note")}</p>
+                    <div class="inline">
+                        <button type="button" on:click=move |_| step.set(TfaStep::Regenerate)>{t("tfa.new_codes")}</button>
+                        <button type="button" class="danger" on:click=move |_| step.set(TfaStep::Disable)>{t("tfa.disable")}</button>
+                    </div>
+                }.into_any(),
+                TfaStep::Idle => view! {
+                    <p class="muted small">{t("tfa.off_hint")}</p>
+                    <button type="button" class="primary" disabled=busy on:click=start>{t("tfa.enable")}</button>
+                }.into_any(),
+                TfaStep::Setup(r) => {
+                    let svg = qr_svg(&r.uri);
+                    let grouped = r.secret.as_bytes().chunks(4)
+                        .map(|c| String::from_utf8_lossy(c).into_owned())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    view! {
+                        <p class="small">{t("tfa.scan")}</p>
+                        <div class="qr" inner_html=svg></div>
+                        <p class="muted small">{t("tfa.manual")}</p>
+                        <p class="mono secret" dir="ltr">{grouped}</p>
+                        {code_form(t("auth.totp_prompt"), t("tfa.confirm"), false)}
+                    }.into_any()
+                }
+                TfaStep::Codes(codes) => {
+                    let text = codes.join("\n");
+                    let text2 = text.clone();
+                    let user = ctx.account.get_untracked().map(|a| a.username).unwrap_or_default();
+                    view! {
+                        <h4>{t("tfa.codes_title")}</h4>
+                        <p class="warn">{t("tfa.codes_hint")}</p>
+                        <ul class="codes mono" dir="ltr">
+                            {codes.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}
+                        </ul>
+                        <div class="inline">
+                            <button type="button" on:click=move |_| {
+                                let _ = util::window().navigator().clipboard().write_text(&text);
+                                ctx.info(t("app.copied"));
+                            }>{t("app.copy")}</button>
+                            <button type="button" on:click=move |_| util::download(
+                                &format!("onyxmail-recovery-codes-{user}.txt"),
+                                "text/plain",
+                                text2.as_bytes(),
+                            )>{t("tfa.download")}</button>
+                            <button type="button" class="primary" on:click=move |_| step.set(TfaStep::Idle)>{t("tfa.done")}</button>
+                        </div>
+                    }.into_any()
+                }
+                TfaStep::Disable => code_form(t("tfa.disable_prompt"), t("tfa.disable"), true).into_any(),
+                TfaStep::Regenerate => code_form(t("tfa.new_codes_prompt"), t("tfa.new_codes"), false).into_any(),
+            }}
+            {move || err.get().map(|e| view! { <p class="error">{e}</p> })}
         </form>
     }
 }
@@ -146,17 +419,17 @@ fn AliasCard() -> impl IntoView {
 
     view! {
         <form class="card" on:submit=|ev| ev.prevent_default()>
-            <h3>"Aliases"</h3>
-            <p class="muted small">"Extra addresses that deliver to this mailbox. The domain must be one this server handles."</p>
+            <h3>{t("settings.aliases")}</h3>
+            <p class="muted small">{t("settings.aliases_hint")}</p>
             <ul class="plain-list">
                 {move || aliases.get().into_iter().map(|a| {
                     let a2 = a.clone();
                     view! {
                         <li>
-                            <span>{a}</span>
+                            <span dir="ltr">{a}</span>
                             <button type="button" class="link small danger" on:click=move |_| {
                                 let a = a2.clone();
-                                if !util::confirm(&format!("Remove the alias {a}?")) { return; }
+                                if !util::confirm(&tf("settings.remove_alias", &[("alias", &a)])) { return; }
                                 let Some(s) = session() else { return };
                                 spawn_local(async move {
                                     match s.delete_alias(&a).await {
@@ -164,14 +437,14 @@ fn AliasCard() -> impl IntoView {
                                         Err(e) => ctx.api_error(e),
                                     }
                                 });
-                            }>"Remove"</button>
+                            }>{t("settings.remove")}</button>
                         </li>
                     }
                 }).collect_view()}
             </ul>
             <div class="inline">
-                <input type="text" placeholder="alias@example.com" autocapitalize="off" spellcheck="false" bind:value=input />
-                <button type="submit" on:click=add>"Add alias"</button>
+                <input type="text" placeholder="alias@example.com" autocapitalize="off" spellcheck="false" dir="ltr" bind:value=input />
+                <button type="submit" on:click=add>{t("settings.add_alias")}</button>
             </div>
         </form>
     }
@@ -188,22 +461,22 @@ fn FolderCard() -> impl IntoView {
     };
     view! {
         <div class="card">
-            <h3>"Folders"</h3>
+            <h3>{t("settings.folders")}</h3>
             <ul class="plain-list">
                 {move || {
                     let list = custom();
                     if list.is_empty() {
-                        return view! { <li class="muted">"No custom folders yet. Use “+ New folder” in the sidebar."</li> }.into_any();
+                        return view! { <li class="muted">{t("settings.no_folders")}</li> }.into_any();
                     }
                     list.into_iter().map(|m| {
                         let (id, name) = (m.id, m.name.clone());
                         let name2 = name.clone();
                         view! {
                             <li>
-                                <span>{name.clone()} <span class="muted small">{format!(" · {} messages", m.total)}</span></span>
+                                <span><bdi>{name.clone()}</bdi> <span class="muted small">{tf("settings.n_messages", &[("n", &m.total.to_string())])}</span></span>
                                 <span>
                                     <button class="link small" on:click=move |_| {
-                                        let Some(new) = util::prompt("Rename folder", &name) else { return };
+                                        let Some(new) = util::prompt(t("settings.rename_folder"), &name) else { return };
                                         let new = new.trim().to_string();
                                         if new.is_empty() { return; }
                                         let Some(s) = session() else { return };
@@ -213,10 +486,10 @@ fn FolderCard() -> impl IntoView {
                                                 Err(e) => ctx.api_error(e),
                                             }
                                         });
-                                    }>"Rename"</button>
+                                    }>{t("settings.rename")}</button>
                                     " "
                                     <button class="link small danger" on:click=move |_| {
-                                        if !util::confirm(&format!("Delete the folder “{name2}” and all messages in it?")) { return; }
+                                        if !util::confirm(&tf("settings.delete_folder", &[("name", &name2)])) { return; }
                                         let Some(s) = session() else { return };
                                         spawn_local(async move {
                                             match s.delete_mailbox(id).await {
@@ -224,7 +497,7 @@ fn FolderCard() -> impl IntoView {
                                                 Err(e) => ctx.api_error(e),
                                             }
                                         });
-                                    }>"Delete"</button>
+                                    }>{t("settings.delete")}</button>
                                 </span>
                             </li>
                         }
@@ -250,9 +523,7 @@ fn KeyCard() -> impl IntoView {
         }
     };
     let export_private = move |_| {
-        if !util::confirm(
-            "The exported private key file is NOT password-protected. Anyone who gets this file can read all of your mail. Continue?",
-        ) {
+        if !util::confirm(t("settings.export_private_confirm")) {
             return;
         }
         let Some(s) = session() else { return };
@@ -267,13 +538,11 @@ fn KeyCard() -> impl IntoView {
     };
     view! {
         <div class="card">
-            <h3>"Encryption keys"</h3>
-            <p class="muted small">
-                "Your OpenPGP key pair was generated on your device. The server stores only a copy of the private key encrypted with your password."
-            </p>
+            <h3>{t("settings.keys")}</h3>
+            <p class="muted small">{t("settings.keys_hint")}</p>
             <div class="inline">
-                <button on:click=export_public>"Export public key"</button>
-                <button class="danger" on:click=export_private>"Export private key…"</button>
+                <button on:click=export_public>{t("settings.export_public")}</button>
+                <button class="danger" on:click=export_private>{t("settings.export_private")}</button>
             </div>
         </div>
     }

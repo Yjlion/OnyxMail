@@ -5,10 +5,11 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use onyx_client::Session;
 use onyx_crypto::message::Summary;
-use onyx_proto::{Account, Mailbox, MessageMeta, flag, role};
+use onyx_proto::{Account, Mailbox, MessageMeta, Prefs, flag, role};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 
+use crate::i18n::{Lang, t};
 use crate::util::{self, navigate};
 
 thread_local! {
@@ -63,7 +64,11 @@ pub struct Draft {
     pub cc: String,
     pub bcc: String,
     pub subject: String,
+    /// Plain-text body.
     pub body: String,
+    /// Rich-text body (sanitized HTML), when the draft has one. Replies and
+    /// forwards fill in both; the composer uses whichever mode is active.
+    pub html: Option<String>,
     pub in_reply_to: Option<String>,
     pub attachments: Vec<(String, String, Arc<Vec<u8>>)>,
     /// The stored draft this was opened from (replaced on save, removed on send).
@@ -83,6 +88,9 @@ pub struct Ctx {
     pub search: RwSignal<String>,
     /// Bumped after a background refresh so open views can reload.
     pub tick: RwSignal<u64>,
+    /// UI language; the whole app re-renders when it changes.
+    pub lang: RwSignal<Lang>,
+    pub prefs: RwSignal<Prefs>,
 }
 
 impl Ctx {
@@ -98,6 +106,8 @@ impl Ctx {
             toast: RwSignal::new(None),
             search: RwSignal::new(String::new()),
             tick: RwSignal::new(0),
+            lang: RwSignal::new(Lang::default()),
+            prefs: RwSignal::new(Prefs::default()),
         }
     }
 
@@ -135,7 +145,7 @@ impl Ctx {
     pub fn api_error(&self, e: onyx_client::Error) {
         if e.is_unauthorized() {
             self.drop_session();
-            self.error("Your session has expired. Please sign in again.");
+            self.error(t("app.session_expired"));
         } else {
             self.error(e);
         }
@@ -170,6 +180,7 @@ impl Ctx {
     pub fn start_session(&self, s: Session) {
         let account = s.account.clone();
         SESSION.with(|cell| *cell.borrow_mut() = Some(s));
+        crate::prefs::adopt_account(self, &account.prefs);
         self.account.set(Some(account));
         self.reload_mailboxes();
         self.open_events();
@@ -352,7 +363,7 @@ fn decrypt_rows(s: &Session, metas: Vec<MessageMeta>) -> Vec<Row> {
         .into_iter()
         .map(|meta| {
             let sum = s.decrypt_summary(&meta).unwrap_or_else(|_| Summary {
-                subject: "(could not decrypt)".into(),
+                subject: t("app.could_not_decrypt").into(),
                 date: meta.received_at,
                 ..Default::default()
             });
@@ -380,10 +391,16 @@ pub fn sorted_mailboxes(mut m: Vec<Mailbox>) -> Vec<Mailbox> {
     m
 }
 
+/// Name shown for a mailbox: system folders in the UI language.
 pub fn mailbox_label(m: &Mailbox) -> String {
-    match m.role.as_deref() {
-        Some(role::INBOX) => "Inbox".into(),
-        Some(r) => role::display_name(r).into(),
-        None => m.name.clone(),
-    }
+    let key = match m.role.as_deref() {
+        Some(role::INBOX) => "mbox.inbox",
+        Some(role::SENT) => "mbox.sent",
+        Some(role::DRAFTS) => "mbox.drafts",
+        Some(role::TRASH) => "mbox.trash",
+        Some(role::SPAM) => "mbox.spam",
+        Some(role::ARCHIVE) => "mbox.archive",
+        _ => return m.name.clone(),
+    };
+    t(key).into()
 }

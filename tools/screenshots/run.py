@@ -3,7 +3,7 @@
 Runs inside the Playwright container with --network host.
 Usage: python run.py <alice-signup-url> <out-dir>
 """
-import re, subprocess, sys, time
+import base64, hashlib, hmac, re, struct, subprocess, sys, time
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:18080"
@@ -22,6 +22,34 @@ def shot(page, name):
         page.wait_for_timeout(150)
     page.screenshot(path=f"{OUT}/{name}.png")
     print("shot", name, flush=True)
+
+def type_rich(page, parts):
+    """Type into the rich-text editor. parts: str, or ("b", str) for bold,
+    or "\n" for a new line."""
+    page.click(".editor")
+    for part in parts:
+        if part == "\n":
+            page.keyboard.press("Enter")
+        elif isinstance(part, tuple):
+            page.click(".format-bar button[aria-label=Bold]")
+            page.keyboard.type(part[1])
+            page.click(".format-bar button[aria-label=Bold]")
+        else:
+            page.keyboard.type(part)
+
+totp_last = [0]
+def totp(secret_b32):
+    s = "".join(secret_b32.split()).upper()
+    key = base64.b32decode(s + "=" * (-len(s) % 8))
+    step = max(int(time.time()) // 30 - 1, totp_last[0] + 1)
+    totp_last[0] = step
+    h = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
+    o = h[19] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7FFFFFFF) % 1000000)
+
+def wait_body(page, text):
+    """Wait for text in the message body, which HTML mail renders in a frame."""
+    page.frame_locator("iframe").first.locator(f"text={text}").wait_for(timeout=T)
 
 def watch(page):
     page.on("console", lambda m: m.type == "error" and console_errors.append(m.text))
@@ -90,7 +118,8 @@ with sync_playwright() as p:
     page.click("button.compose-btn")
     page.fill("#c-to", "bob@onyx.example")
     page.fill("#c-subj", "Keys for the cabin")
-    page.fill("textarea.body", "Hi Bob,\n\nThe spare key is under the blue flower pot. Door code is 4471.\n\nSee you Friday!\nAlice")
+    type_rich(page, ["Hi Bob,", "\n", "\n", "The spare key is under the ", ("b", "blue flower pot"),
+                     ". Door code is 4471.", "\n", "\n", "See you Friday!", "\n", "Alice"])
     page.click("#c-subj")
     page.wait_for_selector(".plan", timeout=T)
     page.wait_for_timeout(800)
@@ -103,7 +132,7 @@ with sync_playwright() as p:
     page.click("button.compose-btn")
     page.fill("#c-to", "carol@example.net")
     page.fill("#c-subj", "Photos from the trip")
-    page.fill("textarea.body", "Hi Carol, uploading them tonight!")
+    type_rich(page, ["Hi Carol, uploading them tonight!"])
     page.click("#c-subj")
     page.wait_for_timeout(800)
     page.click("form.composer button[type=submit]")
@@ -112,7 +141,7 @@ with sync_playwright() as p:
     # --- Bob reads it ---
     bpage.locator(".rows .row").nth(0).wait_for(timeout=T)
     bpage.click(".rows .row >> nth=0")
-    bpage.wait_for_selector("text=blue flower pot", timeout=T)
+    wait_body(bpage, "blue flower pot")
     shot(bpage, "reader-e2e")
 
     # --- Alice's inbox and the HTML newsletter (remote images blocked) ---
@@ -171,8 +200,69 @@ with sync_playwright() as p:
     mpage.locator(".rows .row").nth(0).wait_for(timeout=T)
     shot(mpage, "mobile-inbox")
     mpage.click(".rows .row >> nth=0")
-    mpage.wait_for_selector("text=blue flower pot", timeout=T)
+    wait_body(mpage, "blue flower pot")
     shot(mpage, "mobile-reader")
+
+    # --- Bob turns on two-factor authentication, then signs in with a code ---
+    bpage.click("a[href='#/settings']")
+    bpage.click("button:has-text('Set up two-factor authentication')")
+    bpage.wait_for_selector(".qr svg", timeout=T)
+    secret = bpage.text_content(".secret")
+    bpage.locator(".qr").scroll_into_view_if_needed()
+    shot(bpage, "settings-2fa")
+    bpage.fill(".settings .code-input", totp(secret))
+    bpage.click("button:has-text('Turn on')")
+    bpage.wait_for_selector("ul.codes li", timeout=T)
+    recovery = bpage.locator("ul.codes li").all_text_contents()
+    assert len(recovery) == 10
+    bpage.click("button:has-text('I have saved my codes')")
+    bpage.click("button:has-text('Sign out')")
+    bpage.fill("input[autocomplete=username]", "bob")
+    bpage.fill("input[autocomplete=current-password]", "bob's own long passphrase")
+    bpage.click("button[type=submit]")
+    bpage.wait_for_selector(".auth .code-input", timeout=T)
+    bpage.fill(".auth .code-input", "000000")
+    bpage.click("button[type=submit]")
+    bpage.wait_for_selector("text=That code is wrong or was already used.", timeout=T)
+    bpage.fill(".auth .code-input", totp(secret))
+    shot(bpage, "login-2fa")
+    bpage.click("button[type=submit]")
+    bpage.wait_for_selector(".sidebar", timeout=T)
+    bpage.click("button:has-text('Sign out')")
+    bpage.fill("input[autocomplete=username]", "bob")
+    bpage.fill("input[autocomplete=current-password]", "bob's own long passphrase")
+    bpage.click("button[type=submit]")
+    bpage.click("button:has-text('Use a recovery code instead')")
+    bpage.fill(".auth .code-input", recovery[0])
+    bpage.click("button[type=submit]")
+    bpage.wait_for_selector(".sidebar", timeout=T)
+
+    # --- Hebrew (right to left), dark theme with the teal accent ---
+    hctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
+    hpage = hctx.new_page()
+    watch(hpage)
+    hpage.goto(BASE)
+    hpage.select_option("select.lang-picker", "he")
+    hpage.wait_for_selector("html[dir=rtl]", timeout=T)
+    hpage.fill("input[autocomplete=username]", "alice")
+    hpage.fill("input[autocomplete=current-password]", "correct horse battery staple")
+    hpage.click("button[type=submit]")
+    hpage.locator(".rows .row").nth(4).wait_for(timeout=T)
+    hpage.click("a[href='#/settings']")
+    hpage.click(".swatches button[aria-label=טורקיז]")
+    hpage.click(".segmented button:has-text('כהה')")
+    hpage.wait_for_selector("html[data-theme=dark][data-accent=teal]", timeout=T)
+    shot(hpage, "settings-he")
+    hpage.click("a.mbox.role-inbox")
+    hpage.click(".rows .row:has-text('Recipe you asked for')")
+    hpage.wait_for_selector("text=Apple crumble", timeout=T)
+    shot(hpage, "inbox-he")
+    hpage.click("button:has-text('תשובה')")
+    hpage.wait_for_selector(".editor blockquote", timeout=T)
+    hpage.click(".editor")
+    hpage.keyboard.press("Control+Home")
+    hpage.keyboard.type("תודה! נתראה ביום שישי.")
+    shot(hpage, "compose-he")
 
     browser.close()
 

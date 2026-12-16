@@ -71,9 +71,9 @@ pub fn prefixed(prefix: &str, subject: &str) -> String {
     }
 }
 
-/// Quoted reply body.
-pub fn quote(date: &str, from: &str, text: &str) -> String {
-    let mut q = format!("\n\nOn {date}, {from} wrote:\n");
+/// Quoted reply body. `intro` is the "On …, … wrote:" line.
+pub fn quote(intro: &str, text: &str) -> String {
+    let mut q = format!("\n\n{intro}\n");
     for line in text.lines() {
         q.push('>');
         if !line.is_empty() && !line.starts_with('>') {
@@ -83,6 +83,70 @@ pub fn quote(date: &str, from: &str, text: &str) -> String {
         q.push('\n');
     }
     q
+}
+
+/// Escape text for inclusion in HTML.
+pub fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Plain text as editor HTML: one `<div>` per line, as browsers produce.
+pub fn text_to_html(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    text.lines()
+        .map(|l| {
+            if l.is_empty() {
+                "<div><br></div>".to_string()
+            } else {
+                format!("<div>{}</div>", escape_html(l))
+            }
+        })
+        .collect()
+}
+
+/// Rich-text reply body: an empty line to type in, then the quoted original.
+/// `original_html` must already be sanitized.
+pub fn quote_html(intro: &str, original_html: &str) -> String {
+    format!(
+        "<div><br></div><div><br></div><div>{}</div><blockquote>{original_html}</blockquote>",
+        escape_html(intro)
+    )
+}
+
+/// Turn what the user typed as a link into a safe target, or `None` for
+/// anything other than http(s) or mail addresses.
+pub fn link_target(input: &str) -> Option<String> {
+    let s = input.trim();
+    if s.is_empty() || s.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")
+    {
+        Some(s.to_string())
+    } else if lower
+        .split_once(':')
+        .is_some_and(|(scheme, _)| !scheme.contains(['.', '/', '@']))
+    {
+        None // another scheme: javascript:, data:, …
+    } else if s.contains('@') && !s.contains('/') {
+        Some(format!("mailto:{s}"))
+    } else {
+        Some(format!("https://{s}"))
+    }
 }
 
 /// Cc list for "reply all": everyone on To/Cc except us and the primary recipients.
@@ -219,7 +283,7 @@ mod tests {
         assert_eq!(prefixed("Re:", "Hello"), "Re: Hello");
         assert_eq!(prefixed("Re:", "RE: Hello"), "RE: Hello");
         assert_eq!(
-            quote("Mon", "A <a@x>", "hi\n> old\n\nbye"),
+            quote("On Mon, A <a@x> wrote:", "hi\n> old\n\nbye"),
             "\n\nOn Mon, A <a@x> wrote:\n> hi\n>> old\n>\n> bye\n"
         );
         let to = vec!["Me <me@x>".to_string(), "B <b@x>".to_string()];
@@ -244,6 +308,39 @@ mod tests {
         );
         assert_eq!(link_spans("no links"), vec![(false, "no links")]);
         assert_eq!(link_spans("https://"), vec![(true, "https://")]);
+    }
+
+    #[test]
+    fn link_targets() {
+        assert_eq!(
+            link_target("https://a.test/x").as_deref(),
+            Some("https://a.test/x")
+        );
+        assert_eq!(link_target("a.test").as_deref(), Some("https://a.test"));
+        assert_eq!(
+            link_target("a.test:8080/x").as_deref(),
+            Some("https://a.test:8080/x")
+        );
+        assert_eq!(
+            link_target("bob@x.test").as_deref(),
+            Some("mailto:bob@x.test")
+        );
+        assert_eq!(link_target("javascript:alert(1)"), None);
+        assert_eq!(link_target("data:text/html,x"), None);
+        assert_eq!(link_target("a b"), None);
+    }
+
+    #[test]
+    fn html_helpers() {
+        assert_eq!(escape_html("a<b & \"c\""), "a&lt;b &amp; &quot;c&quot;");
+        assert_eq!(
+            text_to_html("x\n\n<y>"),
+            "<div>x</div><div><br></div><div>&lt;y&gt;</div>"
+        );
+        assert!(
+            quote_html("On Mon, A wrote:", "<p>hi</p>")
+                .ends_with("<blockquote><p>hi</p></blockquote>")
+        );
     }
 
     #[test]

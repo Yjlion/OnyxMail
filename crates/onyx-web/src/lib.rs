@@ -4,7 +4,9 @@
 //! stretched with Argon2id *in the browser*; only a derived authentication key
 //! is sent to the server. The private key is unlocked locally and kept in
 //! memory only (never in `localStorage`), so reloading the page logs out.
+//! Only display preferences (language, theme) are kept in `localStorage`.
 //! All message bodies and list summaries are decrypted here.
+pub mod i18n;
 pub mod message;
 pub mod pure;
 
@@ -18,6 +20,8 @@ mod auth;
 mod compose;
 #[cfg(target_arch = "wasm32")]
 mod mail;
+#[cfg(target_arch = "wasm32")]
+mod prefs;
 #[cfg(target_arch = "wasm32")]
 mod reader;
 #[cfg(target_arch = "wasm32")]

@@ -2,6 +2,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use onyx_proto::{UpdateMessageRequest, flag, role};
 
+use crate::i18n::{t, tf};
 use crate::reader::Reader;
 use crate::state::{Ctx, Row, mailbox_label, session};
 use crate::util::{self, display_name, short_date};
@@ -63,7 +64,7 @@ pub fn MailPage() -> impl IntoView {
         let Some(mb) = mailbox.get_untracked() else {
             return;
         };
-        if !util::confirm("Permanently delete every loaded message in this folder?") {
+        if !util::confirm(t("mail.empty_confirm")) {
             return;
         }
         let Some(s) = session() else { return };
@@ -89,12 +90,12 @@ pub fn MailPage() -> impl IntoView {
                 <input
                     type="search"
                     class="search"
-                    placeholder="Search loaded messages"
+                    placeholder=t("mail.search")
                     prop:value=move || ctx.search.get()
                     on:input=move |ev| ctx.search.set(util::input_value(&ev))
                 />
                 <Show when=move || is_trash.get() && ctx.rows.with(|r| !r.is_empty())>
-                    <button class="link small danger" on:click=empty_trash>"Empty"</button>
+                    <button class="link small danger" on:click=empty_trash>{t("mail.empty")}</button>
                 </Show>
             </header>
             <div class="rows" role="list">
@@ -107,14 +108,14 @@ pub fn MailPage() -> impl IntoView {
                     let loading = ctx.list_loading.get();
                     let empty = ctx.rows.with(Vec::is_empty);
                     if loading {
-                        view! { <p class="placeholder">"Decrypting…"</p> }.into_any()
+                        view! { <p class="placeholder">{t("mail.decrypting")}</p> }.into_any()
                     } else if empty {
-                        view! { <p class="placeholder">"No messages here."</p> }.into_any()
+                        view! { <p class="placeholder">{t("mail.none")}</p> }.into_any()
                     } else if ctx.next_before.get().is_some() {
                         view! {
                             <button class="link load-more" on:click=move |_| {
                                 if let Some(mb) = mailbox.get_untracked() { ctx.load_more(mb) }
-                            }>"Load older messages"</button>
+                            }>{t("mail.load_more")}</button>
                         }.into_any()
                     } else {
                         ().into_any()
@@ -128,8 +129,8 @@ pub fn MailPage() -> impl IntoView {
                 None => view! {
                     <div class="placeholder center">
                         <span class="logo big" aria-hidden="true"></span>
-                        <p>"Select a message to read it."</p>
-                        <p class="muted small">"Messages are decrypted on this device."</p>
+                        <p>{t("mail.select")}</p>
+                        <p class="muted small">{t("mail.decrypted_here")}</p>
                     </div>
                 }.into_any(),
             }}
@@ -148,7 +149,7 @@ fn MessageRow(row: Row, selected: Memo<Option<i64>>, outgoing: Memo<bool>) -> im
     let who = move || {
         if outgoing.get() {
             let to: Vec<String> = sum.to.iter().map(|t| display_name(t)).collect();
-            format!("To: {}", to.join(", "))
+            tf("mail.to_list", &[("list", &to.join(", "))])
         } else {
             display_name(&sum.from)
         }
@@ -185,17 +186,17 @@ fn MessageRow(row: Row, selected: Memo<Option<i64>>, outgoing: Memo<bool>) -> im
             class:unread=!seen
             class:selected=move || selected.get() == Some(id)
         >
-            <button class="star" class:on=flagged on:click=toggle_star title="Star" aria-label="Star">
+            <button class="star" class:on=flagged on:click=toggle_star title=t("mail.star") aria-label=t("mail.star")>
                 {if flagged { "★" } else { "☆" }}
             </button>
             <div class="row-main">
                 <div class="row-top">
                     <span class="from">{who}</span>
-                    {row.sum.has_attachments.then(|| view! { <span class="clip" title="Has attachments">"📎"</span> })}
+                    {row.sum.has_attachments.then(|| view! { <span class="clip" title=t("mail.has_attachments")>"📎"</span> })}
                     <span class="date">{short_date(row.sum.date)}</span>
                 </div>
                 <div class="subject">
-                    {if row.sum.subject.is_empty() { "(no subject)".to_string() } else { row.sum.subject.clone() }}
+                    {if row.sum.subject.is_empty() { t("mail.no_subject").to_string() } else { row.sum.subject.clone() }}
                 </div>
                 <div class="snippet">{row.sum.snippet.clone()}</div>
             </div>

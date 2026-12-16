@@ -2,9 +2,12 @@ use std::sync::Arc;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use onyx_client::html;
 use onyx_proto::{flag, role};
 use wasm_bindgen::JsCast;
 
+use crate::i18n::{t, tf};
+use crate::pure::{link_target, text_to_html};
 use crate::state::{Ctx, Draft, session};
 use crate::util::{self, human_size, parse_addrs};
 
@@ -16,6 +19,65 @@ struct Plan {
     error: Option<String>,
 }
 
+/// Run a rich-text editing command on the focused `contenteditable`.
+fn exec(cmd: &str, value: Option<&str>) {
+    let Some(doc) = util::window()
+        .document()
+        .and_then(|d| d.dyn_into::<web_sys::HtmlDocument>().ok())
+    else {
+        return;
+    };
+    let _ = doc.exec_command_with_show_ui_and_value(cmd, false, value.unwrap_or(""));
+}
+
+/// Formatting toolbar for the rich-text editor.
+#[component]
+fn FormatBar() -> impl IntoView {
+    let btn = |label: &'static str,
+               title: &'static str,
+               cmd: &'static str,
+               value: Option<&'static str>,
+               class: &'static str| {
+        view! {
+            <button
+                type="button"
+                class=format!("fmt {class}")
+                title=title
+                aria-label=title
+                on:mousedown=|ev| ev.prevent_default()
+                on:click=move |_| exec(cmd, value)
+            >
+                {label}
+            </button>
+        }
+    };
+    let link = move |_| {
+        let Some(url) = util::prompt(t("compose.link_prompt"), "https://") else {
+            return;
+        };
+        if let Some(u) = link_target(&url).filter(|u| u != "https://") {
+            exec("createLink", Some(&u));
+        }
+    };
+    view! {
+        <div class="format-bar" role="toolbar" aria-label=t("compose.formatting")>
+            {btn("B", t("compose.bold"), "bold", None, "b")}
+            {btn("I", t("compose.italic"), "italic", None, "i")}
+            {btn("U", t("compose.underline"), "underline", None, "u")}
+            {btn("S", t("compose.strike"), "strikeThrough", None, "s")}
+            <span class="sep"></span>
+            {btn("•", t("compose.bullets"), "insertUnorderedList", None, "")}
+            {btn("1.", t("compose.numbers"), "insertOrderedList", None, "")}
+            {btn("❝", t("compose.quote"), "formatBlock", Some("blockquote"), "")}
+            <span class="sep"></span>
+            <button type="button" class="fmt" title=t("compose.link") aria-label=t("compose.link")
+                on:mousedown=|ev| ev.prevent_default() on:click=link>"🔗"</button>
+            {btn("⛓̸", t("compose.unlink"), "unlink", None, "")}
+            {btn("⌫", t("compose.clear"), "removeFormat", None, "")}
+        </div>
+    }
+}
+
 #[component]
 pub fn Composer() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
@@ -25,13 +87,32 @@ pub fn Composer() -> impl IntoView {
     let bcc = RwSignal::new(d.bcc.clone());
     let show_cc = RwSignal::new(!d.cc.is_empty() || !d.bcc.is_empty());
     let subject = RwSignal::new(d.subject);
+    // Rich text for new messages (unless turned off in the settings);
+    // a stored draft opens the way it was written.
+    let rich = if d.draft_id.is_some() {
+        d.html.is_some()
+    } else {
+        ctx.prefs.with_untracked(|p| p.compose_html.unwrap_or(true))
+    };
+    let html_mode = RwSignal::new(rich);
+    let html_content = StoredValue::new(d.html.clone().unwrap_or_else(|| text_to_html(&d.body)));
     let body = RwSignal::new(d.body);
     let attachments = RwSignal::new(d.attachments);
-    let in_reply_to = d.in_reply_to;
+    let in_reply_to = StoredValue::new(d.in_reply_to);
     let draft_id = RwSignal::new(d.draft_id);
     let busy = RwSignal::new(false);
     let plan = RwSignal::new(Plan::default());
     let file_input = NodeRef::<leptos::html::Input>::new();
+    let editor = NodeRef::<leptos::html::Div>::new();
+
+    // Fill the editor whenever it is (re)created.
+    Effect::new(move |_| {
+        if let Some(el) = editor.get() {
+            exec("defaultParagraphSeparator", Some("div"));
+            el.set_inner_html(&html_content.get_value());
+        }
+    });
+    let editor_html = move || editor.get_untracked().map(|e| e.inner_html());
 
     let all_rcpts = move || {
         let mut v = parse_addrs(&to.get_untracked());
@@ -78,6 +159,20 @@ pub fn Composer() -> impl IntoView {
         check_plan();
     }
 
+    let switch_mode = move |_| {
+        if html_mode.get_untracked() {
+            let h = editor_html().unwrap_or_default();
+            if !html::is_blank(&h) && !util::confirm(t("compose.to_plain_confirm")) {
+                return;
+            }
+            body.set(html::to_text(&html::sanitize(&h)));
+            html_mode.set(false);
+        } else {
+            html_content.set_value(text_to_html(&body.get_untracked()));
+            html_mode.set(true);
+        }
+    };
+
     let build = move || -> Option<(onyx_client::Session, Vec<u8>, Vec<String>)> {
         let s = session()?;
         let atts: Vec<(String, String, Vec<u8>)> = attachments
@@ -85,13 +180,19 @@ pub fn Composer() -> impl IntoView {
             .into_iter()
             .map(|(n, c, d)| (n, c, (*d).clone()))
             .collect();
+        let (text, html) = if html_mode.get_untracked() {
+            (String::new(), editor_html())
+        } else {
+            (body.get_untracked(), None)
+        };
         let raw = s.build_message(
             &parse_addrs(&to.get_untracked()),
             &parse_addrs(&cc.get_untracked()),
             &parse_addrs(&bcc.get_untracked()),
             subject.get_untracked().trim(),
-            &body.get_untracked(),
-            in_reply_to.as_deref(),
+            &text,
+            html.as_deref(),
+            in_reply_to.get_value().as_deref(),
             &atts,
         );
         Some((s, raw, all_rcpts()))
@@ -99,55 +200,50 @@ pub fn Composer() -> impl IntoView {
 
     let close = move || ctx.compose.set(None);
 
-    let send = {
-        let build = build.clone();
-        move |_| {
-            if busy.get_untracked() {
-                return;
-            }
-            let Some((s, raw, rcpts)) = build() else {
-                return;
-            };
-            if rcpts.is_empty() {
-                ctx.error("Add at least one recipient.");
-                return;
-            }
-            if subject.get_untracked().trim().is_empty()
-                && !util::confirm("Send this message without a subject?")
-            {
-                return;
-            }
-            busy.set(true);
-            let old_draft = draft_id.get_untracked();
-            spawn_local(async move {
-                let from = s.account.username.clone();
-                match s.send_raw(&from, &rcpts, &raw).await {
-                    Ok(r) => {
-                        if let Some(id) = old_draft {
-                            let _ = s.delete_message(id).await;
-                        }
-                        close();
-                        let mut parts = Vec::new();
-                        if r.delivered_internal > 0 {
-                            parts.push(format!(
-                                "{} delivered end-to-end encrypted",
-                                r.delivered_internal
-                            ));
-                        }
-                        if r.queued_external > 0 {
-                            parts.push(format!(
-                                "{} queued for external delivery",
-                                r.queued_external
-                            ));
-                        }
-                        ctx.info(format!("Message sent ({}).", parts.join(", ")));
-                        ctx.refresh_soon();
-                    }
-                    Err(e) => ctx.api_error(e),
-                }
-                busy.set(false);
-            });
+    let send = move |_| {
+        if busy.get_untracked() {
+            return;
         }
+        let Some((s, raw, rcpts)) = build() else {
+            return;
+        };
+        if rcpts.is_empty() {
+            ctx.error(t("compose.need_rcpt"));
+            return;
+        }
+        if subject.get_untracked().trim().is_empty() && !util::confirm(t("compose.no_subject")) {
+            return;
+        }
+        busy.set(true);
+        let old_draft = draft_id.get_untracked();
+        spawn_local(async move {
+            let from = s.account.username.clone();
+            match s.send_raw(&from, &rcpts, &raw).await {
+                Ok(r) => {
+                    if let Some(id) = old_draft {
+                        let _ = s.delete_message(id).await;
+                    }
+                    close();
+                    let mut parts = Vec::new();
+                    if r.delivered_internal > 0 {
+                        parts.push(tf(
+                            "compose.delivered",
+                            &[("n", &r.delivered_internal.to_string())],
+                        ));
+                    }
+                    if r.queued_external > 0 {
+                        parts.push(tf(
+                            "compose.queued",
+                            &[("n", &r.queued_external.to_string())],
+                        ));
+                    }
+                    ctx.info(tf("compose.sent", &[("parts", &parts.join(", "))]));
+                    ctx.refresh_soon();
+                }
+                Err(e) => ctx.api_error(e),
+            }
+            busy.set(false);
+        });
     };
 
     let save_draft = move |_| {
@@ -168,7 +264,7 @@ pub fn Composer() -> impl IntoView {
                     if let Some(id) = old {
                         let _ = s.delete_message(id).await;
                     }
-                    ctx.info("Draft saved (encrypted).");
+                    ctx.info(t("compose.draft_saved"));
                     ctx.refresh_soon();
                 }
                 Err(e) => ctx.api_error(e),
@@ -178,8 +274,16 @@ pub fn Composer() -> impl IntoView {
     };
 
     let discard = move |_| {
-        let dirty = !body.get_untracked().trim().is_empty() || !subject.get_untracked().is_empty();
-        if dirty && draft_id.get_untracked().is_none() && !util::confirm("Discard this message?") {
+        let has_text = if html_mode.get_untracked() {
+            !html::is_blank(&editor_html().unwrap_or_default())
+        } else {
+            !body.get_untracked().trim().is_empty()
+        };
+        let dirty = has_text || !subject.get_untracked().is_empty();
+        if dirty
+            && draft_id.get_untracked().is_none()
+            && !util::confirm(t("compose.discard_confirm"))
+        {
             return;
         }
         close();
@@ -202,22 +306,22 @@ pub fn Composer() -> impl IntoView {
         <div class="modal-backdrop">
             <form class="composer" on:submit=|ev| ev.prevent_default()>
                 <header>
-                    <h2>"New message"</h2>
-                    <button type="button" class="icon" title="Close" on:click=discard>"✕"</button>
+                    <h2>{t("compose.title")}</h2>
+                    <button type="button" class="icon" title=t("compose.close") on:click=discard>"✕"</button>
                 </header>
                 <div class="field">
-                    <label for="c-to">"To"</label>
-                    <input id="c-to" type="text" autocomplete="off" spellcheck="false" bind:value=to on:blur=move |_| check_plan() />
-                    <button type="button" class="link small" on:click=move |_| show_cc.update(|v| *v = !*v)>"Cc/Bcc"</button>
+                    <label for="c-to">{t("compose.to")}</label>
+                    <input id="c-to" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=to on:blur=move |_| check_plan() />
+                    <button type="button" class="link small" on:click=move |_| show_cc.update(|v| *v = !*v)>{t("compose.cc_bcc")}</button>
                 </div>
                 <Show when=move || show_cc.get()>
                     <div class="field">
-                        <label for="c-cc">"Cc"</label>
-                        <input id="c-cc" type="text" autocomplete="off" spellcheck="false" bind:value=cc on:blur=move |_| check_plan() />
+                        <label for="c-cc">{t("compose.cc")}</label>
+                        <input id="c-cc" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=cc on:blur=move |_| check_plan() />
                     </div>
                     <div class="field">
-                        <label for="c-bcc">"Bcc"</label>
-                        <input id="c-bcc" type="text" autocomplete="off" spellcheck="false" bind:value=bcc on:blur=move |_| check_plan() />
+                        <label for="c-bcc">{t("compose.bcc")}</label>
+                        <input id="c-bcc" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=bcc on:blur=move |_| check_plan() />
                     </div>
                 </Show>
                 {move || {
@@ -228,28 +332,44 @@ pub fn Composer() -> impl IntoView {
                     view! {
                         <div class="plan">
                             {(!p.e2e.is_empty()).then(|| view! {
-                                <span class="badge ok" title="Encrypted on this device to the recipient’s key">
-                                    "🔒 End-to-end: " {p.e2e.join(", ")}
+                                <span class="badge ok" title=t("compose.e2e_title")>
+                                    {t("compose.e2e")} {p.e2e.join(", ")}
                                 </span>
                             })}
                             {(!p.pgp.is_empty()).then(|| view! {
-                                <span class="badge ok" title="Recipient publishes an OpenPGP key (WKD); sent as PGP/MIME">
-                                    "🔒 PGP: " {p.pgp.join(", ")}
+                                <span class="badge ok" title=t("compose.pgp_title")>
+                                    {t("compose.pgp")} {p.pgp.join(", ")}
                                 </span>
                             })}
                             {(!p.plain.is_empty()).then(|| view! {
-                                <span class="badge warn" title="These servers can read the message. It travels over TLS when the receiving server supports it.">
-                                    "Not end-to-end encrypted: " {p.plain.join(", ")}
+                                <span class="badge warn" title=t("compose.plain_title")>
+                                    {t("compose.plain")} {p.plain.join(", ")}
                                 </span>
                             })}
                         </div>
                     }.into_any()
                 }}
                 <div class="field">
-                    <label for="c-subj">"Subject"</label>
-                    <input id="c-subj" type="text" bind:value=subject />
+                    <label for="c-subj">{t("compose.subject")}</label>
+                    <input id="c-subj" type="text" dir="auto" bind:value=subject />
                 </div>
-                <textarea class="body" aria-label="Message" bind:value=body></textarea>
+                <Show
+                    when=move || html_mode.get()
+                    fallback=move || view! {
+                        <textarea class="body" dir="auto" aria-label=t("compose.message") bind:value=body></textarea>
+                    }
+                >
+                    <FormatBar />
+                    <div
+                        class="body editor"
+                        contenteditable="true"
+                        role="textbox"
+                        aria-multiline="true"
+                        dir="auto"
+                        aria-label=t("compose.message")
+                        node_ref=editor
+                    ></div>
+                </Show>
                 {move || {
                     let atts = attachments.get();
                     (!atts.is_empty()).then(|| view! {
@@ -257,7 +377,7 @@ pub fn Composer() -> impl IntoView {
                             {atts.into_iter().enumerate().map(|(i, (name, _, data))| view! {
                                 <span class="chip">
                                     {format!("📎 {name} · {}", human_size(data.len()))}
-                                    <button type="button" class="icon small" title="Remove" on:click=move |_| attachments.update(|a| { if i < a.len() { a.remove(i); } })>"✕"</button>
+                                    <button type="button" class="icon small" title=t("compose.remove") on:click=move |_| attachments.update(|a| { if i < a.len() { a.remove(i); } })>"✕"</button>
                                 </span>
                             }).collect_view()}
                         </div>
@@ -265,15 +385,18 @@ pub fn Composer() -> impl IntoView {
                 }}
                 <footer>
                     <button type="submit" class="primary" disabled=busy on:click=send>
-                        {move || if busy.get() { "Encrypting…" } else { "Send" }}
+                        {move || if busy.get() { t("compose.encrypting") } else { t("compose.send") }}
                     </button>
                     <label class="button">
-                        "Attach"
+                        {t("compose.attach")}
                         <input type="file" multiple hidden node_ref=file_input on:change=add_files />
                     </label>
-                    <button type="button" disabled=busy on:click=save_draft>"Save draft"</button>
+                    <button type="button" disabled=busy on:click=save_draft>{t("compose.save_draft")}</button>
+                    <button type="button" class="link small" on:click=switch_mode>
+                        {move || if html_mode.get() { t("compose.plain_text") } else { t("compose.rich_text") }}
+                    </button>
                     <span class="grow"></span>
-                    <button type="button" class="link danger" on:click=discard>"Discard"</button>
+                    <button type="button" class="link danger" on:click=discard>{t("compose.discard")}</button>
                 </footer>
             </form>
         </div>
@@ -286,6 +409,7 @@ pub fn draft_from_parts(
     cc: Vec<String>,
     subject: String,
     body: String,
+    html_body: Option<String>,
     attachments: Vec<(String, String, Arc<Vec<u8>>)>,
     id: i64,
 ) -> Draft {
@@ -294,6 +418,7 @@ pub fn draft_from_parts(
         cc: cc.join(", "),
         subject,
         body,
+        html: html_body.map(|h| html::sanitize(&h)),
         attachments,
         draft_id: Some(id),
         ..Default::default()
