@@ -1,0 +1,33 @@
+//! OnyxMail web client.
+//!
+//! A Leptos single-page app compiled to WebAssembly. The user's password is
+//! stretched with Argon2id *in the browser*; only a derived authentication key
+//! is sent to the server. The private key is unlocked locally and kept in
+//! memory only (never in `localStorage`), so reloading the page logs out.
+//! All message bodies and list summaries are decrypted here.
+pub mod message;
+pub mod pure;
+
+#[cfg(target_arch = "wasm32")]
+mod app;
+#[cfg(target_arch = "wasm32")]
+mod auth;
+#[cfg(target_arch = "wasm32")]
+mod compose;
+#[cfg(target_arch = "wasm32")]
+mod mail;
+#[cfg(target_arch = "wasm32")]
+mod reader;
+#[cfg(target_arch = "wasm32")]
+mod settings;
+#[cfg(target_arch = "wasm32")]
+mod state;
+#[cfg(target_arch = "wasm32")]
+mod util;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn start() {
+    console_error_panic_hook::set_once();
+    leptos::mount::mount_to_body(app::App);
+}

@@ -1,0 +1,58 @@
+# systemd unit for the OnyxMail server.
+#
+#   sudo useradd --system --home /var/lib/onyxmail --shell /usr/sbin/nologin onyxmail
+#   sudo install -m 0755 onyx-server /usr/local/bin/
+#   sudo onyx-server init --hostname mail.example.com --domain example.com
+#   sudo chown -R onyxmail:onyxmail /var/lib/onyxmail /etc/onyxmail
+#   sudo install -m 0644 onyxmail.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now onyxmail
+#
+# The service user must be able to read the TLS certificate, e.g. with a
+# certbot deploy hook:  chgrp -R onyxmail /etc/letsencrypt/{live,archive} && chmod -R g+rX ...
+[Unit]
+Description=OnyxMail encrypted mail server
+Documentation=https://github.com/Yjlion/OnyxMail
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=onyxmail
+Group=onyxmail
+Environment=ONYX_CONFIG=/etc/onyxmail/onyx.toml
+Environment=RUST_LOG=info
+ExecStart=/usr/local/bin/onyx-server serve
+Restart=on-failure
+RestartSec=5
+
+# Ports 25, 80 and 443 without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+ReadWritePaths=/var/lib/onyxmail
+ReadOnlyPaths=/etc/onyxmail /etc/letsencrypt
+
+[Install]
+WantedBy=multi-user.target

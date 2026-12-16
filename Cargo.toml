@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/onyx-proto", "crates/onyx-crypto", "crates/onyx-smtpd", "crates/onyx-client", "crates/onyx-server", "crates/onyx-bridge"]
+members = ["crates/onyx-proto", "crates/onyx-crypto", "crates/onyx-smtpd", "crates/onyx-client", "crates/onyx-server", "crates/onyx-bridge", "crates/onyx-web"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +24,25 @@ opt-level = "s"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Key derivation runs in the browser (WASM) and on small CPUs: keep it fast.
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3
+
+# Web client (WASM): like release, but keep the custom sections wasm-bindgen reads.
+[profile.web]
+inherits = "release"
+strip = false
+[profile.web.package.argon2]
+opt-level = 3
+[profile.web.package.blake2]
+opt-level = 3
+
+# Keep build artifacts small (this also builds on a Raspberry Pi).
+[profile.dev]
+debug = "line-tables-only"
 
 # Crypto is unbearably slow unoptimised (Argon2 with 64 MiB in tests/dev).
 [profile.dev.package.argon2]

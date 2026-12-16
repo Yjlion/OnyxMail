@@ -1,0 +1,385 @@
+use std::cell::{Cell, RefCell};
+use std::sync::Arc;
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use onyx_client::Session;
+use onyx_crypto::message::Summary;
+use onyx_proto::{Account, Mailbox, MessageMeta, flag, role};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::Closure;
+
+use crate::util::{self, navigate};
+
+thread_local! {
+    /// The logged-in session, including the unlocked private key. Memory only.
+    static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
+    static EVENTS: RefCell<Option<web_sys::EventSource>> = const { RefCell::new(None) };
+    static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
+    static LIST_GEN: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn session() -> Option<Session> {
+    SESSION.with(|s| s.borrow().clone())
+}
+
+pub fn with_session_mut<R>(f: impl FnOnce(&mut Session) -> R) -> Option<R> {
+    SESSION.with(|s| s.borrow_mut().as_mut().map(f))
+}
+
+pub const PAGE: u32 = 50;
+
+pub use crate::pure::Route;
+
+/// Coarse page selector, so that changing the selected message does not
+/// re-mount the whole UI.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Page {
+    Login,
+    Signup(String),
+    Mail,
+    Settings,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub meta: MessageMeta,
+    pub sum: Summary,
+}
+
+impl Row {
+    pub fn seen(&self) -> bool {
+        self.meta.flags.iter().any(|f| f == flag::SEEN)
+    }
+    pub fn flagged(&self) -> bool {
+        self.meta.flags.iter().any(|f| f == flag::FLAGGED)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Draft {
+    pub to: String,
+    pub cc: String,
+    pub bcc: String,
+    pub subject: String,
+    pub body: String,
+    pub in_reply_to: Option<String>,
+    pub attachments: Vec<(String, String, Arc<Vec<u8>>)>,
+    /// The stored draft this was opened from (replaced on save, removed on send).
+    pub draft_id: Option<i64>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ctx {
+    pub account: RwSignal<Option<Account>>,
+    pub route: RwSignal<Route>,
+    pub mailboxes: RwSignal<Vec<Mailbox>>,
+    pub rows: RwSignal<Vec<Row>>,
+    pub next_before: RwSignal<Option<u32>>,
+    pub list_loading: RwSignal<bool>,
+    pub compose: RwSignal<Option<Draft>>,
+    pub toast: RwSignal<Option<(bool, String)>>,
+    pub search: RwSignal<String>,
+    /// Bumped after a background refresh so open views can reload.
+    pub tick: RwSignal<u64>,
+}
+
+impl Ctx {
+    pub fn new() -> Self {
+        Self {
+            account: RwSignal::new(None),
+            route: RwSignal::new(Route::parse(&util::hash())),
+            mailboxes: RwSignal::new(Vec::new()),
+            rows: RwSignal::new(Vec::new()),
+            next_before: RwSignal::new(None),
+            list_loading: RwSignal::new(false),
+            compose: RwSignal::new(None),
+            toast: RwSignal::new(None),
+            search: RwSignal::new(String::new()),
+            tick: RwSignal::new(0),
+        }
+    }
+
+    pub fn page(&self) -> Page {
+        match self.route.get() {
+            Route::Signup(t) => Page::Signup(t),
+            _ if self.account.with(Option::is_none) => Page::Login,
+            Route::Login => Page::Mail,
+            Route::Settings => Page::Settings,
+            Route::Mail { .. } => Page::Mail,
+        }
+    }
+
+    pub fn info(&self, msg: impl Into<String>) {
+        self.show_toast(false, msg.into());
+    }
+
+    pub fn error(&self, e: impl std::fmt::Display) {
+        self.show_toast(true, e.to_string());
+    }
+
+    fn show_toast(&self, is_err: bool, msg: String) {
+        let toast = self.toast;
+        toast.set(Some((is_err, msg.clone())));
+        spawn_local(async move {
+            util::sleep(if is_err { 8000 } else { 4000 }).await;
+            if toast.with_untracked(|t| t.as_ref().map(|t| &t.1) == Some(&msg)) {
+                toast.set(None);
+            }
+        });
+    }
+
+    /// Report an API error; logs out locally if the session expired.
+    pub fn api_error(&self, e: onyx_client::Error) {
+        if e.is_unauthorized() {
+            self.drop_session();
+            self.error("Your session has expired. Please sign in again.");
+        } else {
+            self.error(e);
+        }
+    }
+
+    pub fn mailbox_id(&self) -> Option<i64> {
+        match self.route.get() {
+            Route::Mail {
+                mailbox: Some(m), ..
+            } => Some(m),
+            _ => self.mailbox_by_role(role::INBOX).map(|m| m.id),
+        }
+    }
+
+    pub fn selected_msg(&self) -> Option<i64> {
+        match self.route.get() {
+            Route::Mail { msg, .. } => msg,
+            _ => None,
+        }
+    }
+
+    pub fn mailbox_by_role(&self, r: &str) -> Option<Mailbox> {
+        self.mailboxes
+            .with(|m| m.iter().find(|m| m.role.as_deref() == Some(r)).cloned())
+    }
+
+    pub fn mailbox_by_id(&self, id: i64) -> Option<Mailbox> {
+        self.mailboxes
+            .with(|m| m.iter().find(|m| m.id == id).cloned())
+    }
+
+    pub fn start_session(&self, s: Session) {
+        let account = s.account.clone();
+        SESSION.with(|cell| *cell.borrow_mut() = Some(s));
+        self.account.set(Some(account));
+        self.reload_mailboxes();
+        self.open_events();
+        if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
+            navigate("#/mail");
+        }
+    }
+
+    pub fn drop_session(&self) {
+        EVENTS.with(|e| {
+            if let Some(es) = e.borrow_mut().take() {
+                es.close();
+            }
+        });
+        SESSION.with(|cell| *cell.borrow_mut() = None);
+        self.account.set(None);
+        self.mailboxes.set(Vec::new());
+        self.rows.set(Vec::new());
+        self.compose.set(None);
+    }
+
+    pub fn logout(&self) {
+        let ctx = *self;
+        let s = session();
+        ctx.drop_session();
+        navigate("#/login");
+        if let Some(s) = s {
+            spawn_local(async move {
+                let _ = s.logout().await;
+            });
+        }
+    }
+
+    pub fn reload_mailboxes(&self) {
+        let ctx = *self;
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            match s.mailboxes().await {
+                Ok(m) => ctx.mailboxes.set(m),
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    }
+
+    /// Load the first page of `mailbox` (or reload as many rows as are
+    /// currently shown, when `keep` is set).
+    pub fn load_list(&self, mailbox: i64, keep: bool) {
+        let ctx = *self;
+        let Some(s) = session() else { return };
+        let gen_ = LIST_GEN.with(|g| {
+            g.set(g.get() + 1);
+            g.get()
+        });
+        let limit = if keep {
+            (self.rows.with_untracked(Vec::len) as u32).clamp(PAGE, 500)
+        } else {
+            ctx.rows.set(Vec::new());
+            PAGE
+        };
+        ctx.list_loading.set(true);
+        spawn_local(async move {
+            let res = s.list_messages(mailbox, None, limit).await;
+            if LIST_GEN.with(Cell::get) != gen_ {
+                return; // superseded
+            }
+            ctx.list_loading.set(false);
+            match res {
+                Ok(list) => {
+                    ctx.rows.set(decrypt_rows(&s, list.messages));
+                    ctx.next_before.set(list.next_before_uid);
+                }
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    }
+
+    pub fn load_more(&self, mailbox: i64) {
+        let ctx = *self;
+        let Some(s) = session() else { return };
+        let Some(before) = self.next_before.get_untracked() else {
+            return;
+        };
+        let gen_ = LIST_GEN.with(Cell::get);
+        ctx.list_loading.set(true);
+        spawn_local(async move {
+            let res = s.list_messages(mailbox, Some(before), PAGE).await;
+            if LIST_GEN.with(Cell::get) != gen_ {
+                return;
+            }
+            ctx.list_loading.set(false);
+            match res {
+                Ok(list) => {
+                    let more = decrypt_rows(&s, list.messages);
+                    ctx.rows.update(|r| r.extend(more));
+                    ctx.next_before.set(list.next_before_uid);
+                }
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    }
+
+    /// Re-fetch mailboxes and the visible list after a server event.
+    pub fn refresh_soon(&self) {
+        if REFRESH_PENDING.with(|p| p.replace(true)) {
+            return;
+        }
+        let ctx = *self;
+        spawn_local(async move {
+            util::sleep(300).await;
+            REFRESH_PENDING.with(|p| p.set(false));
+            if ctx.account.get_untracked().is_none() {
+                return;
+            }
+            ctx.reload_mailboxes();
+            if let Some(mb) = ctx.mailbox_id_untracked() {
+                ctx.load_list(mb, true);
+            }
+            ctx.tick.update(|t| *t += 1);
+        });
+    }
+
+    fn mailbox_id_untracked(&self) -> Option<i64> {
+        untrack(|| self.mailbox_id())
+    }
+
+    fn open_events(&self) {
+        let Some(s) = session() else { return };
+        let Ok(es) = web_sys::EventSource::new(&s.events_url()) else {
+            return;
+        };
+        let ctx = *self;
+        let on_msg = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
+            ctx.refresh_soon();
+        });
+        es.set_onmessage(Some(on_msg.as_ref().unchecked_ref()));
+        on_msg.forget();
+        EVENTS.with(|e| {
+            if let Some(old) = e.borrow_mut().replace(es) {
+                old.close();
+            }
+        });
+    }
+
+    /// Replace a row in the list after the server returned updated metadata.
+    pub fn update_row(&self, meta: MessageMeta) {
+        let current = untrack(|| self.mailbox_id());
+        self.rows.update(|rows| {
+            if Some(meta.mailbox_id) != current {
+                rows.retain(|r| r.meta.id != meta.id);
+            } else if let Some(r) = rows.iter_mut().find(|r| r.meta.id == meta.id) {
+                r.meta = meta;
+            }
+        });
+    }
+
+    pub fn remove_row(&self, id: i64) {
+        self.rows.update(|rows| rows.retain(|r| r.meta.id != id));
+    }
+
+    /// Route to the message after `id` in the list (or close the reader).
+    pub fn select_next_after(&self, id: i64) {
+        let next = self.rows.with_untracked(|rows| {
+            let pos = rows.iter().position(|r| r.meta.id == id)?;
+            rows.get(pos + 1)
+                .or_else(|| pos.checked_sub(1).and_then(|p| rows.get(p)))
+                .map(|r| r.meta.id)
+        });
+        let mb = untrack(|| self.mailbox_id()).unwrap_or_default();
+        match next {
+            Some(n) => navigate(&format!("#/mail/{mb}/{n}")),
+            None => navigate(&format!("#/mail/{mb}")),
+        }
+    }
+}
+
+fn decrypt_rows(s: &Session, metas: Vec<MessageMeta>) -> Vec<Row> {
+    metas
+        .into_iter()
+        .map(|meta| {
+            let sum = s.decrypt_summary(&meta).unwrap_or_else(|_| Summary {
+                subject: "(could not decrypt)".into(),
+                date: meta.received_at,
+                ..Default::default()
+            });
+            Row { meta, sum }
+        })
+        .collect()
+}
+
+/// Display order for mailboxes: system folders first, then custom ones.
+pub fn sorted_mailboxes(mut m: Vec<Mailbox>) -> Vec<Mailbox> {
+    let rank = |b: &Mailbox| match b.role.as_deref() {
+        Some(role::INBOX) => 0,
+        Some(role::DRAFTS) => 1,
+        Some(role::SENT) => 2,
+        Some(role::ARCHIVE) => 3,
+        Some(role::SPAM) => 4,
+        Some(role::TRASH) => 5,
+        _ => 10,
+    };
+    m.sort_by(|a, b| {
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    m
+}
+
+pub fn mailbox_label(m: &Mailbox) -> String {
+    match m.role.as_deref() {
+        Some(role::INBOX) => "Inbox".into(),
+        Some(r) => role::display_name(r).into(),
+        None => m.name.clone(),
+    }
+}
