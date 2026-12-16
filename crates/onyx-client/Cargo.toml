@@ -1,0 +1,28 @@
+[package]
+name = "onyx-client"
+description = "OnyxMail API client with client-side encryption (used by the bridge and the web client)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+wasm = ["onyx-crypto/wasm"]
+
+[dependencies]
+onyx-proto.workspace = true
+onyx-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+base64.workspace = true
+mail-builder = { version = "2", default-features = false }
+rand = "0.8"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+js-sys = "0.3"

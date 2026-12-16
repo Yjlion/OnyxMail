@@ -1,0 +1,366 @@
+//! OnyxMail HTTP API (`/api/v1`) request and response types.
+//!
+//! Binary values (ciphertext, salts, keys) travel as standard base64 strings,
+//! wrapped in [`B64`]. The server never receives plaintext mail from clients
+//! except in [`SendRequest::external`], which must be delivered to non-OnyxMail
+//! servers.
+
+use serde::{Deserialize, Serialize};
+
+pub const API_PREFIX: &str = "/api/v1";
+pub const SESSION_HEADER: &str = "authorization";
+
+/// Mailbox roles. Every account has exactly one mailbox of each role.
+pub mod role {
+    pub const INBOX: &str = "inbox";
+    pub const SENT: &str = "sent";
+    pub const DRAFTS: &str = "drafts";
+    pub const TRASH: &str = "trash";
+    pub const SPAM: &str = "spam";
+    pub const ARCHIVE: &str = "archive";
+    pub const ALL: [&str; 6] = [INBOX, SENT, DRAFTS, TRASH, SPAM, ARCHIVE];
+
+    /// Default display name for a role.
+    pub fn display_name(role: &str) -> &'static str {
+        match role {
+            INBOX => "INBOX",
+            SENT => "Sent",
+            DRAFTS => "Drafts",
+            TRASH => "Trash",
+            SPAM => "Spam",
+            ARCHIVE => "Archive",
+            _ => "Folder",
+        }
+    }
+}
+
+/// IMAP-compatible system flags. Arbitrary keywords are also allowed.
+pub mod flag {
+    pub const SEEN: &str = "\\Seen";
+    pub const ANSWERED: &str = "\\Answered";
+    pub const FLAGGED: &str = "\\Flagged";
+    pub const DELETED: &str = "\\Deleted";
+    pub const DRAFT: &str = "\\Draft";
+}
+
+/// Base64-encoded bytes.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct B64(pub Vec<u8>);
+
+impl std::fmt::Debug for B64 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "B64({} bytes)", self.0.len())
+    }
+}
+
+impl From<Vec<u8>> for B64 {
+    fn from(v: Vec<u8>) -> Self {
+        B64(v)
+    }
+}
+
+impl Serialize for B64 {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use base64::Engine;
+        s.serialize_str(&base64::engine::general_purpose::STANDARD.encode(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for B64 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use base64::Engine;
+        let s = String::deserialize(d)?;
+        base64::engine::general_purpose::STANDARD
+            .decode(s.trim())
+            .map(B64)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+/// Argon2id parameters (mirrors `onyx_crypto::KdfParams`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kdf {
+    pub m_cost: u32,
+    pub t_cost: u32,
+    pub p_cost: u32,
+}
+
+// ---------- errors ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiError {
+    pub error: String,
+    pub message: String,
+}
+
+// ---------- auth ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreloginRequest {
+    pub username: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreloginResponse {
+    pub salt: B64,
+    pub kdf: Kdf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InviteInfo {
+    pub username: String,
+    /// Parameters the client should use for the new account.
+    pub kdf: Kdf,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignupRequest {
+    pub invite_token: String,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub salt: B64,
+    pub kdf: Kdf,
+    pub auth_key: B64,
+    /// ASCII-armored or binary OpenPGP public key with a user ID for `username`.
+    pub public_key: B64,
+    /// Private key sealed with the client's key-encryption key.
+    pub locked_private_key: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub auth_key: B64,
+    /// Free-form client name shown in the session list, e.g. "onyx-bridge".
+    #[serde(default)]
+    pub client: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginResponse {
+    /// Bearer token for `Authorization: Bearer <token>`.
+    pub token: String,
+    pub account: Account,
+    pub locked_private_key: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub id: i64,
+    pub username: String,
+    pub display_name: Option<String>,
+    /// Primary address followed by aliases.
+    pub addresses: Vec<String>,
+    pub public_key: B64,
+    pub fingerprint: String,
+    pub is_admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_auth_key: B64,
+    pub salt: B64,
+    pub kdf: Kdf,
+    pub auth_key: B64,
+    pub locked_private_key: B64,
+}
+
+// ---------- keys ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeyLookupResponse {
+    pub email: String,
+    /// Binary OpenPGP public key, if one was found.
+    pub public_key: Option<B64>,
+    /// True if the address is hosted on this server (mail is delivered
+    /// end-to-end encrypted, no SMTP hop).
+    pub internal: bool,
+    /// Where the key came from: "internal", "wkd" or "none".
+    pub source: String,
+}
+
+// ---------- mailboxes ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Mailbox {
+    pub id: i64,
+    pub name: String,
+    pub role: Option<String>,
+    pub uid_validity: u32,
+    pub uid_next: u32,
+    pub total: u32,
+    pub unread: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMailboxRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameMailboxRequest {
+    pub name: String,
+}
+
+// ---------- messages ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MessageMeta {
+    pub id: i64,
+    pub mailbox_id: i64,
+    pub uid: u32,
+    pub flags: Vec<String>,
+    /// Size in bytes of the *encrypted* blob.
+    pub size: u64,
+    /// Unix seconds.
+    pub received_at: i64,
+    /// Encrypted `onyx_crypto::message::Summary`.
+    pub summary: B64,
+    pub modseq: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageList {
+    pub messages: Vec<MessageMeta>,
+    /// Pass as `before_uid` to fetch the next (older) page; `None` at the end.
+    pub next_before_uid: Option<u32>,
+}
+
+/// Store a client-encrypted message (IMAP APPEND, drafts, sent copies).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppendRequest {
+    pub mailbox_id: i64,
+    #[serde(default)]
+    pub flags: Vec<String>,
+    /// Unix seconds; defaults to now.
+    #[serde(default)]
+    pub received_at: Option<i64>,
+    /// OpenPGP-encrypted raw RFC 5322 message.
+    pub body: B64,
+    /// OpenPGP-encrypted summary.
+    pub summary: B64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateMessageRequest {
+    /// Replace all flags.
+    #[serde(default)]
+    pub flags: Option<Vec<String>>,
+    #[serde(default)]
+    pub add_flags: Vec<String>,
+    #[serde(default)]
+    pub remove_flags: Vec<String>,
+    /// Move to another mailbox (assigns a new UID).
+    #[serde(default)]
+    pub mailbox_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CopyMessageRequest {
+    pub mailbox_id: i64,
+}
+
+// ---------- sync ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Changes {
+    /// Current modseq; pass as `since` next time.
+    pub modseq: i64,
+    /// Messages created or updated since `since`.
+    pub updated: Vec<MessageMeta>,
+    /// Message ids removed since `since`.
+    pub deleted: Vec<DeletedMessage>,
+    /// True if any mailbox was created, renamed or deleted.
+    pub mailboxes_changed: bool,
+    /// True if `since` was too old; the client must do a full resync.
+    #[serde(default)]
+    pub reset: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DeletedMessage {
+    pub id: i64,
+    pub mailbox_id: i64,
+    pub uid: u32,
+}
+
+/// Payload of the `/events` server-sent event stream.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Event {
+    pub modseq: i64,
+}
+
+// ---------- sending ----------
+
+/// Send a message.
+///
+/// The client splits recipients itself:
+/// * recipients hosted here get a copy encrypted to their key ([`InternalDelivery`]),
+/// * everybody else gets `external.raw`, delivered over SMTP. The client
+///   may already have PGP/MIME-encrypted it for recipients with WKD keys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendRequest {
+    /// Envelope sender; must be one of the account's addresses.
+    pub from: String,
+    #[serde(default)]
+    pub internal: Vec<InternalDelivery>,
+    #[serde(default)]
+    pub external: Option<ExternalDelivery>,
+    /// Copy for the sender's Sent mailbox, encrypted to the sender.
+    pub sent_copy: Option<EncryptedCopy>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InternalDelivery {
+    pub rcpt: String,
+    pub copy: EncryptedCopy,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EncryptedCopy {
+    pub body: B64,
+    pub summary: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalDelivery {
+    pub rcpts: Vec<String>,
+    /// Raw RFC 5322 message (Bcc header already removed).
+    pub raw: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendResponse {
+    pub queued_external: usize,
+    pub delivered_internal: usize,
+    pub sent_message: Option<MessageMeta>,
+}
+
+// ---------- aliases ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AliasRequest {
+    pub address: String,
+}
+
+// ---------- server info ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+    pub domains: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn b64_roundtrip() {
+        let p: PreloginResponse =
+            serde_json::from_str(r#"{"salt":"aGk=","kdf":{"m_cost":1,"t_cost":2,"p_cost":3}}"#).unwrap();
+        assert_eq!(p.salt.0, b"hi");
+        assert!(serde_json::to_string(&p).unwrap().contains("\"aGk=\""));
+    }
+}

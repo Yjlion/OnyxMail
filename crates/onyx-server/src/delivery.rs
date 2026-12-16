@@ -1,0 +1,48 @@
+//! Local delivery: encrypt a plaintext message to the recipient's public key
+//! and store it. Plaintext never touches the disk.
+
+use onyx_crypto::{PublicKey, message, mime};
+use onyx_proto::{MessageMeta, role};
+
+use crate::error::{Error, Result};
+use crate::state::AppState;
+use crate::store::{self, User};
+use crate::util::now;
+
+pub struct Encrypted {
+    pub body: Vec<u8>,
+    pub summary: Vec<u8>,
+}
+
+/// Encrypt `raw` (and its summary) to `user`. CPU-bound; runs on the blocking pool.
+pub async fn encrypt_for(user: &User, raw: Vec<u8>, auth_results: Option<String>) -> Result<Encrypted> {
+    let pk_bytes = user.public_key.clone().ok_or_else(|| Error::BadRequest("recipient has no key".into()))?;
+    tokio::task::spawn_blocking(move || -> Result<Encrypted> {
+        let pk = PublicKey::from_bytes(&pk_bytes).map_err(|e| Error::Internal(e.into()))?;
+        let mut summary = mime::summarize(&raw, now());
+        summary.auth_results = auth_results;
+        let body = message::encrypt(&[&pk], &raw).map_err(|e| Error::Internal(e.into()))?;
+        let summary = summary.encrypt(&[&pk]).map_err(|e| Error::Internal(e.into()))?;
+        Ok(Encrypted { body, summary })
+    })
+    .await
+    .map_err(|e| Error::Internal(e.into()))?
+}
+
+/// Deliver a plaintext message (from SMTP, or a server-generated bounce) to a local user.
+pub async fn deliver_plaintext(st: &AppState, user: &User, raw: Vec<u8>, auth_results: Option<String>, spam: bool) -> Result<MessageMeta> {
+    let enc = encrypt_for(user, raw, auth_results).await?;
+    let mailbox = store::mailbox_by_role(&st.db, user.id, if spam { role::SPAM } else { role::INBOX }).await?;
+    store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
+}
+
+/// Build a simple plaintext notification e-mail from the mail system.
+pub fn system_message(hostname: &str, to: &str, subject: &str, body: &str) -> Vec<u8> {
+    let daemon = format!("mailer-daemon@{hostname}");
+    let msg = mail_builder::MessageBuilder::new()
+        .from(("Mail Delivery System", daemon.as_str()))
+        .to(to)
+        .subject(subject)
+        .text_body(body);
+    msg.write_to_vec().unwrap_or_default()
+}

@@ -1,0 +1,5 @@
+/target
+/dist
+/crates/onyx-web/dist
+*.redb
+/data

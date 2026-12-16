@@ -1,0 +1,19 @@
+//! OnyxMail server library (used by the `onyx-server` binary and tests).
+
+pub mod api;
+pub mod auth;
+pub mod blobs;
+pub mod config;
+pub mod db;
+pub mod delivery;
+pub mod dkim;
+pub mod error;
+pub mod events;
+pub mod ratelimit;
+pub mod server;
+pub mod smtp;
+pub mod state;
+pub mod store;
+pub mod tls;
+pub mod util;
+pub mod web;

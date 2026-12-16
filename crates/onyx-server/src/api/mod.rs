@@ -1,0 +1,69 @@
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
+use axum::routing::{get, post};
+
+use crate::state::State;
+
+mod account;
+mod keys;
+
+/// WKD hash of a local part (exposed for tests and tooling).
+pub fn wkd_hash_for_tests(local: &str) -> String {
+    keys::wkd_hash(local)
+}
+mod mail;
+mod send;
+
+pub fn router(st: State) -> Router {
+    let limit = st.cfg.limits.max_message_size * 4 + 1024 * 1024;
+    let api = Router::new()
+        .route("/info", get(account::info))
+        .route("/auth/prelogin", post(account::prelogin))
+        .route("/auth/invite/{token}", get(account::invite_info))
+        .route("/auth/signup", post(account::signup))
+        .route("/auth/login", post(account::login))
+        .route("/auth/logout", post(account::logout))
+        .route("/auth/password", post(account::change_password))
+        .route("/account", get(account::account))
+        .route("/aliases", get(account::list_aliases).post(account::add_alias))
+        .route("/aliases/{address}", axum::routing::delete(account::delete_alias))
+        .route("/keys/lookup", get(keys::lookup))
+        .route("/mailboxes", get(mail::list_mailboxes).post(mail::create_mailbox))
+        .route("/mailboxes/{id}", axum::routing::patch(mail::rename_mailbox).delete(mail::delete_mailbox))
+        .route("/mailboxes/{id}/messages", get(mail::list_messages))
+        .route("/messages", post(mail::append))
+        .route("/messages/{id}", get(mail::get_message).patch(mail::update_message).delete(mail::delete_message))
+        .route("/messages/{id}/body", get(mail::get_body))
+        .route("/messages/{id}/copy", post(mail::copy_message))
+        .route("/changes", get(mail::changes))
+        .route("/events", get(mail::events))
+        .route("/send", post(send::send))
+        .layer(DefaultBodyLimit::max(limit));
+    Router::new()
+        .nest(onyx_proto::API_PREFIX, api)
+        .route("/.well-known/openpgpkey/policy", get(keys::wkd_policy))
+        .route("/.well-known/openpgpkey/hu/{hash}", get(keys::wkd_direct))
+        .route("/.well-known/openpgpkey/{domain}/policy", get(keys::wkd_policy))
+        .route("/.well-known/openpgpkey/{domain}/hu/{hash}", get(keys::wkd_advanced))
+        .with_state(st)
+}
+
+/// Extractor: the peer address if the server was started with connect info.
+pub struct Peer(pub Option<std::net::SocketAddr>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
+    type Rejection = std::convert::Infallible;
+    async fn from_request_parts(parts: &mut axum::http::request::Parts, _: &S) -> Result<Self, Self::Rejection> {
+        Ok(Peer(parts.extensions.get::<axum::extract::ConnectInfo<crate::server::ClientAddr>>().map(|c| c.0.0)))
+    }
+}
+
+/// Client IP for rate limiting.
+pub(crate) fn client_ip(st: &crate::state::AppState, headers: &axum::http::HeaderMap, peer: Option<std::net::SocketAddr>) -> String {
+    if st.cfg.http.trust_proxy {
+        if let Some(ip) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()) {
+            return ip.trim().to_string();
+        }
+    }
+    peer.map(|p| p.ip().to_string()).unwrap_or_else(|| "unknown".into())
+}

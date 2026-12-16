@@ -1,0 +1,270 @@
+//! End-to-end test: real HTTP + SMTP listeners on localhost, a mock relay,
+//! and the real client library doing all the crypto.
+
+use std::sync::{Arc, Mutex};
+
+use onyx_client::Client;
+use onyx_proto::role;
+use onyx_server::config::Config;
+use onyx_server::{server, smtp, store};
+use onyx_smtpd::{Envelope, Handler, Reply, Session};
+use tokio::net::TcpListener;
+
+#[derive(Default)]
+struct Sink(Mutex<Vec<(Envelope, Vec<u8>)>>);
+
+impl Handler for Sink {
+    async fn rcpt_to(&self, _s: &Session, _e: &Envelope, rcpt: &str) -> Result<(), Reply> {
+        if rcpt.starts_with("bounce") { Err(Reply::perm_fail("5.1.1 no such user")) } else { Ok(()) }
+    }
+    async fn data(&self, _s: &Session, e: &Envelope, d: Vec<u8>) -> Result<(), Reply> {
+        self.0.lock().unwrap().push((e.clone(), d));
+        Ok(())
+    }
+}
+
+async fn invite(st: &onyx_server::state::AppState, addr: &str) -> String {
+    let id = store::create_user(&st.db, addr, false).await.unwrap();
+    let token = onyx_server::util::new_token();
+    sqlx::query("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
+        .bind(onyx_server::util::sha256_hex(token.as_bytes()))
+        .bind(id)
+        .bind(onyx_server::util::now() + 3600)
+        .execute(&st.db)
+        .await
+        .unwrap();
+    token
+}
+
+fn grep_dir(dir: &std::path::Path, needle: &[u8]) -> bool {
+    for e in walk(dir) {
+        if let Ok(data) = std::fs::read(&e) {
+            if data.windows(needle.len()).any(|w| w == needle) {
+                eprintln!("found plaintext in {}", e.display());
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn full_flow() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // Mock relay that captures outbound mail.
+    let sink = Arc::new(Sink::default());
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let relay_port = relay.local_addr().unwrap().port();
+    {
+        let sink = sink.clone();
+        tokio::spawn(async move {
+            loop {
+                let (s, peer) = relay.accept().await.unwrap();
+                let sink = sink.clone();
+                tokio::spawn(onyx_smtpd::serve(s, peer, Arc::new(Default::default()), None, sink));
+            }
+        });
+    }
+
+    let cfg_text = format!(
+        r#"
+hostname = "mail.onyx.test"
+domains = ["onyx.test"]
+data_dir = "{}"
+[http]
+listen = "127.0.0.1:0"
+tls = false
+[relay]
+host = "127.0.0.1"
+port = {relay_port}
+security = "none"
+"#,
+        dir.path().display()
+    );
+    let mut cfg: Config = toml::from_str(&cfg_text).unwrap();
+    cfg.normalize();
+    cfg.validate().unwrap();
+    let st = server::build_state(cfg, false).await.unwrap();
+
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", http.local_addr().unwrap());
+    tokio::spawn(server::serve_http(st.clone(), http, None));
+    let mx = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mx_port = mx.local_addr().unwrap().port();
+    tokio::spawn(smtp::inbound::run(st.clone(), mx, None));
+
+    // --- signup ---
+    let alice_inv = invite(&st, "alice@onyx.test").await;
+    let bob_inv = invite(&st, "bob@onyx.test").await;
+    let alice = Client::new(&base).signup(&alice_inv, "correct horse battery staple", Some("Alice")).await.unwrap();
+    let bob = Client::new(&base).signup(&bob_inv, "bob's password", None).await.unwrap();
+    assert_eq!(alice.account.username, "alice@onyx.test");
+    // invites are single-use
+    assert!(Client::new(&base).signup(&alice_inv, "x", None).await.is_err());
+
+    // --- login ---
+    assert!(Client::new(&base).login("alice@onyx.test", "wrong", "test").await.is_err());
+    let alice = Client::new(&base).login("Alice@onyx.test", "correct horse battery staple", "test").await.unwrap();
+    assert_eq!(alice.private_key().fingerprint(), alice.account.fingerprint);
+
+    // --- inbound SMTP from the outside world ---
+    let secret_subject = "Quarterly zebra report 7731";
+    let secret_body = "The launch codes are swordfish-4471";
+    let raw = format!(
+        "From: Carol <carol@external.test>\r\nTo: alice@onyx.test\r\nSubject: {secret_subject}\r\nDate: Mon, 14 Dec 2026 10:00:00 +0000\r\nMessage-ID: <x1@external.test>\r\n\r\n{secret_body}\r\n"
+    );
+    mail_send::SmtpClientBuilder::new("127.0.0.1", mx_port)
+        .unwrap()
+        .implicit_tls(false)
+        .connect_plain()
+        .await
+        .unwrap()
+        .send(mail_send::smtp::message::Message::new("carol@external.test", ["alice@onyx.test"], raw.as_bytes()))
+        .await
+        .unwrap();
+    // Unknown users and foreign domains are refused.
+    let mut c = mail_send::SmtpClientBuilder::new("127.0.0.1", mx_port).unwrap().implicit_tls(false).connect_plain().await.unwrap();
+    c.mail_from("x@external.test", &Default::default()).await.unwrap();
+    assert!(c.rcpt_to("nobody@onyx.test", &Default::default()).await.is_err());
+    assert!(c.rcpt_to("someone@gmail.test", &Default::default()).await.is_err());
+
+    // --- alice reads it ---
+    let boxes = alice.mailboxes().await.unwrap();
+    let inbox = boxes.iter().find(|m| m.role.as_deref() == Some(role::INBOX)).unwrap();
+    assert_eq!(inbox.total, 1);
+    assert_eq!(inbox.unread, 1);
+    let list = alice.list_messages(inbox.id, None, 50).await.unwrap();
+    let meta = &list.messages[0];
+    let summary = alice.decrypt_summary(meta).unwrap();
+    assert_eq!(summary.subject, secret_subject);
+    assert_eq!(summary.from, "Carol <carol@external.test>");
+    let body = alice.fetch_raw(meta.id).await.unwrap();
+    let body = String::from_utf8(body).unwrap();
+    assert!(body.contains(secret_body));
+    assert!(body.starts_with("Received: from"));
+    // Bob cannot read Alice's mail.
+    assert!(bob.fetch_raw(meta.id).await.is_err());
+
+    // --- nothing readable at rest ---
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)").execute(&st.db).await.unwrap();
+    assert!(!grep_dir(dir.path(), secret_subject.as_bytes()), "subject stored in plaintext");
+    assert!(!grep_dir(dir.path(), secret_body.as_bytes()), "body stored in plaintext");
+
+    // --- flags & sync ---
+    let m0 = alice.changes(0).await.unwrap();
+    assert!(!m0.reset);
+    let upd = alice
+        .update_message(meta.id, &onyx_proto::UpdateMessageRequest { add_flags: vec!["\\Seen".into()], ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(upd.flags, vec!["\\Seen"]);
+    let ch = alice.changes(m0.modseq).await.unwrap();
+    assert_eq!(ch.updated.len(), 1);
+    assert_eq!(ch.updated[0].flags, vec!["\\Seen"]);
+
+    // --- alice sends to bob (internal, E2E) and to two external recipients ---
+    let reply_secret = "internal secret 99812";
+    let resp = alice
+        .send_simple(
+            &["bob@onyx.test".into(), "dave@external.test".into()],
+            &[],
+            &["bounce@external.test".into()],
+            "Re: zebra",
+            reply_secret,
+            Some("x1@external.test"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.delivered_internal, 1);
+    assert_eq!(resp.queued_external, 2);
+    assert!(resp.sent_message.is_some());
+
+    // Bob got it, encrypted to him.
+    let bob_inbox = bob.mailboxes().await.unwrap().into_iter().find(|m| m.role.as_deref() == Some(role::INBOX)).unwrap();
+    let bl = bob.list_messages(bob_inbox.id, None, 10).await.unwrap();
+    assert_eq!(bl.messages.len(), 1);
+    let braw = String::from_utf8(bob.fetch_raw(bl.messages[0].id).await.unwrap()).unwrap();
+    assert!(braw.contains(reply_secret));
+    assert!(!braw.to_lowercase().contains("bcc:"), "Bcc leaked to recipient");
+
+    // Sent copy keeps the Bcc.
+    let sent = alice.mailboxes().await.unwrap().into_iter().find(|m| m.role.as_deref() == Some(role::SENT)).unwrap();
+    let sl = alice.list_messages(sent.id, None, 10).await.unwrap();
+    let sraw = String::from_utf8(alice.fetch_raw(sl.messages[0].id).await.unwrap()).unwrap();
+    assert!(sraw.contains("bounce@external.test"));
+
+    // Run the outbound queue: dave gets it, bounce@ fails permanently.
+    smtp::outbound::run_once(&st).await.unwrap();
+    {
+        let got = sink.0.lock().unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0.mail_from, "alice@onyx.test");
+        assert_eq!(got[0].0.rcpt_to, vec!["dave@external.test"]);
+        let m = String::from_utf8_lossy(&got[0].1);
+        assert!(m.contains("DKIM-Signature: v=1; a=rsa-sha256"), "missing DKIM");
+        assert!(m.contains("a=ed25519-sha256"));
+        assert!(m.contains(reply_secret));
+        assert!(!m.to_lowercase().contains("bcc:"));
+    }
+    let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outbound").fetch_one(&st.db).await.unwrap();
+    assert_eq!(queued, 0);
+    // ... and Alice got a bounce for bounce@external.test.
+    let list = alice.list_messages(inbox.id, None, 50).await.unwrap();
+    assert_eq!(list.messages.len(), 2);
+    let bounce = alice.decrypt_summary(&list.messages[0]).unwrap();
+    assert_eq!(bounce.subject, "Undelivered Mail Returned to Sender");
+
+    // --- spoofing is refused ---
+    let forged = b"From: bob@onyx.test\r\nTo: x@external.test\r\nSubject: hi\r\n\r\nhi\r\n";
+    let err = alice.send_raw("alice@onyx.test", &["x@external.test".into()], forged).await.unwrap_err();
+    assert!(err.to_string().contains("From"), "{err}");
+    // Plaintext uploads are refused.
+    let r = reqwest::Client::new()
+        .post(format!("{base}/api/v1/messages"))
+        .bearer_auth(alice.client.token().unwrap())
+        .json(&serde_json::json!({"mailbox_id": inbox.id, "body": "aGVsbG8=", "summary": "aGVsbG8="}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 400);
+
+    // --- IMAP-style operations ---
+    let archive = alice.mailboxes().await.unwrap().into_iter().find(|m| m.role.as_deref() == Some(role::ARCHIVE)).unwrap();
+    let moved = alice
+        .update_message(meta.id, &onyx_proto::UpdateMessageRequest { mailbox_id: Some(archive.id), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(moved.mailbox_id, archive.id);
+    assert_eq!(moved.uid, 1);
+    let ch2 = alice.changes(ch.modseq).await.unwrap();
+    assert!(ch2.deleted.iter().any(|d| d.id == meta.id));
+    let appended = alice.append(archive.id, b"Subject: note to self\r\n\r\nhello\r\n", &["\\Seen".into()], None).await.unwrap();
+    assert_eq!(appended.uid, 2);
+    alice.delete_message(appended.id).await.unwrap();
+    let folder = alice.create_mailbox("Projects/2027").await.unwrap();
+    assert!(folder.iter().any(|m| m.name == "Projects/2027"));
+
+    // --- password change keeps the same key ---
+    let mut alice = alice;
+    alice.change_password("correct horse battery staple", "new pass phrase").await.unwrap();
+    let again = Client::new(&base).login("alice@onyx.test", "new pass phrase", "test").await.unwrap();
+    assert_eq!(again.private_key().fingerprint(), alice.private_key().fingerprint());
+    assert!(Client::new(&base).login("alice@onyx.test", "correct horse battery staple", "test").await.is_err());
+
+    // --- WKD publishes keys ---
+    let hash = onyx_server::api::wkd_hash_for_tests("alice");
+    let r = reqwest::get(format!("{base}/.well-known/openpgpkey/hu/{hash}?l=alice")).await.unwrap();
+    assert_eq!(r.status(), 200);
+    let pk = onyx_crypto::PublicKey::from_bytes(&r.bytes().await.unwrap()).unwrap();
+    assert!(pk.has_email("alice@onyx.test"));
+}
