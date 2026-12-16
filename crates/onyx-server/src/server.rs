@@ -86,6 +86,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
     } else {
         None
     };
+    let repl = crate::replication::load_runtime(&cfg)?;
     let http = reqwest::Client::builder()
         .user_agent(concat!("OnyxMail/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
@@ -104,6 +105,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         acme_challenges: Default::default(),
         tls: Default::default(),
         started_at: crate::util::now(),
+        repl,
     }))
 }
 
@@ -227,6 +229,39 @@ async fn redirect_server(listener: TcpListener, st: State) -> anyhow::Result<()>
     Ok(())
 }
 
+async fn prune_replication(st: &AppState) -> crate::error::Result<()> {
+    let days = st
+        .repl
+        .as_ref()
+        .map(|r| r.cfg.log_retention_days as i64)
+        .unwrap_or(30);
+    crate::replication::prune(&st.db, st.repl.is_some(), days).await
+}
+
+/// Serve the replication endpoints on their own listener.
+pub async fn serve_replication(
+    st: State,
+    listener: TcpListener,
+    tls_cfg: Option<Arc<rustls::ServerConfig>>,
+) -> anyhow::Result<()> {
+    let app = crate::replication::server::router(st);
+    match tls_cfg {
+        None => axum::serve(listener, app).await?,
+        Some(cfg) => {
+            let acceptor = tokio_rustls::TlsAcceptor::from(cfg);
+            axum::serve(
+                TlsListener {
+                    inner: listener,
+                    acceptor,
+                },
+                app,
+            )
+            .await?
+        }
+    }
+    Ok(())
+}
+
 /// Run everything until a listener fails.
 pub async fn run(st: State) -> anyhow::Result<()> {
     let resolver = match (&st.cfg.tls, &st.cfg.acme) {
@@ -314,6 +349,44 @@ pub async fn run(st: State) -> anyhow::Result<()> {
     tasks.spawn(async move {
         smtp::outbound::worker(st2).await;
         Ok(())
+    });
+    if let Some(r) = &st.repl {
+        let l = TcpListener::bind(r.cfg.listen)
+            .await
+            .with_context(|| format!("binding replication {}", r.cfg.listen))?;
+        let tls = if r.cfg.tls {
+            Some(
+                st.tls
+                    .get()
+                    .cloned()
+                    .map(|res| tls::server_config(res, &[b"http/1.1"]))
+                    .context("replication.tls needs a certificate")?,
+            )
+        } else {
+            None
+        };
+        tracing::info!(
+            "replication listening on {} (node {}, peer {})",
+            r.cfg.listen,
+            r.cfg.node_id,
+            r.cfg.peer_url
+        );
+        tasks.spawn(serve_replication(st.clone(), l, tls));
+        let st2 = st.clone();
+        tasks.spawn(async move {
+            crate::replication::peer::run(st2).await;
+            Ok(())
+        });
+    }
+    let st2 = st.clone();
+    tasks.spawn(async move {
+        let _ = prune_replication(&st2).await;
+        loop {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            if let Err(e) = prune_replication(&st2).await {
+                tracing::warn!("pruning the replication log: {e}");
+            }
+        }
     });
     let st2 = st.clone();
     tasks.spawn(async move {

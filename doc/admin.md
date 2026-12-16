@@ -46,6 +46,10 @@ All commands take `-c/--config <file>` (default `/etc/onyxmail/onyx.toml`). Run 
 | `onyx-server user delete ADDR --yes` | Delete the user and all their mail. |
 | `onyx-server queue list` | Show queued outbound mail. |
 | `onyx-server queue retry` | Retry every queued message now. |
+| `onyx-server replication init` | Create the key two replicating servers share. |
+| `onyx-server replication status` | Peer reachable, changes waiting on each side, conflicts settled. |
+| `onyx-server replication export-secrets` / `import-secrets FILE` | Copy the server secret, DKIM keys and replication key to the second server. |
+| `onyx-server replication resync` | Copy everything from the peer and send back what only this server has (new second server, or a long outage). |
 
 ## Forgotten passwords
 

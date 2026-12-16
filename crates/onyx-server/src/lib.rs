@@ -12,6 +12,7 @@ pub mod dkim;
 pub mod error;
 pub mod events;
 pub mod ratelimit;
+pub mod replication;
 pub mod server;
 pub mod smtp;
 pub mod state;

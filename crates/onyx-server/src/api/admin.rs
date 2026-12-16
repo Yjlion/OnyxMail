@@ -75,6 +75,7 @@ pub async fn overview(_a: Admin, AxState(st): AxState<State>) -> Result<Json<Adm
         lmtp: cfg.lmtp.as_ref().map(|l| l.listen.to_string()),
         smtp_listen: cfg.smtp.listen.map(|a| a.to_string()),
         dkim_selector: cfg.dkim.enabled.then(|| cfg.dkim.selector.clone()),
+        replication: crate::replication::status(&st).await?,
     }))
 }
 

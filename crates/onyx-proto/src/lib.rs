@@ -483,6 +483,29 @@ pub struct AdminOverview {
     pub lmtp: Option<String>,
     pub smtp_listen: Option<String>,
     pub dkim_selector: Option<String>,
+    /// Two-node replication, when configured.
+    #[serde(default)]
+    pub replication: Option<ReplicationStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplicationStatus {
+    /// This node, "a" or "b".
+    pub node_id: String,
+    pub peer_url: String,
+    /// The peer answered within the last two minutes without error.
+    pub connected: bool,
+    /// Unix seconds we last reached the peer.
+    pub last_contact: Option<i64>,
+    /// Unix seconds the peer last fetched our changes.
+    pub peer_pulled_at: Option<i64>,
+    /// Changes made on the peer not yet applied here.
+    pub behind: i64,
+    /// Changes made here the peer has not applied yet.
+    pub unsent: i64,
+    /// Conflicts settled automatically (same name created on both nodes...).
+    pub conflicts: i64,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

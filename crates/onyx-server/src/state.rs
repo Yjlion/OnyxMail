@@ -27,6 +27,8 @@ pub struct AppState {
     /// The TLS certificate resolver, once listeners are running.
     pub tls: std::sync::OnceLock<Arc<crate::tls::ReloadingResolver>>,
     pub started_at: i64,
+    /// Two-node replication, when configured.
+    pub repl: Option<crate::replication::Runtime>,
 }
 
 pub type State = Arc<AppState>;

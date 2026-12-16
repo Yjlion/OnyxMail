@@ -60,6 +60,7 @@ The end-to-end tests start real listeners on random ports:
   - LMTP hand-over;
   - the admin API;
   - two-factor sign-in (TOTP, replay, recovery codes) and preferences.
+- `onyx-server/tests/replication.rs`: two (and three) nodes on localhost. Signup on one and login on the other, message and blob transfer, flags, concurrent delete against flag, folders created twice, move into a deleted folder, password change, catching up after an outage, resync onto a new node, the background puller, and signature checks.
 - `onyx-bridge/tests/bridge_e2e.rs`: IMAP (including IDLE push) and SMTP submission against a real server.
 - ACME is unit-tested. It was also exercised against [Pebble](https://github.com/letsencrypt/pebble): run Pebble with `docker run --network host ghcr.io/letsencrypt/pebble`, then set `[acme] directory = "https://localhost:14000/dir"`, `ca_root` to Pebble's `pebble.minica.pem`, and `redirect_listen = "0.0.0.0:5002"`.
 

@@ -48,6 +48,31 @@ enum Cmd {
     /// Inspect the outbound queue.
     #[command(subcommand)]
     Queue(QueueCmd),
+    /// Two-node replication (see doc/replication.md).
+    #[command(subcommand)]
+    Replication(ReplCmd),
+}
+
+#[derive(Subcommand)]
+enum ReplCmd {
+    /// Create the shared replication key (on the first node).
+    Init,
+    /// Show the state of replication with the peer.
+    Status,
+    /// Print the secrets the second node needs (server secret, DKIM keys,
+    /// replication key) as one bundle. Keep it private.
+    ExportSecrets,
+    /// Install a bundle from `export-secrets` (read from the file, or stdin).
+    ImportSecrets {
+        file: Option<PathBuf>,
+        /// Replace secrets that already exist here.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Copy everything from the peer and send back what only this node has.
+    /// For a new second node, or after the peer was away longer than the
+    /// log is kept. Stop the server on this node first.
+    Resync,
 }
 
 #[derive(Subcommand)]
@@ -127,6 +152,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::User(c) => user_cmd(&Config::load(&cli.config)?, c).await,
         Cmd::Queue(c) => queue_cmd(&Config::load(&cli.config)?, c).await,
+        Cmd::Replication(c) => repl_cmd(&cli.config, c).await,
     }
 }
 
@@ -203,6 +229,9 @@ fn print_invite(inv: &onyx_proto::InviteResponse) {
 }
 
 async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {
+    if let Some(r) = &cfg.replication {
+        onyx_server::replication::set_node(&r.node_id);
+    }
     let pool = db::open(&cfg.db_path()).await?;
     match c {
         UserCmd::Add {
@@ -283,4 +312,146 @@ async fn queue_cmd(cfg: &Config, c: QueueCmd) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SecretsBundle {
+    server_secret: String,
+    replication_key: String,
+    /// DKIM key files by name.
+    dkim: std::collections::BTreeMap<String, String>,
+}
+
+async fn repl_cmd(config: &Path, c: ReplCmd) -> anyhow::Result<()> {
+    use base64::Engine;
+    use onyx_server::replication;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let cfg = Config::load(config)?;
+    match c {
+        ReplCmd::Init => {
+            let path = cfg.replication_key_path();
+            if replication::create_key(&path)? {
+                println!("Created the replication key {}.", path.display());
+            } else {
+                println!("The replication key {} already exists.", path.display());
+            }
+            println!();
+            println!("Next:");
+            println!(
+                "  1. Add a [replication] section to {} (node_id = \"a\").",
+                config.display()
+            );
+            println!(
+                "  2. Run `onyx-server replication export-secrets > bundle` and copy the bundle"
+            );
+            println!("     to the second server over a secure channel.");
+            println!("  3. There: `onyx-server replication import-secrets bundle`, configure");
+            println!(
+                "     [replication] with node_id = \"b\", run `onyx-server replication resync`,"
+            );
+            println!("     then start it.");
+            Ok(())
+        }
+        ReplCmd::ExportSecrets => {
+            let mut dkim = std::collections::BTreeMap::new();
+            if let Ok(dir) = std::fs::read_dir(cfg.dkim_dir()) {
+                for e in dir.flatten() {
+                    if e.path().is_file() {
+                        dkim.insert(
+                            e.file_name().to_string_lossy().into_owned(),
+                            b64.encode(std::fs::read(e.path())?),
+                        );
+                    }
+                }
+            }
+            let bundle = SecretsBundle {
+                server_secret: b64.encode(server::load_or_create_secret(&cfg)?),
+                replication_key: std::fs::read_to_string(cfg.replication_key_path())
+                    .context("no replication key: run `onyx-server replication init` first")?
+                    .trim()
+                    .to_string(),
+                dkim,
+            };
+            println!("{}", serde_json::to_string_pretty(&bundle)?);
+            Ok(())
+        }
+        ReplCmd::ImportSecrets { file, force } => {
+            let text = match file {
+                Some(f) => std::fs::read_to_string(&f)
+                    .with_context(|| format!("reading {}", f.display()))?,
+                None => std::io::read_to_string(std::io::stdin())?,
+            };
+            let b: SecretsBundle = serde_json::from_str(&text).context("not a secrets bundle")?;
+            let write = |path: PathBuf, data: &[u8]| -> anyhow::Result<()> {
+                if path.exists() && !force && std::fs::read(&path)? != data {
+                    bail!(
+                        "{} exists and differs; use --force to replace it",
+                        path.display()
+                    );
+                }
+                if let Some(d) = path.parent() {
+                    std::fs::create_dir_all(d)?;
+                }
+                std::fs::write(&path, data)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+                }
+                println!("wrote {}", path.display());
+                Ok(())
+            };
+            write(cfg.secret_path(), &b64.decode(&b.server_secret)?)?;
+            write(
+                cfg.replication_key_path(),
+                format!("{}\n", b.replication_key).as_bytes(),
+            )?;
+            for (name, data) in &b.dkim {
+                if name.contains(['/', '\\']) || name.starts_with('.') {
+                    bail!("bad file name in bundle: {name}");
+                }
+                write(cfg.dkim_dir().join(name), &b64.decode(data)?)?;
+            }
+            Ok(())
+        }
+        ReplCmd::Status => {
+            let st = server::build_state(cfg, false).await?;
+            let Some(s) = replication::status(&st).await? else {
+                bail!("replication is not configured ([replication] in the config)");
+            };
+            let ago = |t: Option<i64>| match t {
+                Some(t) => format!("{}s ago", now() - t),
+                None => "never".into(),
+            };
+            println!("node:              {}", s.node_id);
+            println!("peer:              {}", s.peer_url);
+            println!(
+                "state:             {}",
+                if s.connected {
+                    "connected"
+                } else {
+                    "NOT CONNECTED"
+                }
+            );
+            println!("last contact:      {}", ago(s.last_contact));
+            println!("peer pulled from us: {}", ago(s.peer_pulled_at));
+            println!("to apply here:     {}", s.behind);
+            println!("not yet at peer:   {}", s.unsent);
+            println!("conflicts settled: {}", s.conflicts);
+            if let Some(e) = s.last_error {
+                println!("last error:        {e}");
+            }
+            Ok(())
+        }
+        ReplCmd::Resync => {
+            let st = server::build_state(cfg, false).await?;
+            println!("Copying from the peer...");
+            let r = replication::snapshot::resync(&st).await?;
+            println!(
+                "Done: {} items applied, {} deletions, {} items queued for the peer.",
+                r.applied, r.deletions, r.sent_back
+            );
+            Ok(())
+        }
+    }
 }

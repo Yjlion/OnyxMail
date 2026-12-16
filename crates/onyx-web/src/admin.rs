@@ -136,6 +136,29 @@ fn Overview() -> impl IntoView {
                 </dl>
                 <p class="muted small">{t("admin.cannot_read")}</p>
             </div>
+            {o.replication.clone().map(|r| {
+                let changes = |n: i64| tf("admin.repl.changes", &[("n", &n.to_string())]);
+                view! {
+                    <div class="card">
+                        <h3>{t("admin.replication")}</h3>
+                        <dl class="details">
+                            <dt>{t("admin.repl.peer")}</dt>
+                            <dd><span class="mono" dir="ltr">{r.peer_url.clone()}</span> {format!(" ({} → {})", r.node_id, if r.node_id == "a" { "b" } else { "a" })}</dd>
+                            <dt>{t("admin.repl.status")}</dt>
+                            <dd class:warn-text=!r.connected>
+                                {if r.connected { t("admin.repl.connected") } else { t("admin.repl.unreachable") }}
+                                {r.last_error.clone().map(|e| view! { <span class="muted small">{format!(" — {e}")}</span> })}
+                            </dd>
+                            <dt>{t("admin.repl.last_contact")}</dt>
+                            <dd>{r.last_contact.map(util::long_date).unwrap_or_else(|| t("admin.repl.never").into())}</dd>
+                            <dt>{t("admin.repl.behind")}</dt><dd>{changes(r.behind)}</dd>
+                            <dt>{t("admin.repl.unsent")}</dt><dd>{changes(r.unsent)}</dd>
+                            <dt>{t("admin.repl.conflicts")}</dt><dd>{r.conflicts}</dd>
+                        </dl>
+                        <p class="muted small">{t("admin.repl.hint")}</p>
+                    </div>
+                }
+            })}
         }
         .into_any()
     }

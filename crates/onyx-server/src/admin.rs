@@ -7,6 +7,7 @@ use sqlx::SqlitePool;
 
 use crate::config::Config;
 use crate::dkim::DkimKeys;
+use crate::replication as repl;
 use crate::store;
 use crate::util::{new_token, normalize_address, now, sha256_hex};
 
@@ -80,16 +81,19 @@ pub async fn issue_invite(
     let days = days.clamp(1, 90);
     let token = new_token();
     let expires_at = now() + days * 86400;
+    let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM invites WHERE user_id = ?")
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     sqlx::query("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)")
         .bind(sha256_hex(token.as_bytes()))
         .bind(user_id)
         .bind(expires_at)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    repl::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
     Ok(InviteResponse {
         address: address.to_string(),
         url: signup_url(cfg, &token),
@@ -205,17 +209,20 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
 
 /// Disable (logging the user out everywhere and refusing their mail) or re-enable.
 pub async fn set_disabled(pool: &SqlitePool, user_id: i64, disabled: bool) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
     sqlx::query("UPDATE users SET disabled = ? WHERE id = ?")
         .bind(disabled)
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
     if disabled {
         sqlx::query("DELETE FROM sessions WHERE user_id = ?")
             .bind(user_id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
     }
+    repl::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -228,6 +235,22 @@ pub async fn reset_user(
 ) -> anyhow::Result<InviteResponse> {
     let u = user_by_id(pool, user_id).await?;
     let mut tx = pool.begin().await?;
+    let guid = store::user_guid(&mut tx, u.id).await?;
+    repl::log(
+        &mut tx,
+        &repl::Op::UserReset {
+            guid,
+            hlc: repl::hlc_now(),
+        },
+    )
+    .await?;
+    sqlx::query(
+        "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM messages WHERE user_id = ?",
+    )
+    .bind(now())
+    .bind(u.id)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM messages WHERE user_id = ?")
         .bind(u.id)
         .execute(&mut *tx)
@@ -262,16 +285,29 @@ pub async fn reset_2fa(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    repl::log_user(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(())
 }
 
 /// Permanently delete a user and their mail. Returns the removed blob count.
 pub async fn delete_user(pool: &SqlitePool, cfg: &Config, user_id: i64) -> anyhow::Result<usize> {
+    let mut tx = pool.begin().await?;
+    let guid = store::user_guid(&mut tx, user_id).await?;
     sqlx::query("DELETE FROM users WHERE id = ?")
         .bind(user_id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+    repl::mark_deleted(&mut tx, &guid).await?;
+    repl::log(
+        &mut tx,
+        &repl::Op::UserDelete {
+            guid,
+            hlc: repl::hlc_now(),
+        },
+    )
+    .await?;
+    tx.commit().await?;
     gc_orphan_blobs(cfg, pool).await
 }
 

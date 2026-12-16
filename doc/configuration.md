@@ -93,6 +93,19 @@ Without this section mail is delivered directly to each recipient's MX host over
 | `max_aliases` | `10` | Aliases each user may create. Reserved names (postmaster, abuse, admin...) can only be taken by administrators. |
 | `retry_days` | `5` | How long undeliverable outbound mail is retried before it bounces. |
 
+## `[replication]`
+
+Two servers that copy every change to each other. Leave the section out for a single server. See [replication](replication.md) for the set-up.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `node_id` | (required) | `"a"` on one server, `"b"` on the other. |
+| `peer_url` | (required) | The other server's replication address, e.g. `https://mx2.example.com:8443`. |
+| `listen` | `0.0.0.0:8443` | Where this server answers its peer. |
+| `tls` | `true` | TLS with this server's certificate. `false` only on a private link. |
+| `shared_key_file` | `<data_dir>/replication.key` | Key shared by both servers (`onyx-server replication init`). |
+| `log_retention_days` | `30` | How long changes the peer has not fetched are kept. |
+
 ## Example: Raspberry Pi at home with a relay
 
 ```toml

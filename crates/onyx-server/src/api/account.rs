@@ -129,6 +129,7 @@ pub async fn signup(
         .bind(user.id)
         .execute(&mut *tx)
         .await?;
+    crate::replication::log_user(&mut tx, user.id).await?;
     tx.commit().await?;
     tracing::info!(user = user.username, "signup completed");
     let user = store::user_by_id(&st.db, user.id)
@@ -254,6 +255,7 @@ pub async fn change_password(
         .bind(sha256_hex(a.token.as_bytes()))
         .execute(&mut *tx)
         .await?;
+    crate::replication::log_user(&mut tx, a.user.id).await?;
     tx.commit().await?;
     Ok(Json(serde_json::json!({})))
 }
@@ -310,6 +312,7 @@ pub async fn add_alias(
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
     list_aliases(S(st), a).await
 }
 
@@ -323,6 +326,7 @@ pub async fn delete_alias(
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
     list_aliases(S(st), a).await
 }
 
@@ -356,6 +360,8 @@ async fn second_factor(
         if n != 1 {
             return Err(Error::TotpInvalid);
         }
+        // The used step travels to the peer so the code fails there too.
+        crate::replication::log_user_now(&st.db, user.id).await?;
         return Ok(());
     }
     if recovery_given {
@@ -369,6 +375,7 @@ async fn second_factor(
             return Err(Error::TotpInvalid);
         }
         tracing::info!(user = user.username, "recovery code used");
+        crate::replication::log_user_now(&st.db, user.id).await?;
         return Ok(());
     }
     Err(Error::TotpRequired)
@@ -385,6 +392,7 @@ pub async fn set_prefs(
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
     let user = store::user_by_id(&st.db, a.user.id)
         .await?
         .ok_or(Error::NotFound)?;
@@ -404,6 +412,7 @@ pub async fn totp_setup(S(st): S<State>, a: AuthUser) -> Result<Json<TotpSetupRe
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    crate::replication::log_user_now(&st.db, a.user.id).await?;
     Ok(Json(TotpSetupResponse {
         secret: crate::totp::base32_encode(&secret),
         uri: crate::totp::uri(&secret, &st.cfg.hostname, &a.user.username),
@@ -424,6 +433,7 @@ async fn store_recovery_codes(st: &State, user_id: i64) -> Result<Vec<String>> {
             .execute(&mut *tx)
             .await?;
     }
+    crate::replication::log_user(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(codes)
 }
