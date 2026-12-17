@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 use onyx_server::config::Config;
 use onyx_server::dkim::DkimKeys;
 use onyx_server::util::now;
-use onyx_server::{admin, db, server};
+use onyx_server::{admin, db, ownership, server};
 
 #[derive(Parser)]
 #[command(
@@ -134,9 +134,10 @@ async fn main() -> anyhow::Result<()> {
             hostname,
             domain,
             data_dir,
-        } => init(&cli.config, &hostname, &domain, &data_dir),
+        } => init(&cli.config, &hostname, &domain, &data_dir).await,
         Cmd::Serve => {
             let cfg = Config::load(&cli.config)?;
+            ownership::check_data_dir_owner(&cfg)?;
             let st = server::build_state(cfg, true).await?;
             tokio::select! {
                 r = server::run(st) => r,
@@ -150,10 +151,20 @@ async fn main() -> anyhow::Result<()> {
             let cfg = Config::load(&cli.config)?;
             print_dns(&cfg)
         }
-        Cmd::User(c) => user_cmd(&Config::load(&cli.config)?, c).await,
-        Cmd::Queue(c) => queue_cmd(&Config::load(&cli.config)?, c).await,
-        Cmd::Replication(c) => repl_cmd(&cli.config, c).await,
+        Cmd::User(c) => user_cmd(&checked_config(&cli.config)?, c).await,
+        Cmd::Queue(c) => queue_cmd(&checked_config(&cli.config)?, c).await,
+        Cmd::Replication(c) => {
+            checked_config(&cli.config)?;
+            repl_cmd(&cli.config, c).await
+        }
     }
+}
+
+/// Load the config and make sure we run as the owner of its data_dir.
+fn checked_config(path: &Path) -> anyhow::Result<Config> {
+    let cfg = Config::load(path)?;
+    ownership::check_data_dir_owner(&cfg)?;
+    Ok(cfg)
 }
 
 async fn shutdown_signal() {
@@ -170,7 +181,7 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-fn init(path: &Path, hostname: &str, domain: &str, data_dir: &Path) -> anyhow::Result<()> {
+async fn init(path: &Path, hostname: &str, domain: &str, data_dir: &Path) -> anyhow::Result<()> {
     if path.exists() {
         bail!("{} already exists; refusing to overwrite", path.display());
     }
@@ -182,6 +193,8 @@ fn init(path: &Path, hostname: &str, domain: &str, data_dir: &Path) -> anyhow::R
     std::fs::create_dir_all(&cfg.data_dir)?;
     server::load_or_create_secret(&cfg)?;
     DkimKeys::generate_if_missing(&cfg.dkim_dir())?;
+    // Create the database now, so it gets the same owner as the keys.
+    db::open(&cfg.db_path()).await?.close().await;
     println!("Wrote {}\n", path.display());
     print_dns(&cfg)?;
     println!("\nNext steps:");

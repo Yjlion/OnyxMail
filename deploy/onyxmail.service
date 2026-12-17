@@ -2,8 +2,9 @@
 #
 #   sudo useradd --system --home /var/lib/onyxmail --shell /usr/sbin/nologin onyxmail
 #   sudo install -m 0755 onyx-server /usr/local/bin/
-#   sudo onyx-server init --hostname mail.example.com --domain example.com
-#   sudo chown -R onyxmail:onyxmail /var/lib/onyxmail /etc/onyxmail
+#   sudo mkdir -p /etc/onyxmail /var/lib/onyxmail
+#   sudo chown onyxmail:onyxmail /etc/onyxmail /var/lib/onyxmail
+#   sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
 #   sudo install -m 0644 onyxmail.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now onyxmail
 #

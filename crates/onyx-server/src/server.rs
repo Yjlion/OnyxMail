@@ -69,6 +69,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
     install_crypto_provider();
     std::fs::create_dir_all(&cfg.data_dir)
         .with_context(|| format!("creating {}", cfg.data_dir.display()))?;
+    crate::ownership::check_db_writable(&cfg.db_path())?;
     let db = db::open(&cfg.db_path()).await?;
     let blobs = BlobStore::new(cfg.blob_dir())?;
     let secret = load_or_create_secret(&cfg)?;
