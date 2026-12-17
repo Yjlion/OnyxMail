@@ -13,7 +13,7 @@ OnyxMail is one program (`onyx-server`) plus a data directory. It needs no datab
 Download the `.deb` for your architecture (`amd64`, `arm64` or `armhf`) from the [releases page](https://github.com/Yjlion/OnyxMail/releases), then:
 
 ```sh
-sudo apt install ./onyxmail_0.2.0-1_arm64.deb
+sudo apt install ./onyxmail_0.2.1-1_arm64.deb
 sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
 sudo systemctl enable --now onyxmail
 ```
@@ -32,7 +32,7 @@ The package:
 Each release has statically linked binaries (musl) for `x86_64`, `aarch64` and `armv7`:
 
 ```sh
-tar xzf onyxmail-v0.2.0-aarch64-unknown-linux-musl.tar.gz
+tar xzf onyxmail-v0.2.1-aarch64-unknown-linux-musl.tar.gz
 sudo install -m 0755 onyx-server onyx-bridge /usr/local/bin/
 sudo useradd --system --home /var/lib/onyxmail --shell /usr/sbin/nologin onyxmail
 sudo mkdir -p /etc/onyxmail /var/lib/onyxmail
