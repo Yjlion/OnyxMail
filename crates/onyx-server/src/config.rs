@@ -37,6 +37,48 @@ pub struct Config {
     /// Two-node active-active replication with a peer server.
     #[serde(default)]
     pub replication: Option<ReplicationConfig>,
+    #[serde(default)]
+    pub masked: MaskedConfig,
+    /// Receive DMARC aggregate (RUA) and failure (RUF) reports.
+    #[serde(default)]
+    pub dmarc_reports: DmarcReportsConfig,
+}
+
+/// DMARC reports about our own domains (see `crate::dmarc_reports`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DmarcReportsConfig {
+    /// Addresses that receive reports (the `rua=`/`ruf=` targets). Mail to
+    /// them is parsed and stored for the admin portal instead of being
+    /// delivered to a mailbox.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// Reports older than this are deleted.
+    #[serde(default = "default_dmarc_retention")]
+    pub retention_days: u32,
+}
+
+impl Default for DmarcReportsConfig {
+    fn default() -> Self {
+        Self {
+            addresses: vec![],
+            retention_days: default_dmarc_retention(),
+        }
+    }
+}
+
+fn default_dmarc_retention() -> u32 {
+    180
+}
+
+/// Masked email addresses (see `crate::masked`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaskedConfig {
+    /// Domain new masked addresses are made on (one of `domains`); default
+    /// the first domain.
+    #[serde(default)]
+    pub domain: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +150,11 @@ pub struct SmtpConfig {
     /// Verify SPF, DKIM and DMARC on inbound mail.
     #[serde(default = "yes")]
     pub verify_auth: bool,
+    /// What to do with mail that does not pass DMARC (no aligned SPF or
+    /// DKIM pass, including domains without a DMARC record) and whose
+    /// sender the recipient has not whitelisted.
+    #[serde(default)]
+    pub dmarc_fail: DmarcFail,
     /// DNS block lists checked against the connecting IP.
     #[serde(default)]
     pub dnsbl: Vec<String>,
@@ -124,11 +171,26 @@ impl Default for SmtpConfig {
         Self {
             listen: default_smtp_listen(),
             verify_auth: true,
+            dmarc_fail: DmarcFail::default(),
             dnsbl: vec![],
             require_tls_outbound: false,
             outbound_port: 25,
         }
     }
+}
+
+/// Action for inbound mail that fails DMARC from a sender the recipient has
+/// not whitelisted (contacts or allow-list).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DmarcFail {
+    /// Refuse the message with `550 5.7.1`.
+    #[default]
+    Reject,
+    /// Accept it into the Spam folder.
+    Spam,
+    /// No enforcement: only mail failing a `reject`/`quarantine` policy goes to Spam.
+    Off,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +294,15 @@ pub struct Limits {
     /// Days a failing outbound message is retried before bouncing.
     #[serde(default = "default_retry_days")]
     pub retry_days: u32,
+    /// Address-book contacts a user may keep.
+    #[serde(default = "default_contacts")]
+    pub max_contacts: u32,
+    /// Entries in a user's list of always-accepted senders.
+    #[serde(default = "default_allow")]
+    pub max_allowed_senders: u32,
+    /// Masked addresses a user may create (deleted ones count too).
+    #[serde(default = "default_masked")]
+    pub max_masked: u32,
 }
 
 impl Default for Limits {
@@ -242,6 +313,9 @@ impl Default for Limits {
             send_per_hour: default_send_rate(),
             max_aliases: default_aliases(),
             retry_days: default_retry_days(),
+            max_contacts: default_contacts(),
+            max_allowed_senders: default_allow(),
+            max_masked: default_masked(),
         }
     }
 }
@@ -254,6 +328,15 @@ fn addr_or_off<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SocketAd
     }
 }
 
+fn default_contacts() -> u32 {
+    10_000
+}
+fn default_allow() -> u32 {
+    1_000
+}
+fn default_masked() -> u32 {
+    5_000
+}
 fn yes() -> bool {
     true
 }
@@ -301,6 +384,12 @@ impl Config {
         for d in &mut self.domains {
             *d = d.trim().trim_start_matches('@').to_lowercase();
         }
+        if let Some(d) = &mut self.masked.domain {
+            *d = d.trim().trim_start_matches('@').to_lowercase();
+        }
+        for a in &mut self.dmarc_reports.addresses {
+            *a = crate::util::normalize_address(a);
+        }
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -309,6 +398,16 @@ impl Config {
         }
         if self.hostname.is_empty() {
             bail!("hostname is required");
+        }
+        if let Some(d) = &self.masked.domain
+            && !self.is_local_domain(d)
+        {
+            bail!("masked.domain {d} is not one of the configured domains");
+        }
+        for a in &self.dmarc_reports.addresses {
+            if !crate::util::domain_of(a).is_some_and(|d| self.is_local_domain(d)) {
+                bail!("dmarc_reports address {a} is not on one of the configured domains");
+            }
         }
         if self.tls.is_some() && self.acme.is_some() {
             bail!("use either [tls] (certificate files) or [acme] (automatic), not both");
@@ -378,6 +477,28 @@ impl Config {
 
     pub fn primary_domain(&self) -> &str {
         &self.domains[0]
+    }
+
+    /// Domain for new masked addresses.
+    pub fn masked_domain(&self) -> &str {
+        self.masked
+            .domain
+            .as_deref()
+            .unwrap_or_else(|| self.domains.first().map(String::as_str).unwrap_or(""))
+    }
+
+    /// Whether mail to `addr` is a DMARC report to parse.
+    pub fn is_dmarc_report_address(&self, addr: &str) -> bool {
+        let a = crate::util::normalize_address(addr);
+        self.dmarc_reports.addresses.contains(&a)
+    }
+
+    /// One of our domains, or a subdomain of one.
+    pub fn is_own_domain(&self, domain: &str) -> bool {
+        let d = domain.trim().trim_end_matches('.').to_lowercase();
+        self.domains
+            .iter()
+            .any(|o| d == *o || d.strip_suffix(o.as_str()).is_some_and(|p| p.ends_with('.')))
     }
 
     pub fn is_local_domain(&self, domain: &str) -> bool {
@@ -462,6 +583,13 @@ selector = "onyx"
 [limits]
 max_message_size = 26214400
 send_per_hour = 200
+# max_contacts = 10000          # address-book entries per user
+# max_allowed_senders = 1000    # always-accepted sender patterns per user
+# max_masked = 5000             # masked addresses per user
+
+# Masked email: one address per website, created from the web client.
+# [masked]
+# domain = "{domain}"           # default: the first domain
 
 # Two servers in two places, each with its own storage, both receiving mail
 # and serving users; changes are copied both ways. See doc/replication.md.

@@ -8,7 +8,9 @@
 //! * [`lock`]  – sealing the user's private key with the key-encryption key.
 //! * [`keys`]  – OpenPGP key generation / parsing.
 //! * [`message`] – OpenPGP encryption / decryption of mail and summaries.
+//! * [`contact`] – address-book cards: signed public part, encrypted private part.
 
+pub mod contact;
 pub mod kdf;
 pub mod keys;
 pub mod lock;

@@ -16,7 +16,8 @@ pub async fn send(
     Json(req): Json<SendRequest>,
 ) -> Result<Json<SendResponse>> {
     let user = &a.user;
-    let addrs = store::addresses(&st.db, user).await?;
+    let mut addrs = store::addresses(&st.db, user).await?;
+    addrs.extend(crate::masked::sendable(&st.db, user.id).await?);
     let from = normalize_address(&req.from);
     if !addrs.contains(&from) {
         return Err(Error::Forbidden("you cannot send from this address".into()));
@@ -51,7 +52,7 @@ pub async fn send(
             .await?
             .filter(|u| u.is_active())
             .ok_or_else(|| Error::BadRequest(format!("{} is not a local user", d.rcpt)))?;
-        internal.push((rcpt, d));
+        internal.push((rcpt, normalize_address(&d.rcpt), d));
     }
     if let Some(ext) = &req.external {
         if ext.raw.0.len() > max {
@@ -80,8 +81,16 @@ pub async fn send(
     }
 
     let mut delivered_internal = 0;
-    for (rcpt, d) in internal {
-        let inbox = store::mailbox_by_role(&st.db, rcpt.id, role::INBOX).await?;
+    for (rcpt, addr, d) in internal {
+        // A disabled masked address files the message in Trash.
+        let folder = match crate::masked::record_delivery(&st.db, &addr)
+            .await?
+            .as_deref()
+        {
+            Some(masked_state::DISABLED) => role::TRASH,
+            _ => role::INBOX,
+        };
+        let inbox = store::mailbox_by_role(&st.db, rcpt.id, folder).await?;
         store::insert_message(
             &st,
             rcpt.id,

@@ -304,7 +304,9 @@ pub async fn add_alias(
     if count >= st.cfg.limits.max_aliases as i64 {
         return Err(Error::Forbidden("alias limit reached".into()));
     }
-    if store::user_by_address(&st.db, &addr).await?.is_some() {
+    if store::user_by_address(&st.db, &addr).await?.is_some()
+        || crate::masked::exists(&st.db, &addr).await?
+    {
         return Err(Error::Conflict("address already in use".into()));
     }
     sqlx::query("INSERT INTO aliases (address, user_id) VALUES (?, ?)")

@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 onyx-crypto.workspace = true
 mail-parser = "1"
 base64.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
@@ -31,10 +32,15 @@ wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
 gloo-timers = { version = "0.3", features = ["futures"] }
+flate2 = "1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 web-sys = { version = "0.3", features = [
   "Window", "Location", "Document", "Element", "HtmlElement", "HtmlInputElement",
   "HtmlAnchorElement", "Blob", "BlobPropertyBag", "Url", "EventSource", "MessageEvent",
   "File", "FileList", "Event", "Performance", "Navigator", "Clipboard",
-  "Storage", "HtmlDocument", "HtmlDivElement",
+  "Storage", "HtmlDocument", "HtmlDivElement", "HtmlSelectElement",
+  "DragEvent", "DataTransfer", "DomRect", "CssStyleDeclaration", "DomTokenList",
+  "NodeList", "PointerEvent", "KeyboardEvent",
+  "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode",
+  "IdbRequest", "IdbOpenDbRequest", "DomStringList", "DomException", "Crypto",
 ] }

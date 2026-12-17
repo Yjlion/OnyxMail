@@ -14,7 +14,7 @@ listen = "off"    # the front MTA owns port 25
 
 - Protocol: RFC 2033 (`LHLO`, one reply per recipient after `DATA`). If one recipient fails temporarily, the others are still delivered and the MTA retries only that one.
 - Recipients must be local users or aliases of a configured domain; others get `550`.
-- No SPF/DKIM/DMARC checks run here: the front MTA is trusted to have done them. If it adds an `Authentication-Results` header, OnyxMail uses it for the badge shown in the reader (`pass`/`fail`).
+- No SPF/DKIM/DMARC checks run here: the front MTA is trusted to have done them. If it adds an `Authentication-Results` header, OnyxMail uses its `dmarc=` result (or, without one, any `dkim=pass`/`spf=pass`) for the badge shown in the reader and for [`dmarc_fail`](configuration.md#sender-authentication): with the default `reject`, a recipient who has not whitelisted the sender answers `550 5.7.1`, and `dmarc=temperror` gives `451`. Each recipient is answered on its own. Without the header nothing is enforced, so have the front MTA add it (e.g. OpenDMARC, rspamd) and remove any copy that came from outside.
 - Spam: a message with `X-Spam-Flag: YES`, `X-Spam: yes` or `X-Spam-Status: Yes…` (SpamAssassin, rspamd) is filed into the user's Spam folder.
 - A `Received: … with LMTP` header is added.
 - LMTP has no authentication. The listener refuses non-loopback addresses unless `allow_remote = true`.

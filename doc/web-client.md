@@ -24,9 +24,34 @@ Users with two-factor authentication then enter the 6-digit code from their auth
 - New mail appears by itself within a second (live updates).
 - HTML mail is shown in a locked-down frame: no scripts, and **remote images and other remote content are blocked** so senders cannot track when you open a message. A notice says when something was blocked.
 - Badges show when an external sender encrypted the message with PGP themselves, and whether the sender passed the DKIM/SPF/DMARC checks. *Show details* lists all headers.
-- Toolbar: reply, reply all, forward, archive, delete, mark as spam / not spam, move to a folder, star, mark unread, download as `.eml`.
+- Toolbar (icons, with their names as tooltips): reply, reply all, forward, archive, delete, mark as spam / not spam, move to a folder, star, mark unread, view source, details, download as `.eml`.
+- **View source** shows the raw message as stored; for PGP/MIME mail it also shows the decrypted inner message. It can be copied or downloaded.
+- **Details** lists every header, the SPF/DKIM/DMARC results from `Authentication-Results`, the folder, size, flags and how the message was encrypted.
+- **Right-click** a message for a menu: open, reply, forward, mark read/unread, star, move to or copy to a folder, archive, spam, delete, view source and details. Right-click a folder to open it, mark it all read, empty it (Trash and Spam), rename or delete it (your own folders), or create a new folder. Shift+F10 or the menu key opens the menu from the keyboard; arrow keys move through it.
+- **Select** messages with their check boxes (Shift-click selects a range). The list toolbar then archives, deletes, marks spam, marks read or unread, stars or moves all of them, and the context menu acts on all of them.
+- **Drag** messages onto a folder in the sidebar to move them; hold Ctrl (or Alt / ⌘) to copy instead. Dragging a selected message drags the whole selection.
 
 ![HTML mail with remote images blocked](../screenshot/reader-html.png)
+
+## Searching
+
+The search box above the message list filters the loaded messages by sender, subject and preview.
+
+For more, turn on **Message content search** in Settings. As in Proton Mail, the server cannot read your mail, so it cannot search it: this browser builds the index instead. It decrypts each message once, keeps the subject, people, body text (up to 32 KiB) and attachment names, and stores them in IndexedDB, each record encrypted with XChaCha20-Poly1305 under an index key that is itself encrypted to your OpenPGP key. Mailbox and date are stored next to each record unencrypted, as the server knows them too. Building shows its progress, can be paused and picks up where it stopped. After that, new, moved and deleted messages are applied as they happen. Each device builds its own index; *Delete index* removes it, and signing out forgets the decrypted copy in memory.
+
+With the index on, the search box covers **all folders** and shows the folder of each result and the matching words in context. Opening a result keeps the search. It understands:
+
+| Query | Finds |
+|---|---|
+| `invoice acme` | messages containing both words anywhere |
+| `"exact phrase"` | the words in this order |
+| `-newsletter` | messages without the word |
+| `from:dana`, `to:team`, `subject:report` | the word in that field (`to:` includes Cc); quote values with spaces: `from:"Dana Lee"` |
+| `in:inbox`, `in:archive`, `in:"Project X"` | one folder, by name or role |
+| `has:attachment` | messages with attachments |
+| `after:2026-11-01`, `before:2026-12-01` | received on or after / before a date (UTC) |
+
+Matching ignores case and accents: `creme` finds *crème*.
 
 ## Writing
 
@@ -43,6 +68,32 @@ As you type recipients, the composer shows how the message will travel:
 New messages are written as **rich text** by default: the toolbar has bold, italic, underline, strike-through, lists, quotes and links. The message is sent as HTML with a plain-text alternative made from it, and only a small set of safe tags and `http`/`https`/`mailto` links is kept. Press **Plain text** to write plain text instead (formatting is removed after a confirmation); *Settings → Appearance* chooses the default. Replies and forwards quote the original in the same format.
 
 Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are stored encrypted to your own key.
+
+The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.
+
+## Contacts
+
+*Contacts* (in the sidebar) is the address book. Each contact has a name, email addresses, phone numbers, organisation, job title, postal address, birthday, websites, a note and, optionally, the contact's OpenPGP public key.
+
+- The name and email addresses are **signed** with your key; the server can read them (it uses them to recognise senders you trust). Everything else is **signed and encrypted** to your own key in the browser, so the server never sees it. A contact whose signature does not match your key is marked *Unverified*.
+- **Import** `.vcf` files (vCard 3.0 or 4.0, from Proton, Gmail, Apple Contacts, Thunderbird, ...) and **export** the whole book as one `.vcf`. Importing the same card twice replaces it instead of duplicating it.
+- The composer **suggests addresses** from your contacts as you type in To, Cc and Bcc (arrow keys and Enter or Tab to pick).
+- A contact's **OpenPGP key** is used to encrypt mail to them, in preference to a key found through WKD.
+- Right-click a message to **add its sender to your contacts**, or to **always accept mail** from that address or its whole domain.
+- **Always-accepted senders** (on the Contacts page) lists those addresses and domains. Mail from your contacts and from this list is accepted even when it fails the sender check (DMARC), which the server otherwise refuses or files as spam.
+
+## Masked email
+
+*Settings → Masked email* makes a separate address (like `maple.otter4821@your.domain`) for each website or service, as Fastmail does. Write down what it is for (the website and a note: both are stored encrypted) and the new address is copied to the clipboard.
+
+| State | Mail sent to it |
+|---|---|
+| **Not used yet** | Delivered. An address made from elsewhere (the API) starts here, turns *Enabled* with its first message, and is deleted if it gets none within a day. |
+| **Enabled** | Delivered to the Inbox. |
+| **Disabled** | Accepted, and filed in Trash. |
+| **Deleted** | Refused. A deleted address is never handed out again, and can be restored. |
+
+Replying to a message that came in on a masked address sends from that address, without your name, so the site never learns your real address. The composer's **From** menu also lets you choose any of your addresses.
 
 ## Settings
 

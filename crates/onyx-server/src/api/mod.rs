@@ -6,7 +6,9 @@ use crate::state::State;
 
 pub(crate) mod account;
 mod admin;
+mod contacts;
 mod keys;
+mod masked;
 
 /// WKD hash of a local part (exposed for tests and tooling).
 pub fn wkd_hash_for_tests(local: &str) -> String {
@@ -42,6 +44,20 @@ pub fn router(st: State) -> Router {
             "/aliases/{address}",
             axum::routing::delete(account::delete_alias),
         )
+        .route("/contacts", get(contacts::list).post(contacts::create))
+        .route(
+            "/contacts/{id}",
+            get(contacts::get)
+                .put(contacts::update)
+                .delete(contacts::delete),
+        )
+        .route(
+            "/allowlist",
+            get(contacts::allow_list).post(contacts::allow_add),
+        )
+        .route("/allowlist/{pattern}", delete(contacts::allow_delete))
+        .route("/masked", get(masked::list).post(masked::create))
+        .route("/masked/{id}", axum::routing::patch(masked::update))
         .route("/keys/lookup", get(keys::lookup))
         .route(
             "/mailboxes",
@@ -72,6 +88,10 @@ pub fn router(st: State) -> Router {
         .route("/admin/queue", get(admin::queue))
         .route("/admin/queue/retry", post(admin::queue_retry))
         .route("/admin/queue/{id}", delete(admin::queue_delete))
+        .route("/admin/dmarc/summary", get(admin::dmarc_summary))
+        .route("/admin/dmarc/reports", get(admin::dmarc_reports))
+        .route("/admin/dmarc/reports/{id}", get(admin::dmarc_report))
+        .route("/admin/dmarc/failures", get(admin::dmarc_failures))
         .layer(DefaultBodyLimit::max(limit));
     Router::new()
         .nest(onyx_proto::API_PREFIX, api)

@@ -7,9 +7,44 @@ use onyx_proto::{flag, role};
 use wasm_bindgen::JsCast;
 
 use crate::i18n::{t, tf};
-use crate::pure::{link_target, text_to_html};
+use crate::icons::{Icon, IconButton};
+use crate::pure::{
+    complete_last, format_addr, last_token, link_target, match_contacts, text_to_html,
+};
 use crate::state::{Ctx, Draft, session};
 use crate::util::{self, human_size, parse_addrs};
+
+/// How the composer window is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// A window in the corner, resizable from its top-left handle.
+    Normal,
+    /// Filling the viewport.
+    Maximized,
+    /// Just the title bar; the rest of the app stays usable.
+    Minimized,
+}
+
+const SIZE_KEY: &str = "onyx.compose.size";
+
+/// The composer size the user last chose (width, height in px).
+fn saved_size() -> Option<(f64, f64)> {
+    let v = util::window()
+        .local_storage()
+        .ok()
+        .flatten()?
+        .get_item(SIZE_KEY)
+        .ok()
+        .flatten()?;
+    let (w, h) = v.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+fn save_size(w: f64, h: f64) {
+    if let Some(st) = util::window().local_storage().ok().flatten() {
+        let _ = st.set_item(SIZE_KEY, &format!("{}x{}", w.round(), h.round()));
+    }
+}
 
 #[derive(Clone, Default, PartialEq)]
 struct Plan {
@@ -100,10 +135,101 @@ pub fn Composer() -> impl IntoView {
     let attachments = RwSignal::new(d.attachments);
     let in_reply_to = StoredValue::new(d.in_reply_to);
     let draft_id = RwSignal::new(d.draft_id);
+    let primary = ctx
+        .account
+        .get_untracked()
+        .map(|a| a.username)
+        .unwrap_or_default();
+    let from = RwSignal::new(d.from.clone().unwrap_or_else(|| primary.clone()));
+    // Addresses this message can be sent from: the account's own and its
+    // masked addresses.
+    let from_options = Memo::new(move |_| {
+        let mut v: Vec<(String, bool)> = ctx
+            .account
+            .get()
+            .map(|a| a.addresses.into_iter().map(|x| (x, false)).collect())
+            .unwrap_or_default();
+        ctx.masked.track();
+        v.extend(crate::masked::sendable(ctx).into_iter().map(|x| (x, true)));
+        let cur = from.get_untracked();
+        if !v.iter().any(|(a, _)| a.eq_ignore_ascii_case(&cur)) {
+            v.push((cur, false));
+        }
+        v
+    });
     let busy = RwSignal::new(false);
     let plan = RwSignal::new(Plan::default());
     let file_input = NodeRef::<leptos::html::Input>::new();
     let editor = NodeRef::<leptos::html::Div>::new();
+    let mode = RwSignal::new(Mode::Normal);
+    let size = RwSignal::new(saved_size());
+    // Pointer drag on the resize handle: start point and start size.
+    let drag = StoredValue::new(None::<(f64, f64, f64, f64)>);
+    let form = NodeRef::<leptos::html::Form>::new();
+    let window_style = move || match (mode.get(), size.get()) {
+        (Mode::Normal, Some((w, h))) => format!("width:{w}px;height:{h}px"),
+        _ => String::new(),
+    };
+    let on_resize_start = move |ev: leptos::ev::PointerEvent| {
+        let Some(f) = form.get_untracked() else {
+            return;
+        };
+        let r = f.get_bounding_client_rect();
+        drag.set_value(Some((
+            ev.client_x() as f64,
+            ev.client_y() as f64,
+            r.width(),
+            r.height(),
+        )));
+        if let Some(t) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = t.set_pointer_capture(ev.pointer_id());
+        }
+        ev.prevent_default();
+    };
+    let on_resize_move = move |ev: leptos::ev::PointerEvent| {
+        let Some((x0, y0, w0, h0)) = drag.get_value() else {
+            return;
+        };
+        let w = util::window();
+        let vw = w
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1200.0);
+        let vh = w
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(800.0);
+        // The window is anchored at the bottom right (left in RTL), so the
+        // handle at its top corner grows it up and towards the start.
+        let rtl = crate::i18n::current().is_rtl();
+        let dx = ev.client_x() as f64 - x0;
+        let dx = if rtl { dx } else { -dx };
+        let nw = (w0 + dx).clamp(360.0, vw - 24.0);
+        let nh = (h0 - (ev.client_y() as f64 - y0)).clamp(300.0, vh - 24.0);
+        size.set(Some((nw, nh)));
+    };
+    let on_resize_end = move |_: leptos::ev::PointerEvent| {
+        if drag.get_value().is_some() {
+            drag.set_value(None);
+            if let Some((w, h)) = size.get_untracked() {
+                save_size(w, h);
+            }
+        }
+    };
+    let toggle_max = move || {
+        mode.update(|m| {
+            *m = if *m == Mode::Maximized {
+                Mode::Normal
+            } else {
+                Mode::Maximized
+            }
+        })
+    };
 
     // Fill the editor whenever it is (re)created.
     Effect::new(move |_| {
@@ -129,7 +255,8 @@ pub fn Composer() -> impl IntoView {
             return;
         }
         spawn_local(async move {
-            match s.plan_recipients(&rcpts).await {
+            let pinned = crate::contacts::pinned_keys(ctx);
+            match s.plan_recipients_with(&rcpts, &pinned).await {
                 Ok(p) => {
                     let mut pgp: Vec<String> = p
                         .external_encrypted
@@ -185,7 +312,10 @@ pub fn Composer() -> impl IntoView {
         } else {
             (body.get_untracked(), None)
         };
-        let raw = s.build_message(
+        let from_addr = from.get_untracked();
+        let raw = s.build_message_as(
+            &from_addr,
+            s.default_name_for(&from_addr).as_deref(),
             &parse_addrs(&to.get_untracked()),
             &parse_addrs(&cc.get_untracked()),
             &parse_addrs(&bcc.get_untracked()),
@@ -217,7 +347,7 @@ pub fn Composer() -> impl IntoView {
         busy.set(true);
         let old_draft = draft_id.get_untracked();
         spawn_local(async move {
-            let from = s.account.username.clone();
+            let from = from.get_untracked();
             match s.send_raw(&from, &rcpts, &raw).await {
                 Ok(r) => {
                     if let Some(id) = old_draft {
@@ -303,25 +433,83 @@ pub fn Composer() -> impl IntoView {
     };
 
     view! {
-        <div class="modal-backdrop">
-            <form class="composer" on:submit=|ev| ev.prevent_default()>
-                <header>
-                    <h2>{t("compose.title")}</h2>
-                    <button type="button" class="icon" title=t("compose.close") on:click=discard>"✕"</button>
+        <div
+            class="modal-backdrop compose-host"
+            class:maximized=move || mode.get() == Mode::Maximized
+            class:minimized=move || mode.get() == Mode::Minimized
+        >
+            <form
+                class="composer"
+                role="dialog"
+                aria-label=t("compose.title")
+                node_ref=form
+                style=window_style
+                on:submit=|ev| ev.prevent_default()
+            >
+                <Show when=move || mode.get() == Mode::Normal>
+                    <div
+                        class="resize-handle"
+                        title=t("compose.resize")
+                        aria-hidden="true"
+                        on:pointerdown=on_resize_start
+                        on:pointermove=on_resize_move
+                        on:pointerup=on_resize_end
+                        on:pointercancel=on_resize_end
+                        on:dblclick=move |_| {
+                            size.set(None);
+                            if let Some(st) = util::window().local_storage().ok().flatten() {
+                                let _ = st.remove_item(SIZE_KEY);
+                            }
+                        }
+                    ></div>
+                </Show>
+                <header on:dblclick=move |_| toggle_max()>
+                    <h2 on:click=move |_| if mode.get_untracked() == Mode::Minimized { mode.set(Mode::Normal) }>
+                        {move || {
+                            let s = subject.get();
+                            if mode.get() == Mode::Minimized && !s.trim().is_empty() { s } else { t("compose.title").to_string() }
+                        }}
+                    </h2>
+                    <span class="window-buttons">
+                        {move || if mode.get() == Mode::Minimized {
+                            view! { <IconButton name="restore" label=t("compose.restore") on_click=move |_| mode.set(Mode::Normal) /> }.into_any()
+                        } else {
+                            view! { <IconButton name="minimize" label=t("compose.minimize") on_click=move |_| mode.set(Mode::Minimized) /> }.into_any()
+                        }}
+                        {move || if mode.get() == Mode::Maximized {
+                            view! { <IconButton name="restore" label=t("compose.restore") on_click=move |_| mode.set(Mode::Normal) /> }.into_any()
+                        } else {
+                            view! { <IconButton name="maximize" label=t("compose.maximize") on_click=move |_| mode.set(Mode::Maximized) /> }.into_any()
+                        }}
+                        <IconButton name="close" label=t("compose.close") on_click=discard />
+                    </span>
                 </header>
+                <div class="compose-body">
+                <Show when=move || from_options.with(|o| o.len() > 1)>
+                    <div class="field">
+                        <label for="c-from">{t("compose.from")}</label>
+                        <select id="c-from" class="from-select" on:change=move |ev| from.set(util::input_value(&ev))>
+                            {move || from_options.get().into_iter().map(|(a, masked)| {
+                                let sel = a.eq_ignore_ascii_case(&from.get_untracked());
+                                let label = if masked { tf("compose.from_masked", &[("addr", &a)]) } else { a.clone() };
+                                view! { <option value=a selected=sel>{label}</option> }
+                            }).collect_view()}
+                        </select>
+                    </div>
+                </Show>
                 <div class="field">
                     <label for="c-to">{t("compose.to")}</label>
-                    <input id="c-to" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=to on:blur=move |_| check_plan() />
+                    <RecipientInput id="c-to" value=to on_blur=Callback::new(move |_| check_plan()) />
                     <button type="button" class="link small" on:click=move |_| show_cc.update(|v| *v = !*v)>{t("compose.cc_bcc")}</button>
                 </div>
                 <Show when=move || show_cc.get()>
                     <div class="field">
                         <label for="c-cc">{t("compose.cc")}</label>
-                        <input id="c-cc" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=cc on:blur=move |_| check_plan() />
+                        <RecipientInput id="c-cc" value=cc on_blur=Callback::new(move |_| check_plan()) />
                     </div>
                     <div class="field">
                         <label for="c-bcc">{t("compose.bcc")}</label>
-                        <input id="c-bcc" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=bcc on:blur=move |_| check_plan() />
+                        <RecipientInput id="c-bcc" value=bcc on_blur=Callback::new(move |_| check_plan()) />
                     </div>
                 </Show>
                 {move || {
@@ -376,8 +564,9 @@ pub fn Composer() -> impl IntoView {
                         <div class="attachments">
                             {atts.into_iter().enumerate().map(|(i, (name, _, data))| view! {
                                 <span class="chip">
-                                    {format!("📎 {name} · {}", human_size(data.len()))}
-                                    <button type="button" class="icon small" title=t("compose.remove") on:click=move |_| attachments.update(|a| { if i < a.len() { a.remove(i); } })>"✕"</button>
+                                    <Icon name="attach" />
+                                    {format!("{name} · {}", human_size(data.len()))}
+                                    <button type="button" class="icon small" title=t("compose.remove") aria-label=t("compose.remove") on:click=move |_| attachments.update(|a| { if i < a.len() { a.remove(i); } })><Icon name="close" /></button>
                                 </span>
                             }).collect_view()}
                         </div>
@@ -388,6 +577,7 @@ pub fn Composer() -> impl IntoView {
                         {move || if busy.get() { t("compose.encrypting") } else { t("compose.send") }}
                     </button>
                     <label class="button">
+                        <Icon name="attach" />
                         {t("compose.attach")}
                         <input type="file" multiple hidden node_ref=file_input on:change=add_files />
                     </label>
@@ -398,8 +588,110 @@ pub fn Composer() -> impl IntoView {
                     <span class="grow"></span>
                     <button type="button" class="link danger" on:click=discard>{t("compose.discard")}</button>
                 </footer>
+                </div>
             </form>
         </div>
+    }
+}
+
+/// A recipient field that suggests addresses from the address book.
+#[component]
+fn RecipientInput(
+    id: &'static str,
+    value: RwSignal<String>,
+    #[prop(into)] on_blur: Callback<()>,
+) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let sugg = RwSignal::new(Vec::<(String, String)>::new());
+    let active = RwSignal::new(0usize);
+    let list_id = StoredValue::new(format!("{id}-suggestions"));
+    let update = move || {
+        let v = value.get_untracked();
+        let token = last_token(&v).to_string();
+        let mut taken = parse_addrs(&v);
+        taken.retain(|a| a != &token);
+        let book = crate::contacts::address_list(ctx);
+        let found: Vec<(String, String)> = match_contacts(&book, &token, &taken, 8)
+            .into_iter()
+            .cloned()
+            .collect();
+        active.set(0);
+        sugg.set(found);
+    };
+    let choose = move |i: usize| {
+        let Some((name, email)) = sugg.with_untracked(|s| s.get(i).cloned()) else {
+            return;
+        };
+        value.update(|v| *v = complete_last(v, &format_addr(&name, &email)));
+        sugg.set(Vec::new());
+    };
+    let on_key = move |ev: leptos::ev::KeyboardEvent| {
+        let n = sugg.with_untracked(Vec::len);
+        if n == 0 {
+            return;
+        }
+        match ev.key().as_str() {
+            "ArrowDown" => {
+                ev.prevent_default();
+                active.update(|a| *a = (*a + 1) % n);
+            }
+            "ArrowUp" => {
+                ev.prevent_default();
+                active.update(|a| *a = (*a + n - 1) % n);
+            }
+            "Enter" | "Tab" => {
+                ev.prevent_default();
+                choose(active.get_untracked());
+            }
+            "Escape" => {
+                ev.prevent_default();
+                ev.stop_propagation();
+                sugg.set(Vec::new());
+            }
+            _ => {}
+        }
+    };
+    view! {
+        <span class="rcpt-wrap">
+            <input
+                id=id
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                dir="auto"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls=list_id.get_value()
+                aria-expanded=move || if sugg.with(Vec::is_empty) { "false" } else { "true" }
+                aria-activedescendant=move || (!sugg.with(Vec::is_empty)).then(|| format!("{}-{}", list_id.get_value(), active.get()))
+                bind:value=value
+                on:input=move |_| update()
+                on:keydown=on_key
+                on:blur=move |_| {
+                    sugg.set(Vec::new());
+                    on_blur.run(());
+                }
+            />
+            <Show when=move || !sugg.with(Vec::is_empty)>
+                <ul class="suggestions" id=list_id.get_value() role="listbox">
+                    {move || sugg.get().into_iter().enumerate().map(|(i, (name, email))| {
+                        let lid = list_id.get_value();
+                        view! {
+                            <li
+                                id=format!("{lid}-{i}")
+                                role="option"
+                                aria-selected=move || if active.get() == i { "true" } else { "false" }
+                                class:active=move || active.get() == i
+                                on:mousedown=move |ev| { ev.prevent_default(); choose(i); }
+                            >
+                                <span class="name">{name}</span>
+                                <span class="muted small">{email}</span>
+                            </li>
+                        }
+                    }).collect_view()}
+                </ul>
+            </Show>
+        </span>
     }
 }
 

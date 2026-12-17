@@ -389,3 +389,108 @@ async fn background_task_and_bad_key() {
     let r = reqwest::Client::new().get(&url).send().await.unwrap();
     assert_eq!(r.status(), 401);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn contacts_masked_and_allowed_senders_replicate() {
+    let v = nodes(&["a", "b"]).await;
+    let (a, b) = (&v[0], &v[1]);
+    let token = invite(&a.st, "dana@onyx.test").await;
+    let dana_a = Client::new(&a.base)
+        .signup(&token, "dana password", None)
+        .await
+        .unwrap();
+    let c = onyx_client::Contact {
+        note: "private note".into(),
+        ..onyx_client::Contact::new("Erin", vec!["erin@ext.test".into()])
+    };
+    let saved = dana_a.save_contact(None, &c).await.unwrap();
+    dana_a.allow_add("@bank.test").await.unwrap();
+    let label = onyx_proto::MaskedLabel {
+        for_domain: "shop.example".into(),
+        description: String::new(),
+    };
+    let mask = dana_a.create_masked(&label, true).await.unwrap();
+    sync_both(a, b).await;
+
+    let dana_b = login(b, "dana@onyx.test", "dana password").await;
+    let on_b = dana_b.contacts().await.unwrap();
+    assert_eq!(on_b.len(), 1);
+    assert!(on_b[0].verified);
+    assert_eq!(on_b[0].contact, c);
+    assert_eq!(dana_b.allow_list().await.unwrap(), vec!["@bank.test"]);
+    let id = |st: &State| {
+        let db = st.db.clone();
+        async move {
+            onyx_server::store::user_by_address(&db, "dana@onyx.test")
+                .await
+                .unwrap()
+                .unwrap()
+                .id
+        }
+    };
+    assert!(
+        onyx_server::contacts::sender_trusted(&b.st.db, id(&b.st).await, "erin@ext.test")
+            .await
+            .unwrap()
+    );
+
+    // The masked address works on B, and turning it off there reaches A.
+    let on_b_masks = dana_b.masked().await.unwrap();
+    assert_eq!(on_b_masks.len(), 1);
+    assert_eq!(on_b_masks[0].label, label);
+    assert!(
+        onyx_server::store::user_by_address(&b.st.db, &mask.address.address)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    dana_b
+        .update_masked(on_b_masks[0].address.id, Some("deleted"), None)
+        .await
+        .unwrap();
+
+    // Edited on B, seen on A.
+    let mut c2 = c.clone();
+    c2.emails = vec!["erin@new.test".into()];
+    dana_b.save_contact(Some(on_b[0].id), &c2).await.unwrap();
+    sync_both(a, b).await;
+    let on_a = dana_a.contacts().await.unwrap();
+    assert_eq!(on_a.len(), 1);
+    assert_eq!(dana_a.masked().await.unwrap()[0].address.state, "deleted");
+    assert!(
+        onyx_server::store::user_by_address(&a.st.db, &mask.address.address)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(on_a[0].contact.emails, vec!["erin@new.test"]);
+
+    // A full resync onto a new node carries contacts too.
+    let mut w = nodes(&["b"]).await;
+    let n = w.pop().unwrap();
+    let mut cfg = n.st.cfg.clone();
+    cfg.replication.as_mut().unwrap().peer_url = format!("http://{}", repl_addr(a));
+    let c_st = server::build_state(cfg, false).await.unwrap();
+    replication::snapshot::resync(&c_st).await.unwrap();
+    let uid = id(&c_st).await;
+    assert!(
+        onyx_server::contacts::sender_trusted(&c_st.db, uid, "erin@new.test")
+            .await
+            .unwrap()
+    );
+    assert!(
+        onyx_server::contacts::sender_trusted(&c_st.db, uid, "x@bank.test")
+            .await
+            .unwrap()
+    );
+    assert!(
+        onyx_server::masked::exists(&c_st.db, &mask.address.address)
+            .await
+            .unwrap()
+    );
+
+    // Deleted on A, gone on B.
+    dana_a.delete_contact(saved.id).await.unwrap();
+    sync_both(a, b).await;
+    assert!(dana_b.contacts().await.unwrap().is_empty());
+}

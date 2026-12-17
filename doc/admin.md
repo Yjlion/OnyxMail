@@ -14,6 +14,7 @@ Sign in as an administrator and choose **Administration** in the sidebar.
 | **Users** | Create users (one-time signup link with a *Copy* button), list them with state, message count, storage and aliases. Disable or enable an account, issue a *new link* to someone who has not signed up yet, *reset* an account, turn off its two-factor authentication (*Reset 2FA*), or delete it. |
 | **Outbound queue** | Messages to other servers that are not delivered yet, with attempts, next try and the last error. *Retry all now* or *Drop* a message. |
 | **DNS records** | Every record to publish, with a *Copy* button per value. |
+| **DMARC** | Reports other providers send about mail using your domains, if [`[dmarc_reports]`](configuration.md#dmarc_reports-receive-dmarc-reports) is set: per domain, messages that passed and failed, how many the receivers quarantined or rejected, a chart per day (with a table view), the sources that fail most (spoofers, or your own services missing SPF or DKIM), each aggregate report with its rows, and failure reports with the failing message's headers. Choose a domain and a period of 7 to 365 days. |
 
 ![User management](../screenshot/admin-users.png)
 

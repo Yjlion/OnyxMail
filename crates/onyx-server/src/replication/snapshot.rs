@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageQuery {
-    /// users, mailboxes, messages or deleted.
+    /// users, mailboxes, messages, contacts, masked or deleted.
     pub kind: String,
     #[serde(default)]
     pub after: i64,
@@ -117,6 +117,39 @@ pub async fn page(st: &AppState, q: &PageQuery) -> Result<Page> {
             }
             last
         }
+        "contacts" => {
+            let rows: Vec<(i64, String)> =
+                sqlx::query_as("SELECT id, guid FROM contacts WHERE id > ? ORDER BY id LIMIT ?")
+                    .bind(q.after)
+                    .bind(limit)
+                    .fetch_all(&mut *conn)
+                    .await?;
+            let last = rows.last().map(|r| r.0);
+            for (_, guid) in rows {
+                if let Some((user, row)) = crate::contacts::row(&mut conn, &guid).await? {
+                    out.ops
+                        .push(Op::ContactPut(Box::new(super::ContactPut { user, row })));
+                }
+            }
+            last
+        }
+        "masked" => {
+            let rows: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT id, guid FROM masked_addresses WHERE id > ? ORDER BY id LIMIT ?",
+            )
+            .bind(q.after)
+            .bind(limit)
+            .fetch_all(&mut *conn)
+            .await?;
+            let last = rows.last().map(|r| r.0);
+            for (_, guid) in rows {
+                if let Some((user, row)) = crate::masked::row(&mut conn, &guid).await? {
+                    out.ops
+                        .push(Op::MaskedPut(Box::new(super::MaskedPut { user, row })));
+                }
+            }
+            last
+        }
         "deleted" => {
             let rows: Vec<(i64, String)> = sqlx::query_as(
                 "SELECT rowid, guid FROM repl_deleted WHERE rowid > ? ORDER BY rowid LIMIT ?",
@@ -169,7 +202,7 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
             None => break,
         }
     }
-    for kind in ["users", "mailboxes", "messages"] {
+    for kind in ["users", "mailboxes", "messages", "contacts", "masked"] {
         let mut after = 0;
         loop {
             let p = peer.snapshot(kind, after).await?;
@@ -177,6 +210,8 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
                 match op {
                     Op::UserState(u) => seen.insert(u.guid.clone()),
                     Op::MailboxCreate { guid, .. } => seen.insert(guid.clone()),
+                    Op::ContactPut(c) => seen.insert(c.row.guid.clone()),
+                    Op::MaskedPut(m) => seen.insert(m.row.guid.clone()),
                     Op::MsgInsert(m) => {
                         if !peer.ensure_blob(st, &m.blob).await? {
                             continue;
@@ -252,13 +287,31 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
             None => break,
         }
     }
+    let contacts: Vec<String> = sqlx::query_scalar("SELECT guid FROM contacts")
+        .fetch_all(&mut *tx)
+        .await?;
+    for guid in contacts {
+        if !seen.contains(&guid) && !peer_deleted.contains(&guid) {
+            crate::contacts::log_put(&mut tx, &guid).await?;
+            report.sent_back += 1;
+        }
+    }
+    let masked: Vec<String> = sqlx::query_scalar("SELECT guid FROM masked_addresses")
+        .fetch_all(&mut *tx)
+        .await?;
+    for guid in masked {
+        if !seen.contains(&guid) {
+            crate::masked::log_put(&mut tx, &guid).await?;
+            report.sent_back += 1;
+        }
+    }
     super::set_state(&mut tx, super::key::PEER_CURSOR, &head.to_string()).await?;
     super::set_state(&mut tx, super::key::LAST_ERROR, "").await?;
     tx.commit().await?;
     Ok(report)
 }
 
-/// Remove whatever row has this guid (user, mailbox or message).
+/// Remove whatever row has this guid (user, mailbox, message or contact).
 async fn delete_any(st: &AppState, guid: &str) -> anyhow::Result<()> {
     let mut tx = st.db.begin().await?;
     let mut fx = apply::Effects::default();
@@ -272,6 +325,10 @@ async fn delete_any(st: &AppState, guid: &str) -> anyhow::Result<()> {
             hlc: 0,
         },
         Op::UserDelete {
+            guid: guid.into(),
+            hlc: 0,
+        },
+        Op::ContactDelete {
             guid: guid.into(),
             hlc: 0,
         },

@@ -85,6 +85,22 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                     .bind(id)
                     .execute(&mut *conn)
                     .await?;
+                // Contacts were encrypted and signed with the old key.
+                sqlx::query(
+                    "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM contacts WHERE user_id = ?",
+                )
+                .bind(now())
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+                sqlx::query("DELETE FROM contacts WHERE user_id = ?")
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?;
+                sqlx::query("UPDATE masked_addresses SET label = NULL WHERE user_id = ?")
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?;
                 sqlx::query("DELETE FROM sessions WHERE user_id = ?")
                     .bind(id)
                     .execute(&mut *conn)
@@ -172,6 +188,73 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                 let (m, hash) = store::delete_message_tx(conn, uid, id).await?;
                 fx.notify.push((uid, m));
                 fx.gc.push(hash);
+            }
+            mark_deleted(conn, guid).await?;
+        }
+        Op::ContactPut(c) => {
+            if deleted(conn, &c.row.guid).await? {
+                return Ok(fx);
+            }
+            let Some(uid) = user_id_of(conn, &c.user).await? else {
+                return Ok(fx);
+            };
+            let cur: Option<i64> = sqlx::query_scalar("SELECT hlc FROM contacts WHERE guid = ?")
+                .bind(&c.row.guid)
+                .fetch_optional(&mut *conn)
+                .await?;
+            if cur.is_none_or(|h| c.row.hlc > h) {
+                crate::contacts::upsert(conn, uid, &c.row).await?;
+                fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
+            }
+        }
+        Op::MaskedPut(m) => {
+            let Some(uid) = user_id_of(conn, &m.user).await? else {
+                return Ok(fx);
+            };
+            let cur: Option<i64> =
+                sqlx::query_scalar("SELECT hlc FROM masked_addresses WHERE guid = ?")
+                    .bind(&m.row.guid)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            if cur.is_none_or(|h| m.row.hlc > h) {
+                // The same address made on both nodes at once (very unlikely
+                // with random names): the lower guid keeps it.
+                let clash: Option<String> = sqlx::query_scalar(
+                    "SELECT guid FROM masked_addresses WHERE address = ? AND guid != ?",
+                )
+                .bind(crate::util::normalize_address(&m.row.address))
+                .bind(&m.row.guid)
+                .fetch_optional(&mut *conn)
+                .await?;
+                match clash {
+                    Some(other) if other < m.row.guid => {
+                        conflict(
+                            conn,
+                            &format!("masked address {} made twice", m.row.address),
+                        )
+                        .await?;
+                        return Ok(fx);
+                    }
+                    Some(other) => {
+                        conflict(
+                            conn,
+                            &format!("masked address {} made twice", m.row.address),
+                        )
+                        .await?;
+                        sqlx::query("DELETE FROM masked_addresses WHERE guid = ?")
+                            .bind(other)
+                            .execute(&mut *conn)
+                            .await?;
+                    }
+                    None => {}
+                }
+                crate::masked::upsert(conn, uid, &m.row).await?;
+                fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
+            }
+        }
+        Op::ContactDelete { guid, .. } => {
+            if let Some(uid) = crate::contacts::delete(conn, guid).await? {
+                fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
             }
             mark_deleted(conn, guid).await?;
         }
@@ -444,7 +527,7 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
     .bind(id)
     .execute(&mut *conn)
     .await?;
-    for table in ["aliases", "recovery_codes", "invites"] {
+    for table in ["aliases", "recovery_codes", "invites", "sender_allow"] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE user_id = ?"
         )))
@@ -463,6 +546,13 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
         if n == 0 {
             conflict(conn, &format!("alias {a} taken on both nodes")).await?;
         }
+    }
+    for p in &u.allow_senders {
+        sqlx::query("INSERT OR IGNORE INTO sender_allow (user_id, pattern) VALUES (?, ?)")
+            .bind(id)
+            .bind(p)
+            .execute(&mut *conn)
+            .await?;
     }
     for c in &u.recovery_codes {
         sqlx::query("INSERT OR IGNORE INTO recovery_codes (user_id, code_hash) VALUES (?, ?)")

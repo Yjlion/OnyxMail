@@ -7,7 +7,9 @@
 //! logical clock (last writer wins), and a delete always wins.
 //!
 //! What replicates: accounts (keys, password hash, aliases, 2FA, recovery
-//! codes, preferences, pending signup links), mailboxes and messages (the
+//! codes, preferences, pending signup links, allowed senders), contacts,
+//! masked addresses,
+//! mailboxes and messages (the
 //! encrypted blobs are fetched by hash). What does not: sessions (sign in
 //! again after a fail-over), the outbound queue (each node delivers what it
 //! accepted) and rate-limit counters.
@@ -189,6 +191,27 @@ pub struct UserState {
     pub recovery_codes: Vec<String>,
     /// Pending signup links: (token hash, expiry).
     pub invites: Vec<(String, i64)>,
+    /// Always-accepted sender patterns.
+    #[serde(default)]
+    pub allow_senders: Vec<String>,
+}
+
+/// A masked address, sent whole on every change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MaskedPut {
+    /// Owner's guid.
+    pub user: String,
+    #[serde(flatten)]
+    pub row: crate::masked::MaskedRow,
+}
+
+/// A contact, sent whole on every change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ContactPut {
+    /// Owner's guid.
+    pub user: String,
+    #[serde(flatten)]
+    pub row: crate::contacts::ContactRow,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -254,6 +277,12 @@ pub enum Op {
         guid: String,
         hlc: i64,
     },
+    ContactPut(Box<ContactPut>),
+    MaskedPut(Box<MaskedPut>),
+    ContactDelete {
+        guid: String,
+        hlc: i64,
+    },
 }
 
 impl Op {
@@ -269,12 +298,17 @@ impl Op {
             Op::MsgFlags { .. } => "msg_flags",
             Op::MsgMove { .. } => "msg_move",
             Op::MsgDelete { .. } => "msg_delete",
+            Op::ContactPut(_) => "contact_put",
+            Op::MaskedPut(_) => "masked_put",
+            Op::ContactDelete { .. } => "contact_delete",
         }
     }
 
     pub fn hlc(&self) -> i64 {
         match self {
             Op::UserState(u) => u.hlc,
+            Op::ContactPut(c) => c.row.hlc,
+            Op::MaskedPut(m) => m.row.hlc,
             Op::MsgInsert(m) => m
                 .hlc
                 .max(m.flags_hlc.unwrap_or(0))
@@ -286,7 +320,8 @@ impl Op {
             | Op::MailboxDelete { hlc, .. }
             | Op::MsgFlags { hlc, .. }
             | Op::MsgMove { hlc, .. }
-            | Op::MsgDelete { hlc, .. } => *hlc,
+            | Op::MsgDelete { hlc, .. }
+            | Op::ContactDelete { hlc, .. } => *hlc,
         }
     }
 }
@@ -373,6 +408,11 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
     .bind(user_id)
     .fetch_all(&mut *conn)
     .await?;
+    let allow_senders: Vec<String> =
+        sqlx::query_scalar("SELECT pattern FROM sender_allow WHERE user_id = ? ORDER BY pattern")
+            .bind(user_id)
+            .fetch_all(&mut *conn)
+            .await?;
     Ok(Some(UserState {
         guid: r.guid,
         hlc: r.state_hlc,
@@ -396,6 +436,7 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         aliases,
         recovery_codes,
         invites,
+        allow_senders,
     }))
 }
 

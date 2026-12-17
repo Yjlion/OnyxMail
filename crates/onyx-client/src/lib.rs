@@ -6,6 +6,7 @@
 //! messages addressed to external (non-OnyxMail) recipients, which must be
 //! relayed over SMTP.
 
+pub use onyx_crypto::contact::Contact;
 use onyx_crypto::message::{self, Summary};
 use onyx_crypto::{KdfParams, PrivateKey, PublicKey, kdf, mime};
 use onyx_proto::*;
@@ -341,6 +342,54 @@ pub struct SavedSession {
     pub private_key: B64,
 }
 
+/// A decrypted address-book entry.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContactEntry {
+    pub id: i64,
+    pub contact: Contact,
+    /// Both cards carry a valid signature by this account's key.
+    pub verified: bool,
+    pub updated_at: i64,
+}
+
+/// A masked address with its decrypted label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskedEntry {
+    pub address: MaskedAddress,
+    pub label: MaskedLabel,
+}
+
+/// Percent-encode for a URL path segment or query value.
+/// `?domain=..&days=..` for the `/admin/dmarc/*` endpoints.
+fn dmarc_query(q: &DmarcQuery) -> String {
+    let mut parts = Vec::new();
+    if let Some(d) = &q.domain {
+        parts.push(format!("domain={}", url_escape(d)));
+    }
+    for (k, v) in [("days", q.days), ("before", q.before), ("limit", q.limit)] {
+        if let Some(v) = v {
+            parts.push(format!("{k}={v}"));
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", parts.join("&"))
+    }
+}
+
+fn url_escape(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
 /// Where each recipient of an outgoing message goes.
 #[derive(Debug, Default)]
 pub struct RecipientPlan {
@@ -578,17 +627,165 @@ impl Session {
     // ----- keys & aliases -----
 
     pub async fn lookup_key(&self, email: &str) -> Result<KeyLookupResponse> {
-        let e: String = email
-            .bytes()
-            .map(|b| {
-                if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
-                    (b as char).to_string()
+        self.client
+            .get(&format!("/keys/lookup?email={}", url_escape(email)))
+            .await
+    }
+
+    // ----- contacts -----
+
+    /// All contacts, decrypted. A contact whose private card cannot be
+    /// decrypted is left out.
+    pub async fn contacts(&self) -> Result<Vec<ContactEntry>> {
+        let stored: Vec<StoredContact> = self.client.get("/contacts").await?;
+        Ok(stored
+            .iter()
+            .filter_map(|c| self.open_contact(c).ok())
+            .collect())
+    }
+
+    /// Decrypt and verify one stored contact.
+    pub fn open_contact(&self, c: &StoredContact) -> Result<ContactEntry> {
+        let sealed = onyx_crypto::contact::SealedContact {
+            signed_card: c.signed_card.clone(),
+            signed_sig: c.signed_sig.0.clone(),
+            encrypted_card: c.encrypted_card.0.clone(),
+            encrypted_sig: c.encrypted_sig.0.clone(),
+        };
+        let o = Contact::open(&self.key, &sealed)?;
+        Ok(ContactEntry {
+            id: c.id,
+            contact: o.contact,
+            verified: o.verified,
+            updated_at: c.updated_at,
+        })
+    }
+
+    /// Create (`id` = `None`) or replace a contact. Creating a contact with
+    /// the UID of an existing one replaces that one.
+    pub async fn save_contact(&self, id: Option<i64>, c: &Contact) -> Result<ContactEntry> {
+        let s = c.seal(&self.key)?;
+        let req = ContactRequest {
+            signed_card: s.signed_card,
+            signed_sig: B64(s.signed_sig),
+            encrypted_card: B64(s.encrypted_card),
+            encrypted_sig: B64(s.encrypted_sig),
+        };
+        let stored: StoredContact = match id {
+            Some(id) => {
+                self.client
+                    .send_json(reqwest::Method::PUT, &format!("/contacts/{id}"), &req)
+                    .await?
+            }
+            None => self.client.post("/contacts", &req).await?,
+        };
+        self.open_contact(&stored)
+    }
+
+    pub async fn delete_contact(&self, id: i64) -> Result<()> {
+        self.delete_path(&format!("/contacts/{id}")).await
+    }
+
+    // ----- masked email -----
+
+    fn seal_label(&self, label: &MaskedLabel) -> Result<Option<B64>> {
+        if label == &MaskedLabel::default() {
+            return Ok(None);
+        }
+        let json = serde_json::to_vec(label).map_err(|e| Error::Other(e.to_string()))?;
+        Ok(Some(B64(message::encrypt(
+            &[&self.key.public_key()],
+            &json,
+        )?)))
+    }
+
+    fn open_masked(&self, m: MaskedAddress) -> MaskedEntry {
+        let label = m
+            .label
+            .as_ref()
+            .and_then(|l| message::decrypt(&self.key, &l.0).ok())
+            .and_then(|j| serde_json::from_slice(&j).ok())
+            .unwrap_or_default();
+        MaskedEntry { address: m, label }
+    }
+
+    /// All masked addresses, with their labels decrypted.
+    pub async fn masked(&self) -> Result<Vec<MaskedEntry>> {
+        let list: Vec<MaskedAddress> = self.client.get("/masked").await?;
+        Ok(list.into_iter().map(|m| self.open_masked(m)).collect())
+    }
+
+    /// Make a new masked address. `enabled`: start enabled rather than
+    /// pending (a pending address is deleted if unused for a day).
+    pub async fn create_masked(&self, label: &MaskedLabel, enabled: bool) -> Result<MaskedEntry> {
+        let req = NewMaskedRequest {
+            label: self.seal_label(label)?,
+            state: Some(
+                if enabled {
+                    masked_state::ENABLED
                 } else {
-                    format!("%{b:02X}")
+                    masked_state::PENDING
                 }
-            })
-            .collect();
-        self.client.get(&format!("/keys/lookup?email={e}")).await
+                .into(),
+            ),
+        };
+        let m: MaskedAddress = self.client.post("/masked", &req).await?;
+        Ok(self.open_masked(m))
+    }
+
+    /// Change a masked address's state and/or label.
+    pub async fn update_masked(
+        &self,
+        id: i64,
+        state: Option<&str>,
+        label: Option<&MaskedLabel>,
+    ) -> Result<MaskedEntry> {
+        let req = UpdateMaskedRequest {
+            state: state.map(str::to_string),
+            label: match label {
+                Some(l) => {
+                    let json = serde_json::to_vec(l).map_err(|e| Error::Other(e.to_string()))?;
+                    Some(B64(message::encrypt(&[&self.key.public_key()], &json)?))
+                }
+                None => None,
+            },
+        };
+        let m: MaskedAddress = self
+            .client
+            .send_json(reqwest::Method::PATCH, &format!("/masked/{id}"), &req)
+            .await?;
+        Ok(self.open_masked(m))
+    }
+
+    /// Senders that are always accepted (`name@example.com` or `@example.com`).
+    pub async fn allow_list(&self) -> Result<Vec<String>> {
+        self.client.get("/allowlist").await
+    }
+
+    pub async fn allow_add(&self, pattern: &str) -> Result<Vec<String>> {
+        self.client
+            .post(
+                "/allowlist",
+                &AllowRequest {
+                    pattern: pattern.into(),
+                },
+            )
+            .await
+    }
+
+    pub async fn allow_delete(&self, pattern: &str) -> Result<Vec<String>> {
+        Ok(Client::check(
+            self.client
+                .req(
+                    reqwest::Method::DELETE,
+                    &format!("/allowlist/{}", url_escape(pattern)),
+                )
+                .send()
+                .await?,
+        )
+        .await?
+        .json()
+        .await?)
     }
 
     pub async fn aliases(&self) -> Result<Vec<String>> {
@@ -680,6 +877,28 @@ impl Session {
         self.delete_path(&format!("/admin/queue/{id}")).await
     }
 
+    pub async fn admin_dmarc_summary(&self, q: &DmarcQuery) -> Result<DmarcSummary> {
+        self.client
+            .get(&format!("/admin/dmarc/summary{}", dmarc_query(q)))
+            .await
+    }
+
+    pub async fn admin_dmarc_reports(&self, q: &DmarcQuery) -> Result<Vec<DmarcReportInfo>> {
+        self.client
+            .get(&format!("/admin/dmarc/reports{}", dmarc_query(q)))
+            .await
+    }
+
+    pub async fn admin_dmarc_report(&self, id: i64) -> Result<DmarcReportDetail> {
+        self.client.get(&format!("/admin/dmarc/reports/{id}")).await
+    }
+
+    pub async fn admin_dmarc_failures(&self, q: &DmarcQuery) -> Result<Vec<DmarcFailure>> {
+        self.client
+            .get(&format!("/admin/dmarc/failures{}", dmarc_query(q)))
+            .await
+    }
+
     pub async fn change_password(&mut self, current: &str, new: &str) -> Result<()> {
         let username = self.account.username.clone();
         let pre: PreloginResponse = self
@@ -723,6 +942,16 @@ impl Session {
 
     /// Decide how each recipient will be reached.
     pub async fn plan_recipients(&self, rcpts: &[String]) -> Result<RecipientPlan> {
+        self.plan_recipients_with(rcpts, &[]).await
+    }
+
+    /// [`Self::plan_recipients`], using `pinned` keys (from the address book)
+    /// for external recipients instead of looking them up.
+    pub async fn plan_recipients_with(
+        &self,
+        rcpts: &[String],
+        pinned: &[(String, PublicKey)],
+    ) -> Result<RecipientPlan> {
         let mut plan = RecipientPlan::default();
         let mut seen = std::collections::HashSet::new();
         for r in rcpts {
@@ -735,9 +964,20 @@ impl Session {
                 continue;
             }
             let res = self.lookup_key(&r).await?;
+            let pinned_key = pinned
+                .iter()
+                .find(|(a, _)| a.eq_ignore_ascii_case(&r))
+                .map(|(_, k)| k.clone());
             let key = res
                 .public_key
                 .and_then(|k| PublicKey::from_bytes(&k.0).ok());
+            // Users on this server always use their published key; an
+            // address-book key wins for everyone else.
+            let key = if res.internal {
+                key
+            } else {
+                pinned_key.or(key)
+            };
             match (res.internal, key) {
                 (true, Some(k)) => plan.internal.push((r, k)),
                 (true, None) => {
@@ -817,11 +1057,53 @@ impl Session {
         body: &str,
         in_reply_to: Option<&str>,
     ) -> Result<SendResponse> {
-        let raw = self.build_message(to, cc, bcc, subject, body, None, in_reply_to, &[]);
+        let from = self.account.username.clone();
+        self.send_simple_from(&from, to, cc, bcc, subject, body, in_reply_to)
+            .await
+    }
+
+    /// [`Self::send_simple`] from another of the account's addresses (an
+    /// alias or a masked address).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_simple_from(
+        &self,
+        from: &str,
+        to: &[String],
+        cc: &[String],
+        bcc: &[String],
+        subject: &str,
+        body: &str,
+        in_reply_to: Option<&str>,
+    ) -> Result<SendResponse> {
+        let raw = self.build_message_as(
+            from,
+            self.default_name_for(from).as_deref(),
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            None,
+            in_reply_to,
+            &[],
+        );
         let mut all: Vec<String> = to.to_vec();
         all.extend_from_slice(cc);
         all.extend_from_slice(bcc);
-        self.send_raw(&self.account.username, &all, &raw).await
+        self.send_raw(from, &all, &raw).await
+    }
+
+    /// The display name to put on mail from `from`: the account's name for
+    /// its own addresses, none for anything else (a masked address must not
+    /// give away who is behind it).
+    pub fn default_name_for(&self, from: &str) -> Option<String> {
+        let from = from.trim().to_lowercase();
+        self.account
+            .addresses
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&from))
+            .then(|| self.account.display_name.clone())
+            .flatten()
     }
 
     /// Build an RFC 5322 message from the account's primary address.
@@ -840,16 +1122,36 @@ impl Session {
         in_reply_to: Option<&str>,
         attachments: &[(String, String, Vec<u8>)],
     ) -> Vec<u8> {
-        let from = match &self.account.display_name {
-            Some(n) => mail_builder::headers::address::Address::new_address(
-                Some(n.as_str()),
-                self.account.username.as_str(),
-            ),
-            None => mail_builder::headers::address::Address::new_address(
-                None::<&str>,
-                self.account.username.as_str(),
-            ),
-        };
+        self.build_message_as(
+            &self.account.username,
+            self.account.display_name.as_deref(),
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            html,
+            in_reply_to,
+            attachments,
+        )
+    }
+
+    /// [`Self::build_message`] from `from_addr` with the display name `name`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_message_as(
+        &self,
+        from_addr: &str,
+        name: Option<&str>,
+        to: &[String],
+        cc: &[String],
+        bcc: &[String],
+        subject: &str,
+        body: &str,
+        html: Option<&str>,
+        in_reply_to: Option<&str>,
+        attachments: &[(String, String, Vec<u8>)],
+    ) -> Vec<u8> {
+        let from = mail_builder::headers::address::Address::new_address(name, from_addr);
         let list = |v: &[String]| {
             mail_builder::headers::address::Address::new_list(
                 v.iter()
@@ -862,9 +1164,9 @@ impl Session {
                     .collect(),
             )
         };
-        let domain = self
-            .account
-            .username
+        // The Message-ID uses the sender's domain (for a masked address,
+        // the masked domain rather than the account's own).
+        let domain = from_addr
             .rsplit_once('@')
             .map(|(_, d)| d)
             .unwrap_or("localhost");

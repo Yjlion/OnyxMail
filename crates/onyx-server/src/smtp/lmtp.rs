@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 
 use crate::delivery;
 use crate::smtp::inbound::{MxHandler, sanitize};
+use crate::smtp::policy::{self, Decision};
 use crate::state::State;
 use crate::util::{domain_of, now};
 
@@ -53,10 +54,18 @@ pub fn verdict(raw: &[u8]) -> (Option<String>, bool) {
         .find(|(k, _)| k == "authentication-results")
         .map(|(_, v)| {
             let v = v.to_ascii_lowercase();
-            if v.contains("dmarc=pass") || v.contains("dkim=pass") || v.contains("spf=pass") {
+            // Prefer the front MTA's DMARC result; without one, fall back
+            // to any SPF or DKIM pass.
+            if v.contains("dmarc=pass") {
                 "pass"
             } else if v.contains("dmarc=fail") {
                 "fail"
+            } else if v.contains("dmarc=temperror") {
+                "temperror"
+            } else if v.contains("dmarc=") {
+                "none"
+            } else if v.contains("dkim=pass") || v.contains("spf=pass") {
+                "pass"
             } else {
                 "none"
             }
@@ -76,6 +85,9 @@ impl Handler for LmtpHandler {
         if !local {
             return Err(Reply::new(550, "5.1.2 Not a local domain"));
         }
+        if self.mx.st.cfg.is_dmarc_report_address(rcpt) {
+            return Ok(());
+        }
         match self.mx.resolve_rcpt(rcpt).await {
             Some(_) => Ok(()),
             None => Err(Reply::new(550, "5.1.1 No such user here")),
@@ -94,6 +106,7 @@ impl Handler for LmtpHandler {
     async fn data_lmtp(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> Vec<Reply> {
         let st = &self.mx.st;
         let (short, spam) = verdict(&data);
+        let from = policy::header_from(&data);
         let date = mail_builder::headers::date::Date::new(now()).to_rfc822();
         let received = format!(
             "Received: from {} ([{}])\r\n\tby {} (OnyxMail) with LMTP;\r\n\t{}\r\n",
@@ -109,7 +122,21 @@ impl Handler for LmtpHandler {
         // Several addresses (aliases) may map to one user: deliver once, answer each.
         let mut done: HashMap<i64, Reply> = HashMap::new();
         let mut replies = Vec::with_capacity(env.rcpt_to.len());
+        let mut report: Option<Reply> = None;
         for rcpt in &env.rcpt_to {
+            if st.cfg.is_dmarc_report_address(rcpt) {
+                if report.is_none() {
+                    report = Some(match policy::check_report(st, short.as_deref()) {
+                        Decision::Deliver { .. } => {
+                            crate::dmarc_reports::receive(&st.db, &st.cfg, &data).await;
+                            Reply::new(250, format!("2.0.0 <{rcpt}> report received"))
+                        }
+                        d => policy::refusal(d, from.as_deref()),
+                    });
+                }
+                replies.extend(report.clone());
+                continue;
+            }
             let Some(user) = self.mx.resolve_rcpt(rcpt).await else {
                 replies.push(Reply::new(550, "5.1.1 No such user here"));
                 continue;
@@ -118,8 +145,33 @@ impl Handler for LmtpHandler {
                 replies.push(r.clone());
                 continue;
             }
-            let r = match delivery::deliver_plaintext(st, &user, raw.clone(), short.clone(), spam)
-                .await
+            let spam =
+                match policy::check(st, user.id, rcpt, from.as_deref(), short.as_deref(), spam)
+                    .await
+                {
+                    Decision::Deliver { spam } => spam,
+                    d => {
+                        tracing::info!(
+                            from = from.as_deref().unwrap_or(""),
+                            to = user.username,
+                            verdict = short.as_deref().unwrap_or(""),
+                            "refused via LMTP: DMARC"
+                        );
+                        let r = policy::refusal(d, from.as_deref());
+                        done.insert(user.id, r.clone());
+                        replies.push(r);
+                        continue;
+                    }
+                };
+            let r = match delivery::deliver_for_address(
+                st,
+                &user,
+                rcpt,
+                raw.clone(),
+                short.clone(),
+                spam,
+            )
+            .await
             {
                 Ok(_) => {
                     tracing::info!(

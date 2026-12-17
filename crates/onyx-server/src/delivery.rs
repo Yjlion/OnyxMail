@@ -53,6 +53,30 @@ pub async fn deliver_plaintext(
     store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
 }
 
+/// Deliver mail that arrived for `rcpt` (one of `user`'s addresses): the
+/// folder follows the verdict and, for a masked address, its state (a
+/// disabled masked address files mail in Trash).
+pub async fn deliver_for_address(
+    st: &AppState,
+    user: &User,
+    rcpt: &str,
+    raw: Vec<u8>,
+    auth_results: Option<String>,
+    spam: bool,
+) -> Result<MessageMeta> {
+    let role = match crate::masked::record_delivery(&st.db, rcpt)
+        .await?
+        .as_deref()
+    {
+        Some(onyx_proto::masked_state::DISABLED) => role::TRASH,
+        _ if spam => role::SPAM,
+        _ => role::INBOX,
+    };
+    let enc = encrypt_for(user, raw, auth_results).await?;
+    let mailbox = store::mailbox_by_role(&st.db, user.id, role).await?;
+    store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
+}
+
 /// Build a simple plaintext notification e-mail from the mail system.
 pub fn system_message(hostname: &str, to: &str, subject: &str, body: &str) -> Vec<u8> {
     let daemon = format!("mailer-daemon@{hostname}");

@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use leptos::prelude::*;
@@ -41,6 +42,7 @@ pub enum Page {
     Mail,
     Settings,
     Admin,
+    Contacts,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +75,18 @@ pub struct Draft {
     pub attachments: Vec<(String, String, Arc<Vec<u8>>)>,
     /// The stored draft this was opened from (replaced on save, removed on send).
     pub draft_id: Option<i64>,
+    /// Send from this address (an alias or masked address) instead of the
+    /// account's own.
+    pub from: Option<String>,
+}
+
+/// A dialog shown over the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Modal {
+    /// The raw source of a message.
+    Source(i64),
+    /// All headers and the authentication results of a message.
+    Details(i64),
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +105,21 @@ pub struct Ctx {
     /// UI language; the whole app re-renders when it changes.
     pub lang: RwSignal<Lang>,
     pub prefs: RwSignal<Prefs>,
+    /// Rows ticked in the message list (bulk actions, dragging).
+    pub checked: RwSignal<HashSet<i64>>,
+    /// The open context menu.
+    pub menu: RwSignal<Option<crate::menu::Menu>, LocalStorage>,
+    pub modal: RwSignal<Option<Modal>>,
+    /// The decrypted address book.
+    pub contacts: RwSignal<Vec<onyx_client::ContactEntry>>,
+    /// Senders always accepted (`name@example.com`, `@example.com`).
+    pub allow_list: RwSignal<Vec<String>>,
+    /// Masked email addresses, labels decrypted.
+    pub masked: RwSignal<Vec<onyx_client::MaskedEntry>>,
+    /// Content search index on this device.
+    pub search_state: RwSignal<crate::search::IndexState>,
+    /// Bumped whenever the search index changes.
+    pub search_rev: RwSignal<u64>,
 }
 
 impl Ctx {
@@ -108,6 +137,14 @@ impl Ctx {
             tick: RwSignal::new(0),
             lang: RwSignal::new(Lang::default()),
             prefs: RwSignal::new(Prefs::default()),
+            checked: RwSignal::new(HashSet::new()),
+            menu: RwSignal::new_local(None),
+            modal: RwSignal::new(None),
+            contacts: RwSignal::new(Vec::new()),
+            allow_list: RwSignal::new(Vec::new()),
+            masked: RwSignal::new(Vec::new()),
+            search_state: RwSignal::new(crate::search::IndexState::Off),
+            search_rev: RwSignal::new(0),
         }
     }
 
@@ -118,6 +155,7 @@ impl Ctx {
             Route::Login => Page::Mail,
             Route::Settings => Page::Settings,
             Route::Admin => Page::Admin,
+            Route::Contacts => Page::Contacts,
             Route::Mail { .. } => Page::Mail,
         }
     }
@@ -167,6 +205,13 @@ impl Ctx {
         }
     }
 
+    /// The role of the mailbox being shown (`None` for custom folders).
+    pub fn current_role(&self) -> Option<String> {
+        self.mailbox_id()
+            .and_then(|m| self.mailbox_by_id(m))
+            .and_then(|m| m.role)
+    }
+
     pub fn mailbox_by_role(&self, r: &str) -> Option<Mailbox> {
         self.mailboxes
             .with(|m| m.iter().find(|m| m.role.as_deref() == Some(r)).cloned())
@@ -183,6 +228,9 @@ impl Ctx {
         crate::prefs::adopt_account(self, &account.prefs);
         self.account.set(Some(account));
         self.reload_mailboxes();
+        crate::contacts::reload(*self);
+        crate::masked::reload(*self);
+        crate::search::start(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -195,11 +243,18 @@ impl Ctx {
                 es.close();
             }
         });
+        crate::search::stop(*self);
         SESSION.with(|cell| *cell.borrow_mut() = None);
         self.account.set(None);
         self.mailboxes.set(Vec::new());
         self.rows.set(Vec::new());
         self.compose.set(None);
+        self.checked.set(HashSet::new());
+        self.menu.set(None);
+        self.modal.set(None);
+        self.contacts.set(Vec::new());
+        self.allow_list.set(Vec::new());
+        self.masked.set(Vec::new());
     }
 
     pub fn logout(&self) {
@@ -295,7 +350,10 @@ impl Ctx {
                 return;
             }
             ctx.reload_mailboxes();
-            if let Some(mb) = ctx.mailbox_id_untracked() {
+            crate::search::sync_soon(ctx);
+            if matches!(ctx.route.get_untracked(), Route::Contacts) {
+                crate::contacts::reload(ctx);
+            } else if let Some(mb) = ctx.mailbox_id_untracked() {
                 ctx.load_list(mb, true);
             }
             ctx.tick.update(|t| *t += 1);
@@ -332,6 +390,9 @@ impl Ctx {
         self.rows.update(|rows| {
             if Some(meta.mailbox_id) != current {
                 rows.retain(|r| r.meta.id != meta.id);
+                self.checked.update(|c| {
+                    c.remove(&meta.id);
+                });
             } else if let Some(r) = rows.iter_mut().find(|r| r.meta.id == meta.id) {
                 r.meta = meta;
             }
@@ -340,6 +401,9 @@ impl Ctx {
 
     pub fn remove_row(&self, id: i64) {
         self.rows.update(|rows| rows.retain(|r| r.meta.id != id));
+        self.checked.update(|c| {
+            c.remove(&id);
+        });
     }
 
     /// Route to the message after `id` in the list (or close the reader).

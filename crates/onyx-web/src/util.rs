@@ -56,6 +56,16 @@ pub fn short_date(ts: i64) -> String {
     d.to_locale_string("default", &opts).into()
 }
 
+/// "Dec 16" for a UTC day (DMARC reports count whole UTC days).
+pub fn utc_day(ts: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts as f64 * 1000.0));
+    let opts = js_sys::Object::new();
+    for (k, v) in [("month", "short"), ("day", "numeric"), ("timeZone", "UTC")] {
+        let _ = js_sys::Reflect::set(&opts, &k.into(), &v.into());
+    }
+    d.to_locale_date_string("default", &opts).into()
+}
+
 pub fn long_date(ts: i64) -> String {
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts as f64 * 1000.0));
     let opts = js_sys::Object::new();

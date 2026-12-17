@@ -40,12 +40,21 @@ pub fn dns_records(cfg: &Config) -> anyhow::Result<Vec<DnsRecord>> {
             "v=spf1 mx -all"
         };
         out.push(rec(d, "TXT", spf.into(), None));
-        out.push(rec(
-            &format!("_dmarc.{d}"),
-            "TXT",
-            "v=DMARC1; p=quarantine; adkim=s; aspf=s".into(),
-            None,
-        ));
+        out.push(rec(&format!("_dmarc.{d}"), "TXT", dmarc_record(cfg), None));
+        // RFC 7489 §7.1: a report address on another domain must agree to
+        // receive this domain's reports.
+        for a in &cfg.dmarc_reports.addresses {
+            if let Some(target) = crate::util::domain_of(a)
+                && target != d
+            {
+                out.push(rec(
+                    &format!("{d}._report._dmarc.{target}"),
+                    "TXT",
+                    "v=DMARC1".into(),
+                    Some("lets the DMARC report address receive this domain's reports"),
+                ));
+            }
+        }
         if let Some(k) = &keys {
             for (name, value) in k.dns_records(d)? {
                 out.push(rec(&name, "TXT", value, Some("DKIM public key")));
@@ -59,6 +68,17 @@ pub fn dns_records(cfg: &Config) -> anyhow::Result<Vec<DnsRecord>> {
         ));
     }
     Ok(out)
+}
+
+fn dmarc_record(cfg: &Config) -> String {
+    let mut v = "v=DMARC1; p=quarantine; adkim=s; aspf=s".to_string();
+    let to = |a: &String| format!("mailto:{a}");
+    let list: Vec<String> = cfg.dmarc_reports.addresses.iter().map(to).collect();
+    if !list.is_empty() {
+        let list = list.join(",");
+        v.push_str(&format!("; rua={list}; ruf={list}; fo=1"));
+    }
+    v
 }
 
 pub fn signup_url(cfg: &Config, token: &str) -> String {
@@ -120,7 +140,9 @@ pub async fn add_user(
             cfg.domains.join(", ")
         );
     }
-    if store::user_by_address(pool, &address).await?.is_some() {
+    if store::user_by_address(pool, &address).await?.is_some()
+        || crate::masked::exists(pool, &address).await?
+    {
         bail!("{address} already exists (as a user or an alias)");
     }
     let id = store::create_user(pool, &address, is_admin).await?;
@@ -252,6 +274,23 @@ pub async fn reset_user(
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM messages WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    // Contacts were encrypted and signed with the old key.
+    sqlx::query(
+        "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM contacts WHERE user_id = ?",
+    )
+    .bind(now())
+    .bind(u.id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM contacts WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    // Masked addresses keep working; their labels were encrypted to the old key.
+    sqlx::query("UPDATE masked_addresses SET label = NULL WHERE user_id = ?")
         .bind(u.id)
         .execute(&mut *tx)
         .await?;

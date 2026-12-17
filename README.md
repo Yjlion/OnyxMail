@@ -13,10 +13,14 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 - **Zero-access storage.** Incoming mail is encrypted to the recipient's key the moment it arrives. Only ciphertext reaches the disk, including subjects and senders.
 - **Web client in Rust/WebAssembly.** Your password is stretched with Argon2id in the browser, and your key is unlocked there. HTML mail is sandboxed and remote images are blocked.
 - **End-to-end encryption** between users on the server, and automatic PGP/MIME to anyone who publishes a key (WKD).
+- **Address book** with Proton-style hybrid encryption: names and addresses are signed, everything else is encrypted in the browser. vCard import/export and recipient suggestions.
+- **Masked email**: a separate address for each website, which you can turn off (mail goes to Trash) or delete (mail is refused) on its own.
 - **Desktop mail clients** (Thunderbird, Apple Mail, mutt...) through `onyx-bridge`, a local IMAP/SMTP bridge that decrypts on your machine.
 - **Admin portal**: users and signup links, the outbound queue, TLS status, and DNS records with copy buttons.
 - **Built-in Let's Encrypt**: certificates are obtained and renewed automatically and applied without a restart.
 - **A real MTA**: SPF/DKIM/DMARC verification, DKIM signing, direct MX delivery or a relay, a retry queue, bounces, DNSBL, rate limits.
+- **Strict sender checks**: only mail that passes DMARC is accepted, unless the recipient trusts the sender (a contact or an always-accepted address or domain). DMARC aggregate and failure reports about your domains are received and shown in the admin portal.
+- **Encrypted full-text search** in the browser, Proton-style: an opt-in index of message bodies built and kept on each device, encrypted to your key.
 - **LMTP listener** for running behind Postfix, Exim or rspamd.
 - **One binary, one directory.** SQLite, no other services. It idles at a few tens of MB of RAM on x86-64, ARM64 and ARMv7. It is packaged as `.deb`, static binaries and a Docker image.
 
@@ -28,7 +32,11 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 ## Quick start (Debian / Ubuntu / Raspberry Pi OS)
 
 ```sh
-sudo apt install ./onyxmail_0.2.1-1_arm64.deb          # from the releases page
+sudo curl -fsSLo /usr/share/keyrings/onyxmail-archive-keyring.gpg \
+  https://yjlion.github.io/OnyxMail/apt/onyxmail-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/onyxmail-archive-keyring.gpg] https://yjlion.github.io/OnyxMail/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/onyxmail.list
+sudo apt update && sudo apt install onyxmail             # or a .deb from the releases page
 sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
 #   → publish the printed DNS records
 sudo systemctl enable --now onyxmail                    # certificate comes from Let's Encrypt

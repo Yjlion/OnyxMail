@@ -437,6 +437,94 @@ pub struct AliasRequest {
     pub address: String,
 }
 
+// ---------- contacts ----------
+
+/// A contact as stored: see `onyx_crypto::contact`. The server reads only
+/// `signed_card` (name and email addresses); the rest is encrypted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredContact {
+    pub id: i64,
+    /// vCard 4.0 with UID, FN and EMAIL, signed by the owner.
+    pub signed_card: String,
+    pub signed_sig: B64,
+    /// The other fields as a vCard, signed, then encrypted to the owner.
+    pub encrypted_card: B64,
+    pub encrypted_sig: B64,
+    pub updated_at: i64,
+}
+
+/// Create or replace a contact.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContactRequest {
+    pub signed_card: String,
+    pub signed_sig: B64,
+    pub encrypted_card: B64,
+    pub encrypted_sig: B64,
+}
+
+/// A sender pattern that is always accepted: `name@example.com` or `@example.com`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AllowRequest {
+    pub pattern: String,
+}
+
+// ---------- masked email ----------
+
+/// States of a masked address.
+pub mod masked_state {
+    /// Created, not used yet: becomes `enabled` on its first message, and is
+    /// deleted automatically if unused for a day.
+    pub const PENDING: &str = "pending";
+    /// Mail is delivered.
+    pub const ENABLED: &str = "enabled";
+    /// Mail is accepted and filed in Trash.
+    pub const DISABLED: &str = "disabled";
+    /// Mail is refused; the address is never reused.
+    pub const DELETED: &str = "deleted";
+    pub const ALL: [&str; 4] = [PENDING, ENABLED, DISABLED, DELETED];
+}
+
+/// A masked address. `label` is an OpenPGP message to the owner holding a
+/// JSON [`MaskedLabel`]; the server cannot read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaskedAddress {
+    pub id: i64,
+    pub address: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<B64>,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_at: Option<i64>,
+}
+
+/// What a masked address is for (encrypted into [`MaskedAddress::label`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaskedLabel {
+    /// The website or service, e.g. `shop.example`.
+    #[serde(default)]
+    pub for_domain: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NewMaskedRequest {
+    #[serde(default)]
+    pub label: Option<B64>,
+    /// `pending` (default) or `enabled`.
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateMaskedRequest {
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub label: Option<B64>,
+}
+
 // ---------- server info ----------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -571,4 +659,139 @@ pub struct QueueItem {
     pub next_attempt: i64,
     pub last_error: Option<String>,
     pub created_at: i64,
+}
+
+// ----- DMARC reports (admin) -----
+
+/// Query for the `/admin/dmarc/*` endpoints.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DmarcQuery {
+    /// Only this domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    /// Look back this many days (summary; default 30).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<i64>,
+    /// Page: only entries with a smaller id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
+/// Totals over the aggregate reports of a period.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcSummary {
+    pub days: i64,
+    pub domains: Vec<DmarcDomainStats>,
+    /// One entry per day with data, oldest first.
+    pub daily: Vec<DmarcDay>,
+    /// Sources whose mail failed DMARC, most messages first.
+    pub top_failing: Vec<DmarcSource>,
+    /// Failure (RUF) reports received in the period.
+    pub failures: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcDomainStats {
+    pub domain: String,
+    pub reports: i64,
+    pub messages: i64,
+    /// Messages with an aligned DKIM or SPF pass.
+    pub pass: i64,
+    pub fail: i64,
+    pub quarantined: i64,
+    pub rejected: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcDay {
+    /// Unix time of 00:00 UTC.
+    pub day: i64,
+    pub pass: i64,
+    pub fail: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcSource {
+    pub source_ip: String,
+    pub header_from: String,
+    pub messages: i64,
+}
+
+/// One aggregate (RUA) report.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcReportInfo {
+    pub id: i64,
+    /// Reporting organisation, e.g. `google.com`.
+    pub org: String,
+    pub report_id: String,
+    pub domain: String,
+    pub begin: i64,
+    pub end: i64,
+    pub messages: i64,
+    pub pass: i64,
+    pub fail: i64,
+}
+
+/// The policy the reporter found published.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcPolicy {
+    pub adkim: String,
+    pub aspf: String,
+    pub p: String,
+    pub sp: String,
+    pub pct: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcRecord {
+    pub source_ip: String,
+    pub count: i64,
+    /// `none`, `quarantine` or `reject`.
+    pub disposition: String,
+    /// Policy-evaluated (aligned) results.
+    pub dkim: String,
+    pub spf: String,
+    pub header_from: String,
+    /// The raw SPF and DKIM results the reporter saw.
+    pub auth: Vec<DmarcAuth>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcAuth {
+    /// `dkim` or `spf`.
+    pub method: String,
+    pub domain: String,
+    pub result: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub selector: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcReportDetail {
+    pub info: DmarcReportInfo,
+    /// Reporter's contact address.
+    pub email: String,
+    pub policy: DmarcPolicy,
+    pub records: Vec<DmarcRecord>,
+}
+
+/// One failure (RUF) report: a single message that failed authentication.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DmarcFailure {
+    pub id: i64,
+    pub received_at: i64,
+    /// Who sent the report.
+    pub reporter: String,
+    pub domain: String,
+    pub source_ip: String,
+    /// `dmarc`, `dkim`, `spf`...
+    pub auth_failure: String,
+    pub arrival: String,
+    pub mail_from: String,
+    /// The `message/feedback-report` fields.
+    pub report: String,
+    /// Headers of the failing message (no body).
+    pub headers: String,
 }

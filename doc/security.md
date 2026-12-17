@@ -24,6 +24,10 @@ The server never sees the password or the key-encryption key, and so it cannot o
 | Mail to other external recipients | **Yes, until delivered.** It is queued encrypted with a server key and sent over TLS where the receiving server supports it. The Sent copy is encrypted to the sender. |
 | Stored messages, drafts, Sent | **No.** OpenPGP ciphertext on disk. |
 | Message lists | Only folder, flags, size and dates. Sender, recipients, subject and preview are in an encrypted *summary* that the client decrypts. |
+| Contacts | **Name and email addresses only.** Like Proton, a contact is two vCards: one with the name and addresses, signed by your key but not encrypted (the server uses the addresses to recognise trusted senders, and checks the signature against your public key so nobody else can add one), and one with everything else (phones, postal address, notes, birthday, a contact's PGP key, ...), signed and encrypted to your key in the browser. |
+| Masked addresses | **The address and its state** (needed to route mail). What it is for (website, description) is encrypted to your key. Mail sent from a masked address carries no display name, and its Message-ID uses the masked domain. |
+| DMARC reports | **Yes.** Reports sent to `[dmarc_reports]` addresses are stored as plain text for the admin portal. They are about mail using your domains, sent by other providers; failure reports keep the headers (sender, recipient, subject) of the failing message, usually a spoof, never its body. |
+| Always-accepted senders | **Yes.** The addresses and domains you add are stored as plain text, because the server applies them when mail arrives. |
 
 The test suite checks that no message text or subject is ever written to the database or blob files.
 
@@ -43,7 +47,7 @@ Know these before you rely on OnyxMail:
 - **A malicious server operator** can capture incoming mail before encryption and can serve a modified web client that steals passwords. This is inherent to any web-based encrypted mail (ProtonMail included). The bridge is a locally installed binary and is not affected by the second attack.
 - **No password recovery.** A forgotten password means the mail is lost. Administrators can only reset the account to empty.
 - **Metadata** is visible to the server, as with any mail server: who mails whom, when, IP addresses and message sizes.
-- **Search** is client-side, over the messages the client has loaded.
+- **Search** runs in the browser. Without the content index it covers the loaded messages' senders, subjects and previews. The optional content index (Settings) is built on each device from decrypted mail and stored there encrypted; anyone who can unlock your private key can read it, as they could read your mail. Malware on the device can read it while you are signed in.
 - **Not audited.** OnyxMail is young software. The cryptography uses established libraries (rPGP, RustCrypto, rustls), but the combination has not been reviewed by a third party.
 
 ## Reporting vulnerabilities

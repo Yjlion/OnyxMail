@@ -2,10 +2,11 @@
 //! Only for users with `is_admin`; message content stays unreadable here too.
 
 use axum::Json;
-use axum::extract::{FromRequestParts, Path, State as AxState};
+use axum::extract::{FromRequestParts, Path, Query, State as AxState};
 use axum::http::request::Parts;
 use onyx_proto::{
-    AdminOverview, AdminUser, DnsRecord, InviteResponse, NewUserRequest, QueueItem, TlsStatus,
+    AdminOverview, AdminUser, DmarcFailure, DmarcQuery, DmarcReportDetail, DmarcReportInfo,
+    DmarcSummary, DnsRecord, InviteResponse, NewUserRequest, QueueItem, TlsStatus,
 };
 
 use crate::admin;
@@ -195,4 +196,39 @@ pub async fn queue_delete(
         return Err(Error::NotFound);
     }
     Ok(Json(()))
+}
+
+pub async fn dmarc_summary(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Query(q): Query<DmarcQuery>,
+) -> Result<Json<DmarcSummary>> {
+    Ok(Json(crate::dmarc_reports::summary(&st.db, &q).await?))
+}
+
+pub async fn dmarc_reports(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Query(q): Query<DmarcQuery>,
+) -> Result<Json<Vec<DmarcReportInfo>>> {
+    Ok(Json(crate::dmarc_reports::reports(&st.db, &q).await?))
+}
+
+pub async fn dmarc_report(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Path(id): Path<i64>,
+) -> Result<Json<DmarcReportDetail>> {
+    crate::dmarc_reports::report(&st.db, id)
+        .await?
+        .map(Json)
+        .ok_or(Error::NotFound)
+}
+
+pub async fn dmarc_failures(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Query(q): Query<DmarcQuery>,
+) -> Result<Json<Vec<DmarcFailure>>> {
+    Ok(Json(crate::dmarc_reports::failures(&st.db, &q).await?))
 }
