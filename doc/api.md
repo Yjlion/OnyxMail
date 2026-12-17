@@ -23,6 +23,10 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`. |
 | GET/POST | `/aliases` | List / add an alias. |
 | DELETE | `/aliases/{address}` | Remove an alias. |
+| GET/POST | `/contacts` | List contacts / add one (`signed_card`, `signed_sig`, `encrypted_card`, `encrypted_sig`; see `onyx_crypto::contact`). The signed card must carry a `UID` and a valid detached signature by the account's key; adding a card whose `UID` already exists replaces that contact. |
+| GET/PUT/DELETE | `/contacts/{id}` | Read, replace or delete a contact. |
+| GET/POST | `/allowlist` | Always-accepted senders: list / add `{"pattern": "name@example.com"}` or `"@example.com"` (a bare domain is taken as `@domain`). |
+| DELETE | `/allowlist/{pattern}` | Remove a pattern. |
 | GET | `/keys/lookup?email=` | How to reach a recipient: local key, WKD key, or none. |
 
 ## Mail

@@ -51,6 +51,17 @@ Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are st
 
 The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.
 
+## Contacts
+
+*Contacts* (in the sidebar) is the address book. Each contact has a name, email addresses, phone numbers, organisation, job title, postal address, birthday, websites, a note and, optionally, the contact's OpenPGP public key.
+
+- The name and email addresses are **signed** with your key; the server can read them (it uses them to recognise senders you trust). Everything else is **signed and encrypted** to your own key in the browser, so the server never sees it. A contact whose signature does not match your key is marked *Unverified*.
+- **Import** `.vcf` files (vCard 3.0 or 4.0, from Proton, Gmail, Apple Contacts, Thunderbird, ...) and **export** the whole book as one `.vcf`. Importing the same card twice replaces it instead of duplicating it.
+- The composer **suggests addresses** from your contacts as you type in To, Cc and Bcc (arrow keys and Enter or Tab to pick).
+- A contact's **OpenPGP key** is used to encrypt mail to them, in preference to a key found through WKD.
+- Right-click a message to **add its sender to your contacts**, or to **always accept mail** from that address or its whole domain.
+- **Always-accepted senders** (on the Contacts page) lists those addresses and domains. Mail from your contacts and from this list is accepted even when it fails the sender check (DMARC), which the server otherwise refuses or files as spam.
+
 ## Settings
 
 ![Settings](../screenshot/settings.png)

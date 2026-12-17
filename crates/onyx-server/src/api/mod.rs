@@ -6,6 +6,7 @@ use crate::state::State;
 
 pub(crate) mod account;
 mod admin;
+mod contacts;
 mod keys;
 
 /// WKD hash of a local part (exposed for tests and tooling).
@@ -42,6 +43,18 @@ pub fn router(st: State) -> Router {
             "/aliases/{address}",
             axum::routing::delete(account::delete_alias),
         )
+        .route("/contacts", get(contacts::list).post(contacts::create))
+        .route(
+            "/contacts/{id}",
+            get(contacts::get)
+                .put(contacts::update)
+                .delete(contacts::delete),
+        )
+        .route(
+            "/allowlist",
+            get(contacts::allow_list).post(contacts::allow_add),
+        )
+        .route("/allowlist/{pattern}", delete(contacts::allow_delete))
         .route("/keys/lookup", get(keys::lookup))
         .route(
             "/mailboxes",

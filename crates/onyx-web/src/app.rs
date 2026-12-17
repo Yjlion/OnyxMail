@@ -6,6 +6,7 @@ use crate::actions;
 use crate::admin::AdminPage;
 use crate::auth::{Login, Signup};
 use crate::compose::Composer;
+use crate::contacts::ContactsPage;
 use crate::i18n::t;
 use crate::icons::Icon;
 use crate::mail::MailPage;
@@ -41,6 +42,7 @@ pub fn App() -> impl IntoView {
                 Page::Mail => view! { <Shell><MailPage /></Shell> }.into_any(),
                 Page::Settings => view! { <Shell><SettingsPage /></Shell> }.into_any(),
                 Page::Admin => view! { <Shell><AdminPage /></Shell> }.into_any(),
+                Page::Contacts => view! { <Shell><ContactsPage /></Shell> }.into_any(),
             }}
             <Show when=move || ctx.compose.with(Option::is_some)>
                 <Composer />
@@ -71,7 +73,7 @@ fn Shell(children: Children) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let menu_open = RwSignal::new(false);
     let current = Memo::new(move |_| match ctx.route.get() {
-        Route::Settings | Route::Admin => None,
+        Route::Settings | Route::Admin | Route::Contacts => None,
         _ => ctx.mailbox_id(),
     });
     let reading = Memo::new(move |_| ctx.selected_msg().is_some());
@@ -149,7 +151,8 @@ fn Shell(children: Children) -> impl IntoView {
                     <div class="who" title=move || ctx.account.get().map(|a| a.fingerprint).unwrap_or_default()>
                         {move || ctx.account.get().map(|a| a.username).unwrap_or_default()}
                     </div>
-                    <a href="#/settings" class:active=move || matches!(ctx.route.get(), Route::Settings)>{t("app.settings")}</a>
+                    <a href="#/contacts" class:active=move || matches!(ctx.route.get(), Route::Contacts)><Icon name="contacts" />{t("contacts.title")}</a>
+                    <a href="#/settings" class:active=move || matches!(ctx.route.get(), Route::Settings)><Icon name="settings" />{t("app.settings")}</a>
                     <Show when=move || ctx.account.with(|a| a.as_ref().is_some_and(|a| a.is_admin))>
                         <a href="#/admin" class:active=move || matches!(ctx.route.get(), Route::Admin)>{t("app.admin")}</a>
                     </Show>

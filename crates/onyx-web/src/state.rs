@@ -42,6 +42,7 @@ pub enum Page {
     Mail,
     Settings,
     Admin,
+    Contacts,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +107,10 @@ pub struct Ctx {
     /// The open context menu.
     pub menu: RwSignal<Option<crate::menu::Menu>, LocalStorage>,
     pub modal: RwSignal<Option<Modal>>,
+    /// The decrypted address book.
+    pub contacts: RwSignal<Vec<onyx_client::ContactEntry>>,
+    /// Senders always accepted (`name@example.com`, `@example.com`).
+    pub allow_list: RwSignal<Vec<String>>,
 }
 
 impl Ctx {
@@ -126,6 +131,8 @@ impl Ctx {
             checked: RwSignal::new(HashSet::new()),
             menu: RwSignal::new_local(None),
             modal: RwSignal::new(None),
+            contacts: RwSignal::new(Vec::new()),
+            allow_list: RwSignal::new(Vec::new()),
         }
     }
 
@@ -136,6 +143,7 @@ impl Ctx {
             Route::Login => Page::Mail,
             Route::Settings => Page::Settings,
             Route::Admin => Page::Admin,
+            Route::Contacts => Page::Contacts,
             Route::Mail { .. } => Page::Mail,
         }
     }
@@ -208,6 +216,7 @@ impl Ctx {
         crate::prefs::adopt_account(self, &account.prefs);
         self.account.set(Some(account));
         self.reload_mailboxes();
+        crate::contacts::reload(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -228,6 +237,8 @@ impl Ctx {
         self.checked.set(HashSet::new());
         self.menu.set(None);
         self.modal.set(None);
+        self.contacts.set(Vec::new());
+        self.allow_list.set(Vec::new());
     }
 
     pub fn logout(&self) {
@@ -323,7 +334,9 @@ impl Ctx {
                 return;
             }
             ctx.reload_mailboxes();
-            if let Some(mb) = ctx.mailbox_id_untracked() {
+            if matches!(ctx.route.get_untracked(), Route::Contacts) {
+                crate::contacts::reload(ctx);
+            } else if let Some(mb) = ctx.mailbox_id_untracked() {
                 ctx.load_list(mb, true);
             }
             ctx.tick.update(|t| *t += 1);

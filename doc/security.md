@@ -24,6 +24,8 @@ The server never sees the password or the key-encryption key, and so it cannot o
 | Mail to other external recipients | **Yes, until delivered.** It is queued encrypted with a server key and sent over TLS where the receiving server supports it. The Sent copy is encrypted to the sender. |
 | Stored messages, drafts, Sent | **No.** OpenPGP ciphertext on disk. |
 | Message lists | Only folder, flags, size and dates. Sender, recipients, subject and preview are in an encrypted *summary* that the client decrypts. |
+| Contacts | **Name and email addresses only.** Like Proton, a contact is two vCards: one with the name and addresses, signed by your key but not encrypted (the server uses the addresses to recognise trusted senders, and checks the signature against your public key so nobody else can add one), and one with everything else (phones, postal address, notes, birthday, a contact's PGP key, ...), signed and encrypted to your key in the browser. |
+| Always-accepted senders | **Yes.** The addresses and domains you add are stored as plain text, because the server applies them when mail arrives. |
 
 The test suite checks that no message text or subject is ever written to the database or blob files.
 

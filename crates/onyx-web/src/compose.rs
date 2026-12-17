@@ -8,7 +8,9 @@ use wasm_bindgen::JsCast;
 
 use crate::i18n::{t, tf};
 use crate::icons::{Icon, IconButton};
-use crate::pure::{link_target, text_to_html};
+use crate::pure::{
+    complete_last, format_addr, last_token, link_target, match_contacts, text_to_html,
+};
 use crate::state::{Ctx, Draft, session};
 use crate::util::{self, human_size, parse_addrs};
 
@@ -231,7 +233,8 @@ pub fn Composer() -> impl IntoView {
             return;
         }
         spawn_local(async move {
-            match s.plan_recipients(&rcpts).await {
+            let pinned = crate::contacts::pinned_keys(ctx);
+            match s.plan_recipients_with(&rcpts, &pinned).await {
                 Ok(p) => {
                     let mut pgp: Vec<String> = p
                         .external_encrypted
@@ -459,17 +462,17 @@ pub fn Composer() -> impl IntoView {
                 <div class="compose-body">
                 <div class="field">
                     <label for="c-to">{t("compose.to")}</label>
-                    <input id="c-to" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=to on:blur=move |_| check_plan() />
+                    <RecipientInput id="c-to" value=to on_blur=Callback::new(move |_| check_plan()) />
                     <button type="button" class="link small" on:click=move |_| show_cc.update(|v| *v = !*v)>{t("compose.cc_bcc")}</button>
                 </div>
                 <Show when=move || show_cc.get()>
                     <div class="field">
                         <label for="c-cc">{t("compose.cc")}</label>
-                        <input id="c-cc" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=cc on:blur=move |_| check_plan() />
+                        <RecipientInput id="c-cc" value=cc on_blur=Callback::new(move |_| check_plan()) />
                     </div>
                     <div class="field">
                         <label for="c-bcc">{t("compose.bcc")}</label>
-                        <input id="c-bcc" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=bcc on:blur=move |_| check_plan() />
+                        <RecipientInput id="c-bcc" value=bcc on_blur=Callback::new(move |_| check_plan()) />
                     </div>
                 </Show>
                 {move || {
@@ -551,6 +554,107 @@ pub fn Composer() -> impl IntoView {
                 </div>
             </form>
         </div>
+    }
+}
+
+/// A recipient field that suggests addresses from the address book.
+#[component]
+fn RecipientInput(
+    id: &'static str,
+    value: RwSignal<String>,
+    #[prop(into)] on_blur: Callback<()>,
+) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let sugg = RwSignal::new(Vec::<(String, String)>::new());
+    let active = RwSignal::new(0usize);
+    let list_id = StoredValue::new(format!("{id}-suggestions"));
+    let update = move || {
+        let v = value.get_untracked();
+        let token = last_token(&v).to_string();
+        let mut taken = parse_addrs(&v);
+        taken.retain(|a| a != &token);
+        let book = crate::contacts::address_list(ctx);
+        let found: Vec<(String, String)> = match_contacts(&book, &token, &taken, 8)
+            .into_iter()
+            .cloned()
+            .collect();
+        active.set(0);
+        sugg.set(found);
+    };
+    let choose = move |i: usize| {
+        let Some((name, email)) = sugg.with_untracked(|s| s.get(i).cloned()) else {
+            return;
+        };
+        value.update(|v| *v = complete_last(v, &format_addr(&name, &email)));
+        sugg.set(Vec::new());
+    };
+    let on_key = move |ev: leptos::ev::KeyboardEvent| {
+        let n = sugg.with_untracked(Vec::len);
+        if n == 0 {
+            return;
+        }
+        match ev.key().as_str() {
+            "ArrowDown" => {
+                ev.prevent_default();
+                active.update(|a| *a = (*a + 1) % n);
+            }
+            "ArrowUp" => {
+                ev.prevent_default();
+                active.update(|a| *a = (*a + n - 1) % n);
+            }
+            "Enter" | "Tab" => {
+                ev.prevent_default();
+                choose(active.get_untracked());
+            }
+            "Escape" => {
+                ev.prevent_default();
+                ev.stop_propagation();
+                sugg.set(Vec::new());
+            }
+            _ => {}
+        }
+    };
+    view! {
+        <span class="rcpt-wrap">
+            <input
+                id=id
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                dir="auto"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls=list_id.get_value()
+                aria-expanded=move || if sugg.with(Vec::is_empty) { "false" } else { "true" }
+                aria-activedescendant=move || (!sugg.with(Vec::is_empty)).then(|| format!("{}-{}", list_id.get_value(), active.get()))
+                bind:value=value
+                on:input=move |_| update()
+                on:keydown=on_key
+                on:blur=move |_| {
+                    sugg.set(Vec::new());
+                    on_blur.run(());
+                }
+            />
+            <Show when=move || !sugg.with(Vec::is_empty)>
+                <ul class="suggestions" id=list_id.get_value() role="listbox">
+                    {move || sugg.get().into_iter().enumerate().map(|(i, (name, email))| {
+                        let lid = list_id.get_value();
+                        view! {
+                            <li
+                                id=format!("{lid}-{i}")
+                                role="option"
+                                aria-selected=move || if active.get() == i { "true" } else { "false" }
+                                class:active=move || active.get() == i
+                                on:mousedown=move |ev| { ev.prevent_default(); choose(i); }
+                            >
+                                <span class="name">{name}</span>
+                                <span class="muted small">{email}</span>
+                            </li>
+                        }
+                    }).collect_view()}
+                </ul>
+            </Show>
+        </span>
     }
 }
 

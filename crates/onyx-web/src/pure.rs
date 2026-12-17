@@ -11,6 +11,7 @@ pub enum Route {
     },
     Settings,
     Admin,
+    Contacts,
 }
 
 impl Route {
@@ -25,6 +26,7 @@ impl Route {
             ["login"] => Route::Login,
             ["settings"] => Route::Settings,
             ["admin"] => Route::Admin,
+            ["contacts", ..] => Route::Contacts,
             ["mail", mb, rest @ ..] => Route::Mail {
                 mailbox: mb.parse().ok(),
                 msg: rest.first().and_then(|m| m.parse().ok()),
@@ -39,7 +41,24 @@ impl Route {
 
 /// Split a recipient field ("a@x, Bob <b@y>; c@z") into bare addresses.
 pub fn parse_addrs(s: &str) -> Vec<String> {
-    s.split([',', ';', '\n'])
+    // Separators inside a quoted name or <...> do not count.
+    let mut parts = Vec::new();
+    let (mut start, mut quoted, mut angle) = (0, false, false);
+    for (i, c) in s.char_indices() {
+        match c {
+            '"' => quoted = !quoted,
+            '<' if !quoted => angle = true,
+            '>' if !quoted => angle = false,
+            ',' | ';' | '\n' if !quoted && !angle => {
+                parts.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+        .into_iter()
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .map(|p| match (p.rfind('<'), p.rfind('>')) {
@@ -60,6 +79,100 @@ pub fn display_name(addr: &str) -> String {
 /// "Alice <a@x>" -> "a@x".
 pub fn bare_addr(addr: &str) -> String {
     parse_addrs(addr).into_iter().next().unwrap_or_default()
+}
+
+/// The address being typed in a recipient field: the text after the last
+/// separator, trimmed.
+pub fn last_token(field: &str) -> &str {
+    field.rsplit([',', ';']).next().unwrap_or("").trim()
+}
+
+/// Replace the address being typed with `addr` and start the next one.
+pub fn complete_last(field: &str, addr: &str) -> String {
+    let head = match field.rfind([',', ';']) {
+        Some(i) => format!("{}, ", field[..i].trim_end()),
+        None => String::new(),
+    };
+    format!("{head}{addr}, ")
+}
+
+/// `Name <email>`, quoting the name when it has special characters.
+pub fn format_addr(name: &str, email: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() || name.eq_ignore_ascii_case(email) {
+        return email.to_string();
+    }
+    if name.contains([',', ';', '<', '>', '"', '@', '(', ')', ':', '.']) {
+        format!("\"{}\" <{email}>", name.replace('"', "'"))
+    } else {
+        format!("{name} <{email}>")
+    }
+}
+
+/// Address-book entries (name, email) matching what is being typed: a
+/// word of the name or the start of the address (or of its domain), case
+/// and accent insensitive. Addresses in `exclude` are skipped.
+pub fn match_contacts<'a>(
+    entries: &'a [(String, String)],
+    query: &str,
+    exclude: &[String],
+    max: usize,
+) -> Vec<&'a (String, String)> {
+    let q = fold(query.trim());
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(u8, &(String, String))> = entries
+        .iter()
+        .filter(|(_, e)| !exclude.iter().any(|x| x.eq_ignore_ascii_case(e)))
+        .filter_map(|entry| {
+            let (name, email) = entry;
+            let n = fold(name);
+            let e = email.to_lowercase();
+            let score = if n.starts_with(&q) || e.starts_with(&q) {
+                0
+            } else if n.split_whitespace().any(|w| w.starts_with(&q))
+                || e.split(['@', '.']).any(|w| w.starts_with(&q))
+            {
+                1
+            } else if q.len() >= 3 && (n.contains(&q) || e.contains(&q)) {
+                2
+            } else {
+                return None;
+            };
+            Some((score, entry))
+        })
+        .collect();
+    scored.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.1.0.to_lowercase().cmp(&b.1.0.to_lowercase()))
+    });
+    scored.into_iter().take(max).map(|s| s.1).collect()
+}
+
+/// Lower-case and strip common accents, for matching.
+pub fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' => 'a',
+            'ç' | 'č' | 'ć' => 'c',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ę' | 'ě' => 'e',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' => 'i',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ů' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'š' | 'ś' | 'ș' => 's',
+            'ž' | 'ź' | 'ż' => 'z',
+            'ł' => 'l',
+            'ř' => 'r',
+            'ť' | 'ț' => 't',
+            'ď' => 'd',
+            'ß' => 's',
+            c => c,
+        })
+        .collect()
 }
 
 /// "Re:" / "Fwd:" prefix, unless already present.
@@ -236,6 +349,7 @@ mod tests {
         assert_eq!(Route::parse("#/login"), Route::Login);
         assert_eq!(Route::parse("#/settings"), Route::Settings);
         assert_eq!(Route::parse("#/admin"), Route::Admin);
+        assert_eq!(Route::parse("#/contacts"), Route::Contacts);
         assert_eq!(
             Route::parse("#/mail/3/42"),
             Route::Mail {
@@ -352,5 +466,42 @@ mod tests {
         assert!(!has_remote_content(
             "<img src=\"data:image/png;base64,AA\">"
         ));
+    }
+
+    #[test]
+    fn recipient_completion() {
+        assert_eq!(last_token("a@x, Bo"), "Bo");
+        assert_eq!(last_token("bo"), "bo");
+        assert_eq!(last_token("a@x; "), "");
+        assert_eq!(complete_last("a@x, Bo", "Bob <b@y>"), "a@x, Bob <b@y>, ");
+        assert_eq!(complete_last("bo", "b@y"), "b@y, ");
+        assert_eq!(format_addr("Bob", "b@y"), "Bob <b@y>");
+        assert_eq!(format_addr("", "b@y"), "b@y");
+        assert_eq!(format_addr("Doe, Jane", "j@y"), "\"Doe, Jane\" <j@y>");
+        assert_eq!(parse_addrs(&format_addr("Doe, Jane", "j@y")), vec!["j@y"]);
+
+        let book = vec![
+            ("Zoë Adams".to_string(), "zoe@ex.test".to_string()),
+            ("Bob Stone".to_string(), "bob@stone.test".to_string()),
+            ("Ann Bobbins".to_string(), "ann@work.test".to_string()),
+            ("Carl".to_string(), "c@globob.test".to_string()),
+        ];
+        let names =
+            |v: Vec<&(String, String)>| v.into_iter().map(|e| e.0.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            names(match_contacts(&book, "bob", &[], 8)),
+            ["Bob Stone", "Ann Bobbins", "Carl"]
+        );
+        assert_eq!(names(match_contacts(&book, "zoe", &[], 8)), ["Zoë Adams"]);
+        assert_eq!(
+            names(match_contacts(&book, "work", &[], 8)),
+            ["Ann Bobbins"]
+        );
+        assert_eq!(
+            names(match_contacts(&book, "bo", &["bob@stone.test".into()], 8)),
+            ["Ann Bobbins"]
+        );
+        assert!(match_contacts(&book, " ", &[], 8).is_empty());
+        assert_eq!(match_contacts(&book, "b", &[], 1).len(), 1);
     }
 }

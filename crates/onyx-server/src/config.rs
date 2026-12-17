@@ -232,6 +232,12 @@ pub struct Limits {
     /// Days a failing outbound message is retried before bouncing.
     #[serde(default = "default_retry_days")]
     pub retry_days: u32,
+    /// Address-book contacts a user may keep.
+    #[serde(default = "default_contacts")]
+    pub max_contacts: u32,
+    /// Entries in a user's list of always-accepted senders.
+    #[serde(default = "default_allow")]
+    pub max_allowed_senders: u32,
 }
 
 impl Default for Limits {
@@ -242,6 +248,8 @@ impl Default for Limits {
             send_per_hour: default_send_rate(),
             max_aliases: default_aliases(),
             retry_days: default_retry_days(),
+            max_contacts: default_contacts(),
+            max_allowed_senders: default_allow(),
         }
     }
 }
@@ -254,6 +262,12 @@ fn addr_or_off<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SocketAd
     }
 }
 
+fn default_contacts() -> u32 {
+    10_000
+}
+fn default_allow() -> u32 {
+    1_000
+}
 fn yes() -> bool {
     true
 }
@@ -462,6 +476,8 @@ selector = "onyx"
 [limits]
 max_message_size = 26214400
 send_per_hour = 200
+# max_contacts = 10000          # address-book entries per user
+# max_allowed_senders = 1000    # always-accepted sender patterns per user
 
 # Two servers in two places, each with its own storage, both receiving mail
 # and serving users; changes are copied both ways. See doc/replication.md.

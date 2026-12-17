@@ -255,6 +255,18 @@ pub async fn reset_user(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
+    // Contacts were encrypted and signed with the old key.
+    sqlx::query(
+        "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM contacts WHERE user_id = ?",
+    )
+    .bind(now())
+    .bind(u.id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM contacts WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM sessions WHERE user_id = ?")
         .bind(u.id)
         .execute(&mut *tx)

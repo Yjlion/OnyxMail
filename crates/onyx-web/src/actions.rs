@@ -428,7 +428,9 @@ pub fn message_menu(ctx: Ctx, id: i64, x: i32, y: i32) {
     }
     if single {
         e.push(Entry::Sep);
-        let _ = &sender;
+        if !sender.is_empty() && !outgoing_folder(&r) {
+            crate::contacts::sender_menu_entries(ctx, &sender, &mut e);
+        }
         e.push(Entry::Item(MenuItem::new(
             t("menu.view_source"),
             "source",
@@ -441,6 +443,10 @@ pub fn message_menu(ctx: Ctx, id: i64, x: i32, y: i32) {
         )));
     }
     open_menu(ctx, x, y, e);
+}
+
+fn outgoing_folder(r: &Option<String>) -> bool {
+    matches!(r.as_deref(), Some(role::SENT) | Some(role::DRAFTS))
 }
 
 /// Ask for a name and create a folder.

@@ -6,6 +6,7 @@ pub mod api;
 pub mod auth;
 pub mod blobs;
 pub mod config;
+pub mod contacts;
 pub mod db;
 pub mod delivery;
 pub mod dkim;

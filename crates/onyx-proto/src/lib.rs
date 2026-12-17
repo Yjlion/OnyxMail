@@ -437,6 +437,37 @@ pub struct AliasRequest {
     pub address: String,
 }
 
+// ---------- contacts ----------
+
+/// A contact as stored: see `onyx_crypto::contact`. The server reads only
+/// `signed_card` (name and email addresses); the rest is encrypted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredContact {
+    pub id: i64,
+    /// vCard 4.0 with UID, FN and EMAIL, signed by the owner.
+    pub signed_card: String,
+    pub signed_sig: B64,
+    /// The other fields as a vCard, signed, then encrypted to the owner.
+    pub encrypted_card: B64,
+    pub encrypted_sig: B64,
+    pub updated_at: i64,
+}
+
+/// Create or replace a contact.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContactRequest {
+    pub signed_card: String,
+    pub signed_sig: B64,
+    pub encrypted_card: B64,
+    pub encrypted_sig: B64,
+}
+
+/// A sender pattern that is always accepted: `name@example.com` or `@example.com`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AllowRequest {
+    pub pattern: String,
+}
+
 // ---------- server info ----------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
