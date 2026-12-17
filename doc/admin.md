@@ -33,6 +33,8 @@ Or use **Administration → Users → Create signup link**; a bare name like `al
 
 All commands take `-c/--config <file>` (default `/etc/onyxmail/onyx.toml`). Run them as the `onyxmail` user so file ownership stays correct, e.g. `sudo -u onyxmail onyx-server user list`. They work while the server is running.
 
+The commands refuse to run as a user other than the owner of `data_dir`: run as root, they would create `onyx.db` owned by root, and the service would then fail with `attempt to write a readonly database`. If that already happened, fix it with `sudo chown -R onyxmail:onyxmail /var/lib/onyxmail` and restart the service. Set `ONYX_ALLOW_WRONG_USER=1` to skip the check.
+
 | Command | Effect |
 |---|---|
 | `onyx-server init --hostname H --domain D [--data-dir P]` | Write the config, create the data directory and DKIM keys, print DNS records. |

@@ -11,6 +11,7 @@ pub mod delivery;
 pub mod dkim;
 pub mod error;
 pub mod events;
+pub mod ownership;
 pub mod ratelimit;
 pub mod replication;
 pub mod server;
