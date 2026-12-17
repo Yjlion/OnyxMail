@@ -3,7 +3,11 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", "doc/**", "screenshot/**", "tools/sitegen/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "doc/**", "screenshot/**", "tools/sitegen/**", "tools/apt-repo.sh", ".github/workflows/pages.yml"]
+  # Rebuild the APT repository after every release.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +21,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +29,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build site
         run: cargo run --locked -p onyx-sitegen -- _site
+      - name: APT repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then
+            echo "::warning::APT_GPG_PRIVATE_KEY is not set: publishing the site without the APT repository"
+            exit 0
+          fi
+          command -v apt-ftparchive >/dev/null || sudo apt-get install -y apt-utils
+          mkdir -p debs
+          # The three newest releases, so a downgrade stays possible.
+          for tag in $(gh release list --limit 3 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName'); do
+            gh release download "$tag" --pattern '*.deb' --dir debs --clobber
+          done
+          if compgen -G 'debs/*.deb' >/dev/null; then
+            tools/apt-repo.sh debs _site/apt
+          else
+            echo "::warning::no .deb packages in the releases yet"
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

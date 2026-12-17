@@ -32,7 +32,11 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 ## Quick start (Debian / Ubuntu / Raspberry Pi OS)
 
 ```sh
-sudo apt install ./onyxmail_0.2.1-1_arm64.deb          # from the releases page
+sudo curl -fsSLo /usr/share/keyrings/onyxmail-archive-keyring.gpg \
+  https://yjlion.github.io/OnyxMail/apt/onyxmail-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/onyxmail-archive-keyring.gpg] https://yjlion.github.io/OnyxMail/apt stable main" \
+  | sudo tee /etc/apt/sources.list.d/onyxmail.list
+sudo apt update && sudo apt install onyxmail             # or a .deb from the releases page
 sudo -u onyxmail onyx-server init --hostname mail.example.com --domain example.com
 #   → publish the printed DNS records
 sudo systemctl enable --now onyxmail                    # certificate comes from Let's Encrypt
