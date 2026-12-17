@@ -13,6 +13,7 @@ use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use crate::delivery;
+use crate::smtp::policy::{self, Decision};
 use crate::state::State;
 use crate::store::{self, User};
 use crate::util::{domain_of, now};
@@ -120,6 +121,10 @@ impl MxHandler {
             || matches!(dmarc.spf_result(), DmarcResult::Pass)
         {
             "pass"
+        } else if matches!(dmarc.dkim_result(), DmarcResult::TempError(_))
+            || matches!(dmarc.spf_result(), DmarcResult::TempError(_))
+        {
+            "temperror"
         } else if dmarc_fail {
             "fail"
         } else {
@@ -186,14 +191,33 @@ impl Handler for MxHandler {
         raw.extend_from_slice(received.as_bytes());
         raw.extend_from_slice(&data);
 
-        let mut delivered = std::collections::HashSet::new();
+        // Decide for every recipient first: SMTP has a single reply after
+        // DATA, so if any recipient refuses the message, nobody gets it.
+        let from = policy::header_from(&data);
+        let mut seen = std::collections::HashSet::new();
+        let mut plan = Vec::with_capacity(env.rcpt_to.len());
         for rcpt in &env.rcpt_to {
             let Some(user) = self.resolve_rcpt(rcpt).await else {
                 continue;
             };
-            if !delivered.insert(user.id) {
+            if !seen.insert(user.id) {
                 continue;
             }
+            match policy::check(st, user.id, rcpt, from.as_deref(), short.as_deref(), spam).await {
+                Decision::Deliver { spam } => plan.push((rcpt, user, spam)),
+                d => {
+                    tracing::info!(
+                        from = from.as_deref().unwrap_or(""),
+                        mail_from = env.mail_from,
+                        to = user.username,
+                        verdict = short.as_deref().unwrap_or(""),
+                        "refused: DMARC"
+                    );
+                    return Err(policy::refusal(d, from.as_deref()));
+                }
+            }
+        }
+        for (rcpt, user, spam) in plan {
             if let Err(e) =
                 delivery::deliver_for_address(st, &user, rcpt, raw.clone(), short.clone(), spam)
                     .await

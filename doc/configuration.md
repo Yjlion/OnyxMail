@@ -26,12 +26,23 @@ Log verbosity is set with `ONYX_LOG` (or `RUST_LOG`), e.g. `ONYX_LOG=debug` or `
 | Key | Default | Meaning |
 |---|---|---|
 | `listen` | `"0.0.0.0:25"` | MX listener. `"off"` disables it (e.g. when another MTA hands mail over through [LMTP](lmtp.md)). |
-| `verify_auth` | `true` | Check SPF, DKIM and DMARC. Mail failing DMARC with a `reject`/`quarantine` policy goes to Spam. |
+| `verify_auth` | `true` | Check SPF, DKIM and DMARC. With `false` nothing is verified and `dmarc_fail` has no effect. |
+| `dmarc_fail` | `"reject"` | What happens to mail that does not pass DMARC, unless the recipient has whitelisted the sender. `"reject"`: refuse it with `550 5.7.1`. `"spam"`: file it in Spam. `"off"`: accept it, and only mail failing a `p=reject`/`p=quarantine` policy goes to Spam. See [Sender authentication](#sender-authentication). |
 | `dnsbl` | `[]` | DNS block lists to check connecting IPs against, e.g. `["zen.spamhaus.org"]`. |
 | `require_tls_outbound` | `false` | Refuse to deliver to MX hosts that do not offer STARTTLS (the message is retried and eventually bounced). |
 | `outbound_port` | `25` | Port used when delivering directly to other servers (only changed for tests). |
 
 OnyxMail only accepts mail for its own users and aliases. It is never an open relay. `postmaster@` and `abuse@` are delivered to the first administrator.
+
+### Sender authentication
+
+By default OnyxMail only accepts mail that **passes DMARC**: SPF or DKIM must pass for a domain aligned (relaxed) with the `From:` header. Mail from a domain that publishes no DMARC record does not pass either. That is strict: some small senders and mailing lists will be refused. Users fix this for the senders they care about, and `dmarc_fail = "spam"` or `"off"` relaxes it for everyone.
+
+- **Whitelisted senders** are always accepted into the Inbox, whatever the DMARC result, and skip spam filing. A user's whitelist is the email addresses of their contacts plus their *Always-accepted senders* list (addresses or whole domains) on the Contacts page. The server can read these (see [Security](security.md)).
+- With several recipients, SMTP has only one reply after `DATA`: if any recipient would refuse the message, it is refused for all of them, and the sender's bounce says why. Over [LMTP](lmtp.md) each recipient gets its own reply.
+- A temporary DNS error while checking DMARC gives `451 4.7.5`, so the sender retries.
+- Mail to `postmaster@` and `abuse@` is never refused; it goes to Spam instead.
+- If verification is off (`verify_auth = false`), or an LMTP hand-over has no `Authentication-Results` header, nothing is enforced.
 
 ## `[acme]`: automatic certificates
 

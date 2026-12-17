@@ -120,6 +120,11 @@ pub struct SmtpConfig {
     /// Verify SPF, DKIM and DMARC on inbound mail.
     #[serde(default = "yes")]
     pub verify_auth: bool,
+    /// What to do with mail that does not pass DMARC (no aligned SPF or
+    /// DKIM pass, including domains without a DMARC record) and whose
+    /// sender the recipient has not whitelisted.
+    #[serde(default)]
+    pub dmarc_fail: DmarcFail,
     /// DNS block lists checked against the connecting IP.
     #[serde(default)]
     pub dnsbl: Vec<String>,
@@ -136,11 +141,26 @@ impl Default for SmtpConfig {
         Self {
             listen: default_smtp_listen(),
             verify_auth: true,
+            dmarc_fail: DmarcFail::default(),
             dnsbl: vec![],
             require_tls_outbound: false,
             outbound_port: 25,
         }
     }
+}
+
+/// Action for inbound mail that fails DMARC from a sender the recipient has
+/// not whitelisted (contacts or allow-list).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DmarcFail {
+    /// Refuse the message with `550 5.7.1`.
+    #[default]
+    Reject,
+    /// Accept it into the Spam folder.
+    Spam,
+    /// No enforcement: only mail failing a `reject`/`quarantine` policy goes to Spam.
+    Off,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

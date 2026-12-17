@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 
 use crate::delivery;
 use crate::smtp::inbound::{MxHandler, sanitize};
+use crate::smtp::policy::{self, Decision};
 use crate::state::State;
 use crate::util::{domain_of, now};
 
@@ -53,10 +54,18 @@ pub fn verdict(raw: &[u8]) -> (Option<String>, bool) {
         .find(|(k, _)| k == "authentication-results")
         .map(|(_, v)| {
             let v = v.to_ascii_lowercase();
-            if v.contains("dmarc=pass") || v.contains("dkim=pass") || v.contains("spf=pass") {
+            // Prefer the front MTA's DMARC result; without one, fall back
+            // to any SPF or DKIM pass.
+            if v.contains("dmarc=pass") {
                 "pass"
             } else if v.contains("dmarc=fail") {
                 "fail"
+            } else if v.contains("dmarc=temperror") {
+                "temperror"
+            } else if v.contains("dmarc=") {
+                "none"
+            } else if v.contains("dkim=pass") || v.contains("spf=pass") {
+                "pass"
             } else {
                 "none"
             }
@@ -94,6 +103,7 @@ impl Handler for LmtpHandler {
     async fn data_lmtp(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> Vec<Reply> {
         let st = &self.mx.st;
         let (short, spam) = verdict(&data);
+        let from = policy::header_from(&data);
         let date = mail_builder::headers::date::Date::new(now()).to_rfc822();
         let received = format!(
             "Received: from {} ([{}])\r\n\tby {} (OnyxMail) with LMTP;\r\n\t{}\r\n",
@@ -118,6 +128,24 @@ impl Handler for LmtpHandler {
                 replies.push(r.clone());
                 continue;
             }
+            let spam =
+                match policy::check(st, user.id, rcpt, from.as_deref(), short.as_deref(), spam)
+                    .await
+                {
+                    Decision::Deliver { spam } => spam,
+                    d => {
+                        tracing::info!(
+                            from = from.as_deref().unwrap_or(""),
+                            to = user.username,
+                            verdict = short.as_deref().unwrap_or(""),
+                            "refused via LMTP: DMARC"
+                        );
+                        let r = policy::refusal(d, from.as_deref());
+                        done.insert(user.id, r.clone());
+                        replies.push(r);
+                        continue;
+                    }
+                };
             let r = match delivery::deliver_for_address(
                 st,
                 &user,

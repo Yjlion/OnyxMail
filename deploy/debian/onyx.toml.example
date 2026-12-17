@@ -29,6 +29,10 @@ tls = true
 [smtp]
 listen = "0.0.0.0:25"
 verify_auth = true
+# Mail that does not pass DMARC (including domains without a DMARC record)
+# is refused unless the recipient whitelisted the sender (a contact or the
+# "always accept" list). "spam" files it in Spam instead; "off" accepts it.
+dmarc_fail = "reject"
 # dnsbl = ["zen.spamhaus.org"]
 # require_tls_outbound = false
 
