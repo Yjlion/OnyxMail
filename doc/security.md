@@ -26,6 +26,7 @@ The server never sees the password or the key-encryption key, and so it cannot o
 | Message lists | Only folder, flags, size and dates. Sender, recipients, subject and preview are in an encrypted *summary* that the client decrypts. |
 | Contacts | **Name and email addresses only.** Like Proton, a contact is two vCards: one with the name and addresses, signed by your key but not encrypted (the server uses the addresses to recognise trusted senders, and checks the signature against your public key so nobody else can add one), and one with everything else (phones, postal address, notes, birthday, a contact's PGP key, ...), signed and encrypted to your key in the browser. |
 | Masked addresses | **The address and its state** (needed to route mail). What it is for (website, description) is encrypted to your key. Mail sent from a masked address carries no display name, and its Message-ID uses the masked domain. |
+| DMARC reports | **Yes.** Reports sent to `[dmarc_reports]` addresses are stored as plain text for the admin portal. They are about mail using your domains, sent by other providers; failure reports keep the headers (sender, recipient, subject) of the failing message, usually a spoof, never its body. |
 | Always-accepted senders | **Yes.** The addresses and domains you add are stored as plain text, because the server applies them when mail arrives. |
 
 The test suite checks that no message text or subject is ever written to the database or blob files.

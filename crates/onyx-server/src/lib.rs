@@ -10,6 +10,7 @@ pub mod contacts;
 pub mod db;
 pub mod delivery;
 pub mod dkim;
+pub mod dmarc_reports;
 pub mod error;
 pub mod events;
 pub mod masked;

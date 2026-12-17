@@ -26,6 +26,7 @@ It works like Dovecot's replicator: two equal servers and no shared storage. It 
 - **Sessions.** After a fail-over, users sign in again on the other server. A bridge is added again with `onyx-bridge login --server` pointing at the other server.
 - **The outbound queue.** Each server delivers the mail it accepted. If a server dies with mail still queued, that mail waits until the server is back. Nothing is ever sent twice.
 - Rate-limit counters.
+- DMARC reports. Each server keeps the reports it received.
 
 Folder numbering (IMAP UIDs) is per server. A client that switches servers does one full resynchronisation, which IMAP clients handle automatically.
 

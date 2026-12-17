@@ -39,6 +39,36 @@ pub struct Config {
     pub replication: Option<ReplicationConfig>,
     #[serde(default)]
     pub masked: MaskedConfig,
+    /// Receive DMARC aggregate (RUA) and failure (RUF) reports.
+    #[serde(default)]
+    pub dmarc_reports: DmarcReportsConfig,
+}
+
+/// DMARC reports about our own domains (see `crate::dmarc_reports`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DmarcReportsConfig {
+    /// Addresses that receive reports (the `rua=`/`ruf=` targets). Mail to
+    /// them is parsed and stored for the admin portal instead of being
+    /// delivered to a mailbox.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// Reports older than this are deleted.
+    #[serde(default = "default_dmarc_retention")]
+    pub retention_days: u32,
+}
+
+impl Default for DmarcReportsConfig {
+    fn default() -> Self {
+        Self {
+            addresses: vec![],
+            retention_days: default_dmarc_retention(),
+        }
+    }
+}
+
+fn default_dmarc_retention() -> u32 {
+    180
 }
 
 /// Masked email addresses (see `crate::masked`).
@@ -357,6 +387,9 @@ impl Config {
         if let Some(d) = &mut self.masked.domain {
             *d = d.trim().trim_start_matches('@').to_lowercase();
         }
+        for a in &mut self.dmarc_reports.addresses {
+            *a = crate::util::normalize_address(a);
+        }
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -370,6 +403,11 @@ impl Config {
             && !self.is_local_domain(d)
         {
             bail!("masked.domain {d} is not one of the configured domains");
+        }
+        for a in &self.dmarc_reports.addresses {
+            if !crate::util::domain_of(a).is_some_and(|d| self.is_local_domain(d)) {
+                bail!("dmarc_reports address {a} is not on one of the configured domains");
+            }
         }
         if self.tls.is_some() && self.acme.is_some() {
             bail!("use either [tls] (certificate files) or [acme] (automatic), not both");
@@ -447,6 +485,20 @@ impl Config {
             .domain
             .as_deref()
             .unwrap_or_else(|| self.domains.first().map(String::as_str).unwrap_or(""))
+    }
+
+    /// Whether mail to `addr` is a DMARC report to parse.
+    pub fn is_dmarc_report_address(&self, addr: &str) -> bool {
+        let a = crate::util::normalize_address(addr);
+        self.dmarc_reports.addresses.contains(&a)
+    }
+
+    /// One of our domains, or a subdomain of one.
+    pub fn is_own_domain(&self, domain: &str) -> bool {
+        let d = domain.trim().trim_end_matches('.').to_lowercase();
+        self.domains
+            .iter()
+            .any(|o| d == *o || d.strip_suffix(o.as_str()).is_some_and(|p| p.ends_with('.')))
     }
 
     pub fn is_local_domain(&self, domain: &str) -> bool {

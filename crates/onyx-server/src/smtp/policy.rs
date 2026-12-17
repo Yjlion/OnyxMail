@@ -65,6 +65,16 @@ pub async fn check(
     decide(mode, verdict, trusted, spam)
 }
 
+/// [`decide`] for a DMARC report address: nobody's whitelist applies, and
+/// spoofed reports would only mislead the admin, so they are held to the
+/// same rule as everyone else.
+pub fn check_report(st: &AppState, verdict: Option<&str>) -> Decision {
+    match decide(st.cfg.smtp.dmarc_fail, verdict, false, false) {
+        Decision::Deliver { spam: true } => Decision::Reject,
+        d => d,
+    }
+}
+
 /// The first address of the `From:` header.
 pub fn header_from(raw: &[u8]) -> Option<String> {
     let msg = mail_parser::MessageParser::new().parse_headers(raw)?;

@@ -1,4 +1,5 @@
-//! Admin portal (`#/admin`): server status, users, outbound queue, DNS.
+//! Admin portal (`#/admin`): server status, users, outbound queue, DNS,
+//! DMARC reports.
 //! Only shown to administrators; the server enforces it as well.
 
 use leptos::prelude::*;
@@ -15,6 +16,7 @@ enum Tab {
     Users,
     Queue,
     Dns,
+    Dmarc,
 }
 
 fn copy(text: &str) {
@@ -56,12 +58,14 @@ pub fn AdminPage() -> impl IntoView {
                     {tab_btn(Tab::Users, t("admin.tab.users"))}
                     {tab_btn(Tab::Queue, t("admin.tab.queue"))}
                     {tab_btn(Tab::Dns, t("admin.tab.dns"))}
+                    {tab_btn(Tab::Dmarc, t("admin.tab.dmarc"))}
                 </nav>
                 {move || match tab.get() {
                     Tab::Overview => view! { <Overview /> }.into_any(),
                     Tab::Users => view! { <Users /> }.into_any(),
                     Tab::Queue => view! { <Queue /> }.into_any(),
                     Tab::Dns => view! { <Dns /> }.into_any(),
+                    Tab::Dmarc => view! { <crate::dmarc::DmarcTab /> }.into_any(),
                 }}
             </Show>
         </section>

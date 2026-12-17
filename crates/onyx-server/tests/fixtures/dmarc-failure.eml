@@ -1,0 +1,38 @@
+From: dmarc-ruf@reporter.example
+To: dmarc@onyx.test
+Subject: DMARC failure report for onyx.test
+Date: Wed, 16 Dec 2026 10:05:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=feedback-report; boundary="ruf-boundary"
+
+--ruf-boundary
+Content-Type: text/plain; charset=us-ascii
+
+This is an authentication failure report for an email message received
+from IP 203.0.113.66 on Wed, 16 Dec 2026 10:00:00 +0000.
+
+--ruf-boundary
+Content-Type: message/feedback-report
+
+Feedback-Type: auth-failure
+User-Agent: ReporterMTA/2.1
+Version: 1
+Original-Mail-From: <bounce@spoofer.example>
+Original-Rcpt-To: <victim@reporter.example>
+Arrival-Date: Wed, 16 Dec 2026 10:00:00 +0000
+Source-IP: 203.0.113.66
+Reported-Domain: onyx.test
+Auth-Failure: dmarc
+Authentication-Results: reporter.example; dmarc=fail (p=quarantine) header.from=onyx.test; spf=softfail smtp.mailfrom=spoofer.example; dkim=none
+
+--ruf-boundary
+Content-Type: text/rfc822-headers
+
+Received: from spoofer.example ([203.0.113.66]) by mx.reporter.example
+From: CEO <ceo@onyx.test>
+To: victim@reporter.example
+Subject: Urgent wire transfer
+Message-ID: <spoof-1@spoofer.example>
+Date: Wed, 16 Dec 2026 09:59:58 +0000
+
+--ruf-boundary--

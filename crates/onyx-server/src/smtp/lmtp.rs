@@ -85,6 +85,9 @@ impl Handler for LmtpHandler {
         if !local {
             return Err(Reply::new(550, "5.1.2 Not a local domain"));
         }
+        if self.mx.st.cfg.is_dmarc_report_address(rcpt) {
+            return Ok(());
+        }
         match self.mx.resolve_rcpt(rcpt).await {
             Some(_) => Ok(()),
             None => Err(Reply::new(550, "5.1.1 No such user here")),
@@ -119,7 +122,21 @@ impl Handler for LmtpHandler {
         // Several addresses (aliases) may map to one user: deliver once, answer each.
         let mut done: HashMap<i64, Reply> = HashMap::new();
         let mut replies = Vec::with_capacity(env.rcpt_to.len());
+        let mut report: Option<Reply> = None;
         for rcpt in &env.rcpt_to {
+            if st.cfg.is_dmarc_report_address(rcpt) {
+                if report.is_none() {
+                    report = Some(match policy::check_report(st, short.as_deref()) {
+                        Decision::Deliver { .. } => {
+                            crate::dmarc_reports::receive(&st.db, &st.cfg, &data).await;
+                            Reply::new(250, format!("2.0.0 <{rcpt}> report received"))
+                        }
+                        d => policy::refusal(d, from.as_deref()),
+                    });
+                }
+                replies.extend(report.clone());
+                continue;
+            }
             let Some(user) = self.mx.resolve_rcpt(rcpt).await else {
                 replies.push(Reply::new(550, "5.1.1 No such user here"));
                 continue;

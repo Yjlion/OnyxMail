@@ -36,6 +36,12 @@ dmarc_fail = "reject"
 # dnsbl = ["zen.spamhaus.org"]
 # require_tls_outbound = false
 
+# Receive DMARC reports about your domains and show them in the admin portal.
+# Publish the address in your DMARC record (rua=/ruf=, see `onyx-server dns`).
+# [dmarc_reports]
+# addresses = ["dmarc@example.com"]
+# retention_days = 180
+
 # Accept mail handed over by a local MTA (Postfix, Exim...) over LMTP.
 # [lmtp]
 # listen = "127.0.0.1:24"

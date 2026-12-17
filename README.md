@@ -19,6 +19,7 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 - **Admin portal**: users and signup links, the outbound queue, TLS status, and DNS records with copy buttons.
 - **Built-in Let's Encrypt**: certificates are obtained and renewed automatically and applied without a restart.
 - **A real MTA**: SPF/DKIM/DMARC verification, DKIM signing, direct MX delivery or a relay, a retry queue, bounces, DNSBL, rate limits.
+- **Strict sender checks**: only mail that passes DMARC is accepted, unless the recipient trusts the sender (a contact or an always-accepted address or domain). DMARC aggregate and failure reports about your domains are received and shown in the admin portal.
 - **LMTP listener** for running behind Postfix, Exim or rspamd.
 - **One binary, one directory.** SQLite, no other services. It idles at a few tens of MB of RAM on x86-64, ARM64 and ARMv7. It is packaged as `.deb`, static binaries and a Docker image.
 

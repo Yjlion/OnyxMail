@@ -392,6 +392,10 @@ pub async fn run(st: State) -> anyhow::Result<()> {
                 Ok(_) => {}
                 Err(e) => tracing::warn!("sweeping masked addresses: {e}"),
             }
+            let days = st2.cfg.dmarc_reports.retention_days;
+            if let Err(e) = crate::dmarc_reports::prune(&st2.db, days).await {
+                tracing::warn!("pruning DMARC reports: {e}");
+            }
         }
     });
     let st2 = st.clone();

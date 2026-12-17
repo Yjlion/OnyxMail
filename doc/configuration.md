@@ -94,6 +94,20 @@ Without this section mail is delivered directly to each recipient's MX host over
 | `selector` | `"onyx"` | Selector of the RSA key. The Ed25519 key uses `<selector>-ed`. |
 | `enabled` | `true` | Sign outgoing mail. Keys are created in `data_dir/dkim` on first start. |
 
+## `[dmarc_reports]`: receive DMARC reports
+
+Mail providers that receive mail claiming to be from your domains send DMARC reports about it, if your DMARC record asks for them: daily aggregate reports (`rua=`, counts per sending server) and failure reports (`ruf=`, one message each). OnyxMail can receive them and show them in the admin portal's **DMARC** tab.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `addresses` | `[]` | Addresses that receive reports, e.g. `["dmarc@example.com"]`. They must be on one of your `domains`. Mail to them is parsed and stored, not delivered to a mailbox, and does not need a user. |
+| `retention_days` | `180` | Reports older than this are deleted. |
+
+- With addresses set, `onyx-server dns` (and the DNS tab) suggests a DMARC record with `rua=mailto:…; ruf=mailto:…; fo=1`. For a domain whose report address is on another of your domains, it also lists the `<domain>._report._dmarc.<other>` authorisation record (RFC 7489 §7.1).
+- Aggregate reports are read as XML, gzip or zip attachments (or a whole gzip'ed body, as Microsoft sends them); failure reports as RFC 6591 `message/feedback-report`. Only the headers of a failing message are kept, never its body. Reports about domains that are not yours are dropped, and a report sent twice is stored once.
+- Report mail must pass DMARC itself, like any other mail under `dmarc_fail = "reject"` or `"spam"`. A report that does not is refused, since there is no Spam folder to put it in.
+- Reports are stored **unencrypted**: they are about your domains, not your users' mail (see [Security](security.md)). Each node of a [replicated](replication.md) pair keeps the reports it received.
+
 ## `[limits]`
 
 | Key | Default | Meaning |

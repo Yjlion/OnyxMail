@@ -58,6 +58,10 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/admin/queue` | Outbound queue. |
 | POST | `/admin/queue/retry` | Retry everything now. |
 | DELETE | `/admin/queue/{id}` | Drop a queued message. |
+| GET | `/admin/dmarc/summary?domain=&days=` | DMARC report totals per domain and per day, and the most failing sources (default 30 days). |
+| GET | `/admin/dmarc/reports?domain=&before=&limit=` | Aggregate reports, newest first; `before` is an id to page from. |
+| GET | `/admin/dmarc/reports/{id}` | One aggregate report with its rows. |
+| GET | `/admin/dmarc/failures?domain=&before=&limit=` | Failure reports, newest first. |
 
 ## Outside `/api/v1`
 

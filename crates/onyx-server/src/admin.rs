@@ -40,12 +40,21 @@ pub fn dns_records(cfg: &Config) -> anyhow::Result<Vec<DnsRecord>> {
             "v=spf1 mx -all"
         };
         out.push(rec(d, "TXT", spf.into(), None));
-        out.push(rec(
-            &format!("_dmarc.{d}"),
-            "TXT",
-            "v=DMARC1; p=quarantine; adkim=s; aspf=s".into(),
-            None,
-        ));
+        out.push(rec(&format!("_dmarc.{d}"), "TXT", dmarc_record(cfg), None));
+        // RFC 7489 §7.1: a report address on another domain must agree to
+        // receive this domain's reports.
+        for a in &cfg.dmarc_reports.addresses {
+            if let Some(target) = crate::util::domain_of(a)
+                && target != d
+            {
+                out.push(rec(
+                    &format!("{d}._report._dmarc.{target}"),
+                    "TXT",
+                    "v=DMARC1".into(),
+                    Some("lets the DMARC report address receive this domain's reports"),
+                ));
+            }
+        }
         if let Some(k) = &keys {
             for (name, value) in k.dns_records(d)? {
                 out.push(rec(&name, "TXT", value, Some("DKIM public key")));
@@ -59,6 +68,17 @@ pub fn dns_records(cfg: &Config) -> anyhow::Result<Vec<DnsRecord>> {
         ));
     }
     Ok(out)
+}
+
+fn dmarc_record(cfg: &Config) -> String {
+    let mut v = "v=DMARC1; p=quarantine; adkim=s; aspf=s".to_string();
+    let to = |a: &String| format!("mailto:{a}");
+    let list: Vec<String> = cfg.dmarc_reports.addresses.iter().map(to).collect();
+    if !list.is_empty() {
+        let list = list.join(",");
+        v.push_str(&format!("; rua={list}; ruf={list}; fo=1"));
+    }
+    v
 }
 
 pub fn signup_url(cfg: &Config, token: &str) -> String {

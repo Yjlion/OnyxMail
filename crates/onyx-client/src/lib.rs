@@ -360,6 +360,24 @@ pub struct MaskedEntry {
 }
 
 /// Percent-encode for a URL path segment or query value.
+/// `?domain=..&days=..` for the `/admin/dmarc/*` endpoints.
+fn dmarc_query(q: &DmarcQuery) -> String {
+    let mut parts = Vec::new();
+    if let Some(d) = &q.domain {
+        parts.push(format!("domain={}", url_escape(d)));
+    }
+    for (k, v) in [("days", q.days), ("before", q.before), ("limit", q.limit)] {
+        if let Some(v) = v {
+            parts.push(format!("{k}={v}"));
+        }
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", parts.join("&"))
+    }
+}
+
 fn url_escape(s: &str) -> String {
     s.bytes()
         .map(|b| {
@@ -857,6 +875,28 @@ impl Session {
 
     pub async fn admin_queue_delete(&self, id: i64) -> Result<()> {
         self.delete_path(&format!("/admin/queue/{id}")).await
+    }
+
+    pub async fn admin_dmarc_summary(&self, q: &DmarcQuery) -> Result<DmarcSummary> {
+        self.client
+            .get(&format!("/admin/dmarc/summary{}", dmarc_query(q)))
+            .await
+    }
+
+    pub async fn admin_dmarc_reports(&self, q: &DmarcQuery) -> Result<Vec<DmarcReportInfo>> {
+        self.client
+            .get(&format!("/admin/dmarc/reports{}", dmarc_query(q)))
+            .await
+    }
+
+    pub async fn admin_dmarc_report(&self, id: i64) -> Result<DmarcReportDetail> {
+        self.client.get(&format!("/admin/dmarc/reports/{id}")).await
+    }
+
+    pub async fn admin_dmarc_failures(&self, q: &DmarcQuery) -> Result<Vec<DmarcFailure>> {
+        self.client
+            .get(&format!("/admin/dmarc/failures{}", dmarc_query(q)))
+            .await
     }
 
     pub async fn change_password(&mut self, current: &str, new: &str) -> Result<()> {

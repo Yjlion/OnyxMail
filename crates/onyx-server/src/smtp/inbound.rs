@@ -156,6 +156,9 @@ impl Handler for MxHandler {
         if !self.st.cfg.is_local_domain(domain) {
             return Err(Reply::new(554, "5.7.1 Relay access denied"));
         }
+        if self.st.cfg.is_dmarc_report_address(rcpt) {
+            return Ok(());
+        }
         match self.resolve_rcpt(rcpt).await {
             Some(_) => Ok(()),
             None => Err(Reply::new(550, "5.1.1 No such user here")),
@@ -196,7 +199,15 @@ impl Handler for MxHandler {
         let from = policy::header_from(&data);
         let mut seen = std::collections::HashSet::new();
         let mut plan = Vec::with_capacity(env.rcpt_to.len());
+        let mut report = false;
         for rcpt in &env.rcpt_to {
+            if st.cfg.is_dmarc_report_address(rcpt) {
+                match policy::check_report(st, short.as_deref()) {
+                    Decision::Deliver { .. } => report = true,
+                    d => return Err(policy::refusal(d, from.as_deref())),
+                }
+                continue;
+            }
             let Some(user) = self.resolve_rcpt(rcpt).await else {
                 continue;
             };
@@ -216,6 +227,9 @@ impl Handler for MxHandler {
                     return Err(policy::refusal(d, from.as_deref()));
                 }
             }
+        }
+        if report {
+            crate::dmarc_reports::receive(&st.db, &st.cfg, &data).await;
         }
         for (rcpt, user, spam) in plan {
             if let Err(e) =

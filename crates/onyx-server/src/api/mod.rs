@@ -88,6 +88,10 @@ pub fn router(st: State) -> Router {
         .route("/admin/queue", get(admin::queue))
         .route("/admin/queue/retry", post(admin::queue_retry))
         .route("/admin/queue/{id}", delete(admin::queue_delete))
+        .route("/admin/dmarc/summary", get(admin::dmarc_summary))
+        .route("/admin/dmarc/reports", get(admin::dmarc_reports))
+        .route("/admin/dmarc/reports/{id}", get(admin::dmarc_report))
+        .route("/admin/dmarc/failures", get(admin::dmarc_failures))
         .layer(DefaultBodyLimit::max(limit));
     Router::new()
         .nest(onyx_proto::API_PREFIX, api)
