@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "原始结果",
   "dmarc.col.received": "接收时间",
-  "dmarc.col.failure": "失败的检查"
+  "dmarc.col.failure": "失败的检查",
+  "search.placeholder": "搜索所有邮件",
+  "search.tips": "from:、to:、subject:、in:文件夹、has:attachment、before:2026-12-01、after:…、\"精确短语\"、-排除",
+  "search.results": "所有文件夹中有 {n} 个结果",
+  "search.incomplete": "仍在建立索引，结果可能不完整。",
+  "search.no_results": "没有匹配的邮件。",
+  "search.more": "仅显示最新的 {n} 封。缩小搜索范围可查看其他邮件。",
+  "search.title": "邮件内容搜索",
+  "search.hint": "在所有文件夹中搜索邮件正文，而不仅是发件人和主题。服务器无法读取你的邮件，因此由此浏览器用解密后的邮件建立索引，用只有你能解开的密钥加密，并保存在此设备上。每台设备各自建立索引。",
+  "search.enable": "启用内容搜索",
+  "search.indexing": "正在建立索引：{done} / {total} 封邮件",
+  "search.paused": "已暂停：已索引 {done} / {total} 封邮件",
+  "search.ready": "此设备上已索引 {n} 封邮件。",
+  "search.pause": "暂停",
+  "search.resume": "继续",
+  "search.retry": "重试",
+  "search.delete": "删除索引",
+  "search.delete_confirm": "删除此设备上的搜索索引？内容搜索将保持关闭，直到你再次启用。"
 }

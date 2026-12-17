@@ -3514,6 +3514,7 @@ version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
+ "flate2",
  "gloo-timers",
  "js-sys",
  "leptos",
@@ -3522,6 +3523,7 @@ dependencies = [
  "onyx-crypto",
  "onyx-proto",
  "qrcode",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",

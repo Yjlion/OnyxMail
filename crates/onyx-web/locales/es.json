@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Resultados sin procesar",
   "dmarc.col.received": "Recibido",
-  "dmarc.col.failure": "Comprobación fallida"
+  "dmarc.col.failure": "Comprobación fallida",
+  "search.placeholder": "Buscar en todo el correo",
+  "search.tips": "from:, to:, subject:, in:carpeta, has:attachment, before:2026-12-01, after:…, \"frase exacta\", -excluir",
+  "search.results": "{n} resultados en todas las carpetas",
+  "search.incomplete": "Aún indexando; los resultados pueden estar incompletos.",
+  "search.no_results": "Ningún mensaje coincide.",
+  "search.more": "Se muestran los {n} más recientes. Afina la búsqueda para ver otros.",
+  "search.title": "Búsqueda en el contenido de los mensajes",
+  "search.hint": "Busca en el texto de tus mensajes de todas las carpetas, no solo remitentes y asuntos. El servidor no puede leer tu correo, así que este navegador crea el índice a partir de tus mensajes descifrados, lo cifra con una clave que solo tú puedes abrir y lo guarda en este dispositivo. Cada dispositivo crea el suyo.",
+  "search.enable": "Activar búsqueda en el contenido",
+  "search.indexing": "Indexando: {done} de {total} mensajes",
+  "search.paused": "En pausa: {done} de {total} mensajes indexados",
+  "search.ready": "{n} mensajes indexados en este dispositivo.",
+  "search.pause": "Pausar",
+  "search.resume": "Reanudar",
+  "search.retry": "Reintentar",
+  "search.delete": "Eliminar índice",
+  "search.delete_confirm": "¿Eliminar el índice de búsqueda de este dispositivo? La búsqueda en el contenido seguirá desactivada hasta que la vuelvas a activar."
 }

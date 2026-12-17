@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Surowe wyniki",
   "dmarc.col.received": "Odebrano",
-  "dmarc.col.failure": "Nieudane sprawdzenie"
+  "dmarc.col.failure": "Nieudane sprawdzenie",
+  "search.placeholder": "Szukaj w całej poczcie",
+  "search.tips": "from:, to:, subject:, in:folder, has:attachment, before:2026-12-01, after:…, \"dokładna fraza\", -wyklucz",
+  "search.results": "Wyniki we wszystkich folderach: {n}",
+  "search.incomplete": "Indeksowanie trwa; wyniki mogą być niepełne.",
+  "search.no_results": "Brak pasujących wiadomości.",
+  "search.more": "Pokazano {n} najnowszych. Zawęź wyszukiwanie, aby zobaczyć inne.",
+  "search.title": "Wyszukiwanie w treści wiadomości",
+  "search.hint": "Przeszukuj treść wiadomości we wszystkich folderach, nie tylko nadawców i tematy. Serwer nie może czytać twojej poczty, więc ta przeglądarka buduje indeks z odszyfrowanych wiadomości, szyfruje go kluczem, który tylko ty możesz otworzyć, i przechowuje na tym urządzeniu. Każde urządzenie buduje własny.",
+  "search.enable": "Włącz wyszukiwanie w treści",
+  "search.indexing": "Indeksowanie: {done} z {total} wiadomości",
+  "search.paused": "Wstrzymano: zindeksowano {done} z {total} wiadomości",
+  "search.ready": "Zindeksowane wiadomości na tym urządzeniu: {n}.",
+  "search.pause": "Wstrzymaj",
+  "search.resume": "Wznów",
+  "search.retry": "Spróbuj ponownie",
+  "search.delete": "Usuń indeks",
+  "search.delete_confirm": "Usunąć indeks wyszukiwania na tym urządzeniu? Wyszukiwanie w treści pozostanie wyłączone, dopóki go nie włączysz."
 }

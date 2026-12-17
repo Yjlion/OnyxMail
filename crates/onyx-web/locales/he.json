@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "תוצאות גולמיות",
   "dmarc.col.received": "התקבל",
-  "dmarc.col.failure": "בדיקה שנכשלה"
+  "dmarc.col.failure": "בדיקה שנכשלה",
+  "search.placeholder": "חיפוש בכל הדואר",
+  "search.tips": "from:, to:, subject:, in:תיקייה, has:attachment, before:2026-12-01, after:…, \"ביטוי מדויק\", -החרגה",
+  "search.results": "{n} תוצאות בכל התיקיות",
+  "search.incomplete": "האינדקס עדיין נבנה; התוצאות עשויות להיות חלקיות.",
+  "search.no_results": "אין הודעות תואמות.",
+  "search.more": "מוצגות {n} האחרונות. צמצם את החיפוש כדי לראות אחרות.",
+  "search.title": "חיפוש בתוכן ההודעות",
+  "search.hint": "חפש בטקסט של ההודעות בכל התיקיות, לא רק לפי שולח ונושא. השרת לא יכול לקרוא את הדואר שלך, לכן הדפדפן הזה בונה את האינדקס מההודעות המפוענחות, מצפין אותו במפתח שרק אתה יכול לפתוח ושומר אותו במכשיר הזה. כל מכשיר בונה אינדקס משלו.",
+  "search.enable": "הפעל חיפוש בתוכן",
+  "search.indexing": "בונה אינדקס: {done} מתוך {total} הודעות",
+  "search.paused": "מושהה: {done} מתוך {total} הודעות באינדקס",
+  "search.ready": "{n} הודעות באינדקס במכשיר הזה.",
+  "search.pause": "השהה",
+  "search.resume": "המשך",
+  "search.retry": "נסה שוב",
+  "search.delete": "מחק אינדקס",
+  "search.delete_confirm": "למחוק את אינדקס החיפוש במכשיר הזה? החיפוש בתוכן יישאר כבוי עד שתפעיל אותו שוב."
 }

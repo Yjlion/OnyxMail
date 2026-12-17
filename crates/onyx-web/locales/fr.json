@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Résultats bruts",
   "dmarc.col.received": "Reçu",
-  "dmarc.col.failure": "Vérification échouée"
+  "dmarc.col.failure": "Vérification échouée",
+  "search.placeholder": "Rechercher dans tous les messages",
+  "search.tips": "from:, to:, subject:, in:dossier, has:attachment, before:2026-12-01, after:…, \"phrase exacte\", -exclure",
+  "search.results": "{n} résultats dans tous les dossiers",
+  "search.incomplete": "Indexation en cours ; les résultats peuvent être incomplets.",
+  "search.no_results": "Aucun message ne correspond.",
+  "search.more": "Affichage des {n} plus récents. Affinez la recherche pour voir les autres.",
+  "search.title": "Recherche dans le contenu des messages",
+  "search.hint": "Recherchez dans le texte de vos messages, dans tous les dossiers, pas seulement les expéditeurs et les objets. Le serveur ne peut pas lire votre courrier : ce navigateur construit donc l’index à partir de vos messages déchiffrés, le chiffre avec une clé que vous seul pouvez ouvrir et le garde sur cet appareil. Chaque appareil construit le sien.",
+  "search.enable": "Activer la recherche dans le contenu",
+  "search.indexing": "Indexation : {done} sur {total} messages",
+  "search.paused": "En pause : {done} sur {total} messages indexés",
+  "search.ready": "{n} messages indexés sur cet appareil.",
+  "search.pause": "Mettre en pause",
+  "search.resume": "Reprendre",
+  "search.retry": "Réessayer",
+  "search.delete": "Supprimer l’index",
+  "search.delete_confirm": "Supprimer l’index de recherche sur cet appareil ? La recherche dans le contenu reste désactivée jusqu’à ce que vous la réactiviez."
 }

@@ -116,6 +116,10 @@ pub struct Ctx {
     pub allow_list: RwSignal<Vec<String>>,
     /// Masked email addresses, labels decrypted.
     pub masked: RwSignal<Vec<onyx_client::MaskedEntry>>,
+    /// Content search index on this device.
+    pub search_state: RwSignal<crate::search::IndexState>,
+    /// Bumped whenever the search index changes.
+    pub search_rev: RwSignal<u64>,
 }
 
 impl Ctx {
@@ -139,6 +143,8 @@ impl Ctx {
             contacts: RwSignal::new(Vec::new()),
             allow_list: RwSignal::new(Vec::new()),
             masked: RwSignal::new(Vec::new()),
+            search_state: RwSignal::new(crate::search::IndexState::Off),
+            search_rev: RwSignal::new(0),
         }
     }
 
@@ -224,6 +230,7 @@ impl Ctx {
         self.reload_mailboxes();
         crate::contacts::reload(*self);
         crate::masked::reload(*self);
+        crate::search::start(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -236,6 +243,7 @@ impl Ctx {
                 es.close();
             }
         });
+        crate::search::stop(*self);
         SESSION.with(|cell| *cell.borrow_mut() = None);
         self.account.set(None);
         self.mailboxes.set(Vec::new());
@@ -342,6 +350,7 @@ impl Ctx {
                 return;
             }
             ctx.reload_mailboxes();
+            crate::search::sync_soon(ctx);
             if matches!(ctx.route.get_untracked(), Route::Contacts) {
                 crate::contacts::reload(ctx);
             } else if let Some(mb) = ctx.mailbox_id_untracked() {

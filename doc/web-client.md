@@ -33,6 +33,26 @@ Users with two-factor authentication then enter the 6-digit code from their auth
 
 ![HTML mail with remote images blocked](../screenshot/reader-html.png)
 
+## Searching
+
+The search box above the message list filters the loaded messages by sender, subject and preview.
+
+For more, turn on **Message content search** in Settings. As in Proton Mail, the server cannot read your mail, so it cannot search it: this browser builds the index instead. It decrypts each message once, keeps the subject, people, body text (up to 32 KiB) and attachment names, and stores them in IndexedDB, each record encrypted with XChaCha20-Poly1305 under an index key that is itself encrypted to your OpenPGP key. Mailbox and date are stored next to each record unencrypted, as the server knows them too. Building shows its progress, can be paused and picks up where it stopped. After that, new, moved and deleted messages are applied as they happen. Each device builds its own index; *Delete index* removes it, and signing out forgets the decrypted copy in memory.
+
+With the index on, the search box covers **all folders** and shows the folder of each result and the matching words in context. Opening a result keeps the search. It understands:
+
+| Query | Finds |
+|---|---|
+| `invoice acme` | messages containing both words anywhere |
+| `"exact phrase"` | the words in this order |
+| `-newsletter` | messages without the word |
+| `from:dana`, `to:team`, `subject:report` | the word in that field (`to:` includes Cc); quote values with spaces: `from:"Dana Lee"` |
+| `in:inbox`, `in:archive`, `in:"Project X"` | one folder, by name or role |
+| `has:attachment` | messages with attachments |
+| `after:2026-11-01`, `before:2026-12-01` | received on or after / before a date (UTC) |
+
+Matching ignores case and accents: `creme` finds *crème*.
+
 ## Writing
 
 ![Composer with end-to-end recipient](../screenshot/compose-e2e.png)

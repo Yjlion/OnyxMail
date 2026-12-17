@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Raw results",
   "dmarc.col.received": "Received",
-  "dmarc.col.failure": "Failed check"
+  "dmarc.col.failure": "Failed check",
+  "search.placeholder": "Search all mail",
+  "search.tips": "from:, to:, subject:, in:folder, has:attachment, before:2026-12-01, after:…, \"exact phrase\", -exclude",
+  "search.results": "Results in all folders: {n}",
+  "search.incomplete": "Still indexing; results may be incomplete.",
+  "search.no_results": "No messages match.",
+  "search.more": "Showing the newest {n}. Narrow the search to see others.",
+  "search.title": "Message content search",
+  "search.hint": "Search the text of your messages in all folders, not just senders and subjects. The server cannot read your mail, so this browser builds the index from your decrypted messages, encrypts it with a key only you can unlock, and keeps it on this device. Each device builds its own.",
+  "search.enable": "Enable content search",
+  "search.indexing": "Indexing: {done} of {total} messages",
+  "search.paused": "Paused: {done} of {total} messages indexed",
+  "search.ready": "{n} messages indexed on this device.",
+  "search.pause": "Pause",
+  "search.resume": "Resume",
+  "search.retry": "Try again",
+  "search.delete": "Delete index",
+  "search.delete_confirm": "Delete the search index on this device? Content search stays off until you enable it again."
 }

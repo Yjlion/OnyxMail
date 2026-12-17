@@ -238,6 +238,12 @@ label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-
 .date { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .subject, .snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .snippet { color: var(--muted); font-size: 13px; }
+.search-head { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; padding: 8px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.row.hit .row-main { padding-inline-start: 4px; }
+.row.hit .chip { padding: 1px 8px; font-size: 11px; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.snippet mark { background: var(--warn-bg); color: var(--text); border-radius: 3px; padding: 0 1px; }
+.progress { height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
 .star { background: none; border: none; color: var(--muted); padding: 0 4px; font-size: 15px; align-self: flex-start; }
 .star.on { color: #e6a700; }
 .placeholder { color: var(--muted); padding: 24px; text-align: center; }
@@ -702,3 +708,4 @@ label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .pill.masked-disabled { background: var(--warn-bg); color: var(--warn); }
 .pill.masked-deleted { background: var(--bad-bg); color: var(--danger); }
 .composer .field select.from-select { border: none; background: transparent; padding: 7px 0; width: auto; max-width: 100%; }
+.error-text { color: var(--danger); }

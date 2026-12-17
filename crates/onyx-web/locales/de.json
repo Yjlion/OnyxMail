@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Rohergebnisse",
   "dmarc.col.received": "Empfangen",
-  "dmarc.col.failure": "Fehlgeschlagene Prüfung"
+  "dmarc.col.failure": "Fehlgeschlagene Prüfung",
+  "search.placeholder": "Alle E-Mails durchsuchen",
+  "search.tips": "from:, to:, subject:, in:Ordner, has:attachment, before:2026-12-01, after:…, \"genauer Satz\", -ausschließen",
+  "search.results": "{n} Treffer in allen Ordnern",
+  "search.incomplete": "Indexierung läuft noch; Ergebnisse können unvollständig sein.",
+  "search.no_results": "Keine passenden Nachrichten.",
+  "search.more": "Die neuesten {n} werden angezeigt. Grenze die Suche ein, um weitere zu sehen.",
+  "search.title": "Suche im Nachrichteninhalt",
+  "search.hint": "Durchsuche den Text deiner Nachrichten in allen Ordnern, nicht nur Absender und Betreff. Der Server kann deine E-Mails nicht lesen, deshalb baut dieser Browser den Index aus deinen entschlüsselten Nachrichten, verschlüsselt ihn mit einem Schlüssel, den nur du öffnen kannst, und speichert ihn auf diesem Gerät. Jedes Gerät baut seinen eigenen.",
+  "search.enable": "Inhaltssuche aktivieren",
+  "search.indexing": "Indexierung: {done} von {total} Nachrichten",
+  "search.paused": "Pausiert: {done} von {total} Nachrichten indexiert",
+  "search.ready": "{n} Nachrichten auf diesem Gerät indexiert.",
+  "search.pause": "Pausieren",
+  "search.resume": "Fortsetzen",
+  "search.retry": "Erneut versuchen",
+  "search.delete": "Index löschen",
+  "search.delete_confirm": "Den Suchindex auf diesem Gerät löschen? Die Inhaltssuche bleibt aus, bis du sie wieder aktivierst."
 }

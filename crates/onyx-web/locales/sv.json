@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Råa resultat",
   "dmarc.col.received": "Mottaget",
-  "dmarc.col.failure": "Misslyckad kontroll"
+  "dmarc.col.failure": "Misslyckad kontroll",
+  "search.placeholder": "Sök i all e-post",
+  "search.tips": "from:, to:, subject:, in:mapp, has:attachment, before:2026-12-01, after:…, \"exakt fras\", -uteslut",
+  "search.results": "{n} träffar i alla mappar",
+  "search.incomplete": "Indexerar fortfarande; resultaten kan vara ofullständiga.",
+  "search.no_results": "Inga meddelanden matchar.",
+  "search.more": "Visar de {n} senaste. Förfina sökningen för att se andra.",
+  "search.title": "Sökning i meddelandeinnehåll",
+  "search.hint": "Sök i texten i dina meddelanden i alla mappar, inte bara avsändare och ämnen. Servern kan inte läsa din e-post, så den här webbläsaren bygger indexet av dina dekrypterade meddelanden, krypterar det med en nyckel som bara du kan låsa upp och sparar det på den här enheten. Varje enhet bygger sitt eget.",
+  "search.enable": "Aktivera innehållssökning",
+  "search.indexing": "Indexerar: {done} av {total} meddelanden",
+  "search.paused": "Pausad: {done} av {total} meddelanden indexerade",
+  "search.ready": "{n} meddelanden indexerade på den här enheten.",
+  "search.pause": "Pausa",
+  "search.resume": "Återuppta",
+  "search.retry": "Försök igen",
+  "search.delete": "Radera index",
+  "search.delete_confirm": "Radera sökindexet på den här enheten? Innehållssökningen är avstängd tills du aktiverar den igen."
 }

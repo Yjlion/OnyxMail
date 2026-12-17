@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Ruwe resultaten",
   "dmarc.col.received": "Ontvangen",
-  "dmarc.col.failure": "Mislukte controle"
+  "dmarc.col.failure": "Mislukte controle",
+  "search.placeholder": "Alle mail doorzoeken",
+  "search.tips": "from:, to:, subject:, in:map, has:attachment, before:2026-12-01, after:…, \"exacte zin\", -uitsluiten",
+  "search.results": "{n} resultaten in alle mappen",
+  "search.incomplete": "Nog bezig met indexeren; resultaten kunnen onvolledig zijn.",
+  "search.no_results": "Geen berichten gevonden.",
+  "search.more": "De nieuwste {n} worden getoond. Verfijn de zoekopdracht voor andere.",
+  "search.title": "Zoeken in berichtinhoud",
+  "search.hint": "Doorzoek de tekst van je berichten in alle mappen, niet alleen afzenders en onderwerpen. De server kan je mail niet lezen, dus deze browser bouwt de index uit je ontsleutelde berichten, versleutelt hem met een sleutel die alleen jij kunt openen en bewaart hem op dit apparaat. Elk apparaat bouwt zijn eigen index.",
+  "search.enable": "Zoeken in inhoud inschakelen",
+  "search.indexing": "Indexeren: {done} van {total} berichten",
+  "search.paused": "Gepauzeerd: {done} van {total} berichten geïndexeerd",
+  "search.ready": "{n} berichten geïndexeerd op dit apparaat.",
+  "search.pause": "Pauzeren",
+  "search.resume": "Hervatten",
+  "search.retry": "Opnieuw proberen",
+  "search.delete": "Index verwijderen",
+  "search.delete_confirm": "De zoekindex op dit apparaat verwijderen? Zoeken in inhoud blijft uit tot je het weer inschakelt."
 }

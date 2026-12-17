@@ -8,6 +8,7 @@ use crate::i18n::{t, tf};
 use crate::icons::{Icon, IconButton};
 use crate::menu::anchor_of;
 use crate::reader::Reader;
+use crate::search::IndexState;
 use crate::state::{Ctx, Row, mailbox_label, sorted_mailboxes};
 use crate::util::{self, display_name, short_date};
 
@@ -16,11 +17,18 @@ pub fn MailPage() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let mailbox = Memo::new(move |_| ctx.mailbox_id());
     let selected = Memo::new(move |_| ctx.selected_msg());
+    let indexed = Memo::new(move |_| ctx.search_state.with(IndexState::usable));
+    // With the content index, a search covers all folders and stays while
+    // its results are opened.
+    let all_folders =
+        Memo::new(move |_| indexed.get() && ctx.search.with(|q| !q.trim().is_empty()));
 
     // Load the list whenever the mailbox changes.
     Effect::new(move |_| {
         if let Some(mb) = mailbox.get() {
-            ctx.search.set(String::new());
+            if !all_folders.get_untracked() {
+                ctx.search.set(String::new());
+            }
             ctx.checked.set(HashSet::new());
             ctx.load_list(mb, false);
         }
@@ -78,8 +86,9 @@ pub fn MailPage() -> impl IntoView {
                 <input
                     type="search"
                     class="search"
-                    placeholder=t("mail.search")
-                    aria-label=t("mail.search")
+                    placeholder=move || if indexed.get() { t("search.placeholder") } else { t("mail.search") }
+                    aria-label=move || if indexed.get() { t("search.placeholder") } else { t("mail.search") }
+                    title=move || if indexed.get() { t("search.tips") } else { "" }
                     prop:value=move || ctx.search.get()
                     on:input=move |ev| ctx.search.set(util::input_value(&ev))
                 />
@@ -87,6 +96,10 @@ pub fn MailPage() -> impl IntoView {
                     <button class="link small danger" on:click=empty_trash><Icon name="empty" />{t("mail.empty")}</button>
                 </Show>
             </header>
+            <Show when=move || all_folders.get()>
+                <SearchResults selected />
+            </Show>
+            <Show when=move || !all_folders.get()>
             <ListToolbar mailbox />
             <div class="rows" role="list">
                 <For
@@ -112,6 +125,7 @@ pub fn MailPage() -> impl IntoView {
                     }
                 }}
             </div>
+            </Show>
         </section>
         <main class="reader">
             {move || match selected.get() {
@@ -336,5 +350,67 @@ fn MessageRow(row: Row, selected: Memo<Option<i64>>, outgoing: Memo<bool>) -> im
                 <div class="snippet">{row.sum.snippet.clone()}</div>
             </div>
         </a>
+    }
+}
+
+/// Content search results from all folders (the encrypted local index).
+#[component]
+fn SearchResults(selected: Memo<Option<i64>>) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let results = Memo::new(move |_| {
+        ctx.search_rev.track();
+        let q = ctx.search.get();
+        let (hits, total) = crate::search::search(&ctx, &q);
+        (hits, total)
+    });
+    let building = move || matches!(ctx.search_state.get(), IndexState::Building { .. });
+    let folder = move |mb: i64| {
+        ctx.mailbox_by_id(mb)
+            .map(|m| mailbox_label(&m))
+            .unwrap_or_default()
+    };
+    view! {
+        <div class="search-head">
+            <span>{move || tf("search.results", &[("n", &results.with(|r| r.1).to_string())])}</span>
+            <Show when=building>
+                <span class="muted small">{t("search.incomplete")}</span>
+            </Show>
+        </div>
+        <div class="rows" role="list">
+            {move || {
+                let (hits, total) = results.get();
+                if total == 0 {
+                    return view! { <p class="placeholder">{t("search.no_results")}</p> }.into_any();
+                }
+                hits.iter().map(|h| {
+                    let (id, mb) = (h.id, h.mailbox);
+                    let subject = if h.subject.is_empty() { t("mail.no_subject").to_string() } else { h.subject.clone() };
+                    view! {
+                        <a href=format!("#/mail/{mb}/{id}") class="row hit" role="listitem"
+                            class:selected=move || selected.get() == Some(id)>
+                            <div class="row-main">
+                                <div class="row-top">
+                                    <span class="from">{display_name(&h.from)}</span>
+                                    {h.has_attachments.then(|| view! { <span class="clip" title=t("mail.has_attachments")><Icon name="attach" /></span> })}
+                                    <span class="chip">{folder(mb)}</span>
+                                    <span class="date">{short_date(h.date)}</span>
+                                </div>
+                                <div class="subject">{subject}</div>
+                                <div class="snippet">
+                                    {h.snippet.iter().map(|(text, hit)| if *hit {
+                                        view! { <mark>{text.clone()}</mark> }.into_any()
+                                    } else {
+                                        text.clone().into_any()
+                                    }).collect_view()}
+                                </div>
+                            </div>
+                        </a>
+                    }
+                }).collect_view().into_any()
+            }}
+            {move || (results.with(|r| r.1) > results.with(|r| r.0.len())).then(|| view! {
+                <p class="placeholder small">{tf("search.more", &[("n", &results.with(|r| r.0.len()).to_string())])}</p>
+            })}
+        </div>
     }
 }

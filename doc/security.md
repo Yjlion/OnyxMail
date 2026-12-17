@@ -47,7 +47,7 @@ Know these before you rely on OnyxMail:
 - **A malicious server operator** can capture incoming mail before encryption and can serve a modified web client that steals passwords. This is inherent to any web-based encrypted mail (ProtonMail included). The bridge is a locally installed binary and is not affected by the second attack.
 - **No password recovery.** A forgotten password means the mail is lost. Administrators can only reset the account to empty.
 - **Metadata** is visible to the server, as with any mail server: who mails whom, when, IP addresses and message sizes.
-- **Search** is client-side, over the messages the client has loaded.
+- **Search** runs in the browser. Without the content index it covers the loaded messages' senders, subjects and previews. The optional content index (Settings) is built on each device from decrypted mail and stored there encrypted; anyone who can unlock your private key can read it, as they could read your mail. Malware on the device can read it while you are signed in.
 - **Not audited.** OnyxMail is young software. The cryptography uses established libraries (rPGP, RustCrypto, rustls), but the combination has not been reviewed by a third party.
 
 ## Reporting vulnerabilities

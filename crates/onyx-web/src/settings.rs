@@ -14,6 +14,7 @@ pub fn SettingsPage() -> impl IntoView {
             <h2>{t("settings.title")}</h2>
             <AccountCard />
             <AppearanceCard />
+            <SearchCard />
             <PasswordCard />
             <TwoFactorCard />
             <AliasCard />
@@ -21,6 +22,60 @@ pub fn SettingsPage() -> impl IntoView {
             <FolderCard />
             <KeyCard />
         </section>
+    }
+}
+
+/// Message content search: the encrypted index on this device.
+#[component]
+fn SearchCard() -> impl IntoView {
+    use crate::search::{self, IndexState};
+    let ctx = expect_context::<Ctx>();
+    let delete = move |_| {
+        if crate::util::confirm(t("search.delete_confirm")) {
+            search::delete(ctx);
+        }
+    };
+    view! {
+        <div class="card">
+            <h3>{t("search.title")}</h3>
+            <p class="muted small">{t("search.hint")}</p>
+            {move || match ctx.search_state.get() {
+                IndexState::Off => view! {
+                    <div><button class="primary" on:click=move |_| search::enable(ctx)>{t("search.enable")}</button></div>
+                }.into_any(),
+                IndexState::Loading => view! { <p class="muted">{t("app.loading_short")}</p> }.into_any(),
+                IndexState::Building { done, total, paused } => {
+                    let pct = if total == 0 { 0.0 } else { f64::from(done) * 100.0 / f64::from(total) };
+                    let (n, all) = (done.to_string(), total.to_string());
+                    let label = tf(if paused { "search.paused" } else { "search.indexing" }, &[("done", &n), ("total", &all)]);
+                    view! {
+                        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax=total aria-valuenow=done aria-label=label.clone()>
+                            <span style=format!("width: {pct:.1}%")></span>
+                        </div>
+                        <p class="small">{label}</p>
+                        <div class="hrow">
+                            {if paused {
+                                view! { <button on:click=move |_| search::resume(ctx)>{t("search.resume")}</button> }.into_any()
+                            } else {
+                                view! { <button on:click=move |_| search::pause(ctx)>{t("search.pause")}</button> }.into_any()
+                            }}
+                            <button class="danger" on:click=delete>{t("search.delete")}</button>
+                        </div>
+                    }.into_any()
+                }
+                IndexState::Ready { count } => view! {
+                    <p class="small">{tf("search.ready", &[("n", &count.to_string())])}</p>
+                    <div><button class="danger" on:click=delete>{t("search.delete")}</button></div>
+                }.into_any(),
+                IndexState::Failed(e) => view! {
+                    <p class="error-text small">{e}</p>
+                    <div class="hrow">
+                        <button on:click=move |_| search::start(ctx)>{t("search.retry")}</button>
+                        <button class="danger" on:click=delete>{t("search.delete")}</button>
+                    </div>
+                }.into_any(),
+            }}
+        </div>
     }
 }
 

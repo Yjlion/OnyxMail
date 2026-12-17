@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Risultati grezzi",
   "dmarc.col.received": "Ricevuto",
-  "dmarc.col.failure": "Controllo non superato"
+  "dmarc.col.failure": "Controllo non superato",
+  "search.placeholder": "Cerca in tutta la posta",
+  "search.tips": "from:, to:, subject:, in:cartella, has:attachment, before:2026-12-01, after:…, \"frase esatta\", -escludi",
+  "search.results": "{n} risultati in tutte le cartelle",
+  "search.incomplete": "Indicizzazione in corso; i risultati potrebbero essere incompleti.",
+  "search.no_results": "Nessun messaggio corrisponde.",
+  "search.more": "Vengono mostrati i {n} più recenti. Restringi la ricerca per vedere gli altri.",
+  "search.title": "Ricerca nel contenuto dei messaggi",
+  "search.hint": "Cerca nel testo dei tuoi messaggi in tutte le cartelle, non solo mittenti e oggetti. Il server non può leggere la tua posta, quindi questo browser crea l’indice dai messaggi decifrati, lo cifra con una chiave che solo tu puoi aprire e lo conserva su questo dispositivo. Ogni dispositivo crea il proprio.",
+  "search.enable": "Attiva la ricerca nel contenuto",
+  "search.indexing": "Indicizzazione: {done} di {total} messaggi",
+  "search.paused": "In pausa: {done} di {total} messaggi indicizzati",
+  "search.ready": "{n} messaggi indicizzati su questo dispositivo.",
+  "search.pause": "Pausa",
+  "search.resume": "Riprendi",
+  "search.retry": "Riprova",
+  "search.delete": "Elimina indice",
+  "search.delete_confirm": "Eliminare l’indice di ricerca su questo dispositivo? La ricerca nel contenuto resta disattivata finché non la riattivi."
 }

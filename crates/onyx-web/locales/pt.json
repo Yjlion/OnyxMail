@@ -451,5 +451,22 @@
   "dmarc.col.spf": "SPF",
   "dmarc.col.auth": "Resultados brutos",
   "dmarc.col.received": "Recebido",
-  "dmarc.col.failure": "Verificação falhada"
+  "dmarc.col.failure": "Verificação falhada",
+  "search.placeholder": "Pesquisar em todo o e-mail",
+  "search.tips": "from:, to:, subject:, in:pasta, has:attachment, before:2026-12-01, after:…, \"frase exata\", -excluir",
+  "search.results": "{n} resultados em todas as pastas",
+  "search.incomplete": "Ainda a indexar; os resultados podem estar incompletos.",
+  "search.no_results": "Nenhuma mensagem corresponde.",
+  "search.more": "A mostrar as {n} mais recentes. Refine a pesquisa para ver outras.",
+  "search.title": "Pesquisa no conteúdo das mensagens",
+  "search.hint": "Pesquise o texto das suas mensagens em todas as pastas, não apenas remetentes e assuntos. O servidor não consegue ler o seu e-mail, por isso este navegador cria o índice a partir das mensagens desencriptadas, encripta-o com uma chave que só você pode abrir e guarda-o neste dispositivo. Cada dispositivo cria o seu.",
+  "search.enable": "Ativar pesquisa no conteúdo",
+  "search.indexing": "A indexar: {done} de {total} mensagens",
+  "search.paused": "Em pausa: {done} de {total} mensagens indexadas",
+  "search.ready": "{n} mensagens indexadas neste dispositivo.",
+  "search.pause": "Pausar",
+  "search.resume": "Retomar",
+  "search.retry": "Tentar novamente",
+  "search.delete": "Eliminar índice",
+  "search.delete_confirm": "Eliminar o índice de pesquisa deste dispositivo? A pesquisa no conteúdo fica desativada até a voltar a ativar."
 }

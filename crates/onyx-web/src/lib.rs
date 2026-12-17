@@ -9,6 +9,7 @@
 pub mod i18n;
 pub mod message;
 pub mod pure;
+pub mod search_core;
 
 #[cfg(target_arch = "wasm32")]
 mod actions;
@@ -38,6 +39,8 @@ mod modal;
 mod prefs;
 #[cfg(target_arch = "wasm32")]
 mod reader;
+#[cfg(target_arch = "wasm32")]
+mod search;
 #[cfg(target_arch = "wasm32")]
 mod settings;
 #[cfg(target_arch = "wasm32")]
