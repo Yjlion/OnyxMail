@@ -13,6 +13,8 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 - **Zero-access storage.** Incoming mail is encrypted to the recipient's key the moment it arrives. Only ciphertext reaches the disk, including subjects and senders.
 - **Web client in Rust/WebAssembly.** Your password is stretched with Argon2id in the browser, and your key is unlocked there. HTML mail is sandboxed and remote images are blocked.
 - **End-to-end encryption** between users on the server, and automatic PGP/MIME to anyone who publishes a key (WKD).
+- **Address book** with Proton-style hybrid encryption: names and addresses are signed, everything else is encrypted in the browser. vCard import/export and recipient suggestions.
+- **Masked email**: a separate address for each website, which you can turn off (mail goes to Trash) or delete (mail is refused) on its own.
 - **Desktop mail clients** (Thunderbird, Apple Mail, mutt...) through `onyx-bridge`, a local IMAP/SMTP bridge that decrypts on your machine.
 - **Admin portal**: users and signup links, the outbound queue, TLS status, and DNS records with copy buttons.
 - **Built-in Let's Encrypt**: certificates are obtained and renewed automatically and applied without a restart.

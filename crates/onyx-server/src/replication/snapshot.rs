@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageQuery {
-    /// users, mailboxes, messages, contacts or deleted.
+    /// users, mailboxes, messages, contacts, masked or deleted.
     pub kind: String,
     #[serde(default)]
     pub after: i64,
@@ -133,6 +133,23 @@ pub async fn page(st: &AppState, q: &PageQuery) -> Result<Page> {
             }
             last
         }
+        "masked" => {
+            let rows: Vec<(i64, String)> = sqlx::query_as(
+                "SELECT id, guid FROM masked_addresses WHERE id > ? ORDER BY id LIMIT ?",
+            )
+            .bind(q.after)
+            .bind(limit)
+            .fetch_all(&mut *conn)
+            .await?;
+            let last = rows.last().map(|r| r.0);
+            for (_, guid) in rows {
+                if let Some((user, row)) = crate::masked::row(&mut conn, &guid).await? {
+                    out.ops
+                        .push(Op::MaskedPut(Box::new(super::MaskedPut { user, row })));
+                }
+            }
+            last
+        }
         "deleted" => {
             let rows: Vec<(i64, String)> = sqlx::query_as(
                 "SELECT rowid, guid FROM repl_deleted WHERE rowid > ? ORDER BY rowid LIMIT ?",
@@ -185,7 +202,7 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
             None => break,
         }
     }
-    for kind in ["users", "mailboxes", "messages", "contacts"] {
+    for kind in ["users", "mailboxes", "messages", "contacts", "masked"] {
         let mut after = 0;
         loop {
             let p = peer.snapshot(kind, after).await?;
@@ -194,6 +211,7 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
                     Op::UserState(u) => seen.insert(u.guid.clone()),
                     Op::MailboxCreate { guid, .. } => seen.insert(guid.clone()),
                     Op::ContactPut(c) => seen.insert(c.row.guid.clone()),
+                    Op::MaskedPut(m) => seen.insert(m.row.guid.clone()),
                     Op::MsgInsert(m) => {
                         if !peer.ensure_blob(st, &m.blob).await? {
                             continue;
@@ -275,6 +293,15 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
     for guid in contacts {
         if !seen.contains(&guid) && !peer_deleted.contains(&guid) {
             crate::contacts::log_put(&mut tx, &guid).await?;
+            report.sent_back += 1;
+        }
+    }
+    let masked: Vec<String> = sqlx::query_scalar("SELECT guid FROM masked_addresses")
+        .fetch_all(&mut *tx)
+        .await?;
+    for guid in masked {
+        if !seen.contains(&guid) {
+            crate::masked::log_put(&mut tx, &guid).await?;
             report.sent_back += 1;
         }
     }

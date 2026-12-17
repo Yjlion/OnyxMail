@@ -68,10 +68,19 @@ pub async fn user_by_address(db: &SqlitePool, addr: &str) -> Result<Option<User>
     if let Some(u) = user_by_name(db, &addr).await? {
         return Ok(Some(u));
     }
-    let id: Option<i64> = sqlx::query_scalar("SELECT user_id FROM aliases WHERE address = ?")
+    let mut id: Option<i64> = sqlx::query_scalar("SELECT user_id FROM aliases WHERE address = ?")
         .bind(&addr)
         .fetch_optional(db)
         .await?;
+    if id.is_none() {
+        // A masked address, unless it was deleted.
+        id = sqlx::query_scalar(
+            "SELECT user_id FROM masked_addresses WHERE address = ? AND state != 'deleted'",
+        )
+        .bind(&addr)
+        .fetch_optional(db)
+        .await?;
+    }
     match id {
         Some(id) => user_by_id(db, id).await,
         None => Ok(None),

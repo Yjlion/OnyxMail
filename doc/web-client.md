@@ -62,6 +62,19 @@ The composer window can be **resized** from its top corner handle (double-click 
 - Right-click a message to **add its sender to your contacts**, or to **always accept mail** from that address or its whole domain.
 - **Always-accepted senders** (on the Contacts page) lists those addresses and domains. Mail from your contacts and from this list is accepted even when it fails the sender check (DMARC), which the server otherwise refuses or files as spam.
 
+## Masked email
+
+*Settings → Masked email* makes a separate address (like `maple.otter4821@your.domain`) for each website or service, as Fastmail does. Write down what it is for (the website and a note: both are stored encrypted) and the new address is copied to the clipboard.
+
+| State | Mail sent to it |
+|---|---|
+| **Not used yet** | Delivered. An address made from elsewhere (the API) starts here, turns *Enabled* with its first message, and is deleted if it gets none within a day. |
+| **Enabled** | Delivered to the Inbox. |
+| **Disabled** | Accepted, and filed in Trash. |
+| **Deleted** | Refused. A deleted address is never handed out again, and can be restored. |
+
+Replying to a message that came in on a masked address sends from that address, without your name, so the site never learns your real address. The composer's **From** menu also lets you choose any of your addresses.
+
 ## Settings
 
 ![Settings](../screenshot/settings.png)

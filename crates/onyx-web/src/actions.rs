@@ -176,11 +176,28 @@ pub async fn load_parsed(
 /// The draft for replying to (`reply`, `all`), forwarding (`forward`) or
 /// editing (`edit`) the message `p`.
 pub fn reply_draft(ctx: Ctx, id: i64, p: &Parsed, kind: &str) -> Draft {
-    let me: Vec<String> = ctx
+    let mut me: Vec<String> = ctx
         .account
         .get_untracked()
         .map(|a| a.addresses.iter().map(|x| x.to_lowercase()).collect())
         .unwrap_or_default();
+    me.extend(crate::masked::sendable(ctx));
+    let primary_addr = ctx
+        .account
+        .get_untracked()
+        .map(|a| a.username.to_lowercase())
+        .unwrap_or_default();
+    // Answer from the address the message was sent to (an alias or a
+    // masked address), or for a draft, the one it was written from.
+    let from = if kind == "edit" {
+        Some(crate::pure::bare_addr(&p.from).to_lowercase())
+    } else {
+        p.to.iter()
+            .chain(p.cc.iter())
+            .map(|a| crate::pure::bare_addr(a).to_lowercase())
+            .find(|a| me.contains(a))
+    }
+    .filter(|a| me.contains(a) && *a != primary_addr);
     let outgoing =
         untrack(|| ctx.current_role()).is_some_and(|r| r == role::SENT || r == role::DRAFTS);
     // The original as HTML, for a rich-text reply or forward.
@@ -195,15 +212,18 @@ pub fn reply_draft(ctx: Ctx, id: i64, p: &Parsed, kind: &str) -> Draft {
             .collect()
     };
     match kind {
-        "edit" => crate::compose::draft_from_parts(
-            p.to.clone(),
-            p.cc.clone(),
-            p.subject.clone(),
-            p.text.clone(),
-            p.html.clone(),
-            attachments(),
-            id,
-        ),
+        "edit" => Draft {
+            from,
+            ..crate::compose::draft_from_parts(
+                p.to.clone(),
+                p.cc.clone(),
+                p.subject.clone(),
+                p.text.clone(),
+                p.html.clone(),
+                attachments(),
+                id,
+            )
+        },
         "forward" => {
             let fields = [
                 (t("reader.from"), p.from.clone()),
@@ -235,6 +255,7 @@ pub fn reply_draft(ctx: Ctx, id: i64, p: &Parsed, kind: &str) -> Draft {
                 body,
                 html: Some(html),
                 attachments: attachments(),
+                from,
                 ..Default::default()
             }
         }
@@ -259,6 +280,7 @@ pub fn reply_draft(ctx: Ctx, id: i64, p: &Parsed, kind: &str) -> Draft {
                 body: quote(&intro, &p.text),
                 html: Some(quote_html(&intro, &original_html())),
                 in_reply_to: p.message_id.clone(),
+                from,
                 ..Default::default()
             }
         }

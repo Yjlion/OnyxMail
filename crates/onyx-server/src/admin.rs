@@ -120,7 +120,9 @@ pub async fn add_user(
             cfg.domains.join(", ")
         );
     }
-    if store::user_by_address(pool, &address).await?.is_some() {
+    if store::user_by_address(pool, &address).await?.is_some()
+        || crate::masked::exists(pool, &address).await?
+    {
         bail!("{address} already exists (as a user or an alias)");
     }
     let id = store::create_user(pool, &address, is_admin).await?;
@@ -264,6 +266,11 @@ pub async fn reset_user(
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM contacts WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    // Masked addresses keep working; their labels were encrypted to the old key.
+    sqlx::query("UPDATE masked_addresses SET label = NULL WHERE user_id = ?")
         .bind(u.id)
         .execute(&mut *tx)
         .await?;

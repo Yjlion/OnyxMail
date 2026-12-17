@@ -352,6 +352,13 @@ pub struct ContactEntry {
     pub updated_at: i64,
 }
 
+/// A masked address with its decrypted label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaskedEntry {
+    pub address: MaskedAddress,
+    pub label: MaskedLabel,
+}
+
 /// Percent-encode for a URL path segment or query value.
 fn url_escape(s: &str) -> String {
     s.bytes()
@@ -661,6 +668,77 @@ impl Session {
         self.delete_path(&format!("/contacts/{id}")).await
     }
 
+    // ----- masked email -----
+
+    fn seal_label(&self, label: &MaskedLabel) -> Result<Option<B64>> {
+        if label == &MaskedLabel::default() {
+            return Ok(None);
+        }
+        let json = serde_json::to_vec(label).map_err(|e| Error::Other(e.to_string()))?;
+        Ok(Some(B64(message::encrypt(
+            &[&self.key.public_key()],
+            &json,
+        )?)))
+    }
+
+    fn open_masked(&self, m: MaskedAddress) -> MaskedEntry {
+        let label = m
+            .label
+            .as_ref()
+            .and_then(|l| message::decrypt(&self.key, &l.0).ok())
+            .and_then(|j| serde_json::from_slice(&j).ok())
+            .unwrap_or_default();
+        MaskedEntry { address: m, label }
+    }
+
+    /// All masked addresses, with their labels decrypted.
+    pub async fn masked(&self) -> Result<Vec<MaskedEntry>> {
+        let list: Vec<MaskedAddress> = self.client.get("/masked").await?;
+        Ok(list.into_iter().map(|m| self.open_masked(m)).collect())
+    }
+
+    /// Make a new masked address. `enabled`: start enabled rather than
+    /// pending (a pending address is deleted if unused for a day).
+    pub async fn create_masked(&self, label: &MaskedLabel, enabled: bool) -> Result<MaskedEntry> {
+        let req = NewMaskedRequest {
+            label: self.seal_label(label)?,
+            state: Some(
+                if enabled {
+                    masked_state::ENABLED
+                } else {
+                    masked_state::PENDING
+                }
+                .into(),
+            ),
+        };
+        let m: MaskedAddress = self.client.post("/masked", &req).await?;
+        Ok(self.open_masked(m))
+    }
+
+    /// Change a masked address's state and/or label.
+    pub async fn update_masked(
+        &self,
+        id: i64,
+        state: Option<&str>,
+        label: Option<&MaskedLabel>,
+    ) -> Result<MaskedEntry> {
+        let req = UpdateMaskedRequest {
+            state: state.map(str::to_string),
+            label: match label {
+                Some(l) => {
+                    let json = serde_json::to_vec(l).map_err(|e| Error::Other(e.to_string()))?;
+                    Some(B64(message::encrypt(&[&self.key.public_key()], &json)?))
+                }
+                None => None,
+            },
+        };
+        let m: MaskedAddress = self
+            .client
+            .send_json(reqwest::Method::PATCH, &format!("/masked/{id}"), &req)
+            .await?;
+        Ok(self.open_masked(m))
+    }
+
     /// Senders that are always accepted (`name@example.com` or `@example.com`).
     pub async fn allow_list(&self) -> Result<Vec<String>> {
         self.client.get("/allowlist").await
@@ -939,11 +1017,53 @@ impl Session {
         body: &str,
         in_reply_to: Option<&str>,
     ) -> Result<SendResponse> {
-        let raw = self.build_message(to, cc, bcc, subject, body, None, in_reply_to, &[]);
+        let from = self.account.username.clone();
+        self.send_simple_from(&from, to, cc, bcc, subject, body, in_reply_to)
+            .await
+    }
+
+    /// [`Self::send_simple`] from another of the account's addresses (an
+    /// alias or a masked address).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_simple_from(
+        &self,
+        from: &str,
+        to: &[String],
+        cc: &[String],
+        bcc: &[String],
+        subject: &str,
+        body: &str,
+        in_reply_to: Option<&str>,
+    ) -> Result<SendResponse> {
+        let raw = self.build_message_as(
+            from,
+            self.default_name_for(from).as_deref(),
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            None,
+            in_reply_to,
+            &[],
+        );
         let mut all: Vec<String> = to.to_vec();
         all.extend_from_slice(cc);
         all.extend_from_slice(bcc);
-        self.send_raw(&self.account.username, &all, &raw).await
+        self.send_raw(from, &all, &raw).await
+    }
+
+    /// The display name to put on mail from `from`: the account's name for
+    /// its own addresses, none for anything else (a masked address must not
+    /// give away who is behind it).
+    pub fn default_name_for(&self, from: &str) -> Option<String> {
+        let from = from.trim().to_lowercase();
+        self.account
+            .addresses
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&from))
+            .then(|| self.account.display_name.clone())
+            .flatten()
     }
 
     /// Build an RFC 5322 message from the account's primary address.
@@ -962,16 +1082,36 @@ impl Session {
         in_reply_to: Option<&str>,
         attachments: &[(String, String, Vec<u8>)],
     ) -> Vec<u8> {
-        let from = match &self.account.display_name {
-            Some(n) => mail_builder::headers::address::Address::new_address(
-                Some(n.as_str()),
-                self.account.username.as_str(),
-            ),
-            None => mail_builder::headers::address::Address::new_address(
-                None::<&str>,
-                self.account.username.as_str(),
-            ),
-        };
+        self.build_message_as(
+            &self.account.username,
+            self.account.display_name.as_deref(),
+            to,
+            cc,
+            bcc,
+            subject,
+            body,
+            html,
+            in_reply_to,
+            attachments,
+        )
+    }
+
+    /// [`Self::build_message`] from `from_addr` with the display name `name`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_message_as(
+        &self,
+        from_addr: &str,
+        name: Option<&str>,
+        to: &[String],
+        cc: &[String],
+        bcc: &[String],
+        subject: &str,
+        body: &str,
+        html: Option<&str>,
+        in_reply_to: Option<&str>,
+        attachments: &[(String, String, Vec<u8>)],
+    ) -> Vec<u8> {
+        let from = mail_builder::headers::address::Address::new_address(name, from_addr);
         let list = |v: &[String]| {
             mail_builder::headers::address::Address::new_list(
                 v.iter()
@@ -984,9 +1124,9 @@ impl Session {
                     .collect(),
             )
         };
-        let domain = self
-            .account
-            .username
+        // The Message-ID uses the sender's domain (for a masked address,
+        // the masked domain rather than the account's own).
+        let domain = from_addr
             .rsplit_once('@')
             .map(|(_, d)| d)
             .unwrap_or("localhost");

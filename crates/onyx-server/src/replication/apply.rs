@@ -97,6 +97,10 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                     .bind(id)
                     .execute(&mut *conn)
                     .await?;
+                sqlx::query("UPDATE masked_addresses SET label = NULL WHERE user_id = ?")
+                    .bind(id)
+                    .execute(&mut *conn)
+                    .await?;
                 sqlx::query("DELETE FROM sessions WHERE user_id = ?")
                     .bind(id)
                     .execute(&mut *conn)
@@ -200,6 +204,51 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                 .await?;
             if cur.is_none_or(|h| c.row.hlc > h) {
                 crate::contacts::upsert(conn, uid, &c.row).await?;
+                fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
+            }
+        }
+        Op::MaskedPut(m) => {
+            let Some(uid) = user_id_of(conn, &m.user).await? else {
+                return Ok(fx);
+            };
+            let cur: Option<i64> =
+                sqlx::query_scalar("SELECT hlc FROM masked_addresses WHERE guid = ?")
+                    .bind(&m.row.guid)
+                    .fetch_optional(&mut *conn)
+                    .await?;
+            if cur.is_none_or(|h| m.row.hlc > h) {
+                // The same address made on both nodes at once (very unlikely
+                // with random names): the lower guid keeps it.
+                let clash: Option<String> = sqlx::query_scalar(
+                    "SELECT guid FROM masked_addresses WHERE address = ? AND guid != ?",
+                )
+                .bind(crate::util::normalize_address(&m.row.address))
+                .bind(&m.row.guid)
+                .fetch_optional(&mut *conn)
+                .await?;
+                match clash {
+                    Some(other) if other < m.row.guid => {
+                        conflict(
+                            conn,
+                            &format!("masked address {} made twice", m.row.address),
+                        )
+                        .await?;
+                        return Ok(fx);
+                    }
+                    Some(other) => {
+                        conflict(
+                            conn,
+                            &format!("masked address {} made twice", m.row.address),
+                        )
+                        .await?;
+                        sqlx::query("DELETE FROM masked_addresses WHERE guid = ?")
+                            .bind(other)
+                            .execute(&mut *conn)
+                            .await?;
+                    }
+                    None => {}
+                }
+                crate::masked::upsert(conn, uid, &m.row).await?;
                 fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
             }
         }

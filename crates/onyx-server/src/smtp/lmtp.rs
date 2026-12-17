@@ -118,8 +118,15 @@ impl Handler for LmtpHandler {
                 replies.push(r.clone());
                 continue;
             }
-            let r = match delivery::deliver_plaintext(st, &user, raw.clone(), short.clone(), spam)
-                .await
+            let r = match delivery::deliver_for_address(
+                st,
+                &user,
+                rcpt,
+                raw.clone(),
+                short.clone(),
+                spam,
+            )
+            .await
             {
                 Ok(_) => {
                     tracing::info!(

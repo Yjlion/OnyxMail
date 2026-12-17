@@ -37,6 +37,18 @@ pub struct Config {
     /// Two-node active-active replication with a peer server.
     #[serde(default)]
     pub replication: Option<ReplicationConfig>,
+    #[serde(default)]
+    pub masked: MaskedConfig,
+}
+
+/// Masked email addresses (see `crate::masked`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MaskedConfig {
+    /// Domain new masked addresses are made on (one of `domains`); default
+    /// the first domain.
+    #[serde(default)]
+    pub domain: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,6 +250,9 @@ pub struct Limits {
     /// Entries in a user's list of always-accepted senders.
     #[serde(default = "default_allow")]
     pub max_allowed_senders: u32,
+    /// Masked addresses a user may create (deleted ones count too).
+    #[serde(default = "default_masked")]
+    pub max_masked: u32,
 }
 
 impl Default for Limits {
@@ -250,6 +265,7 @@ impl Default for Limits {
             retry_days: default_retry_days(),
             max_contacts: default_contacts(),
             max_allowed_senders: default_allow(),
+            max_masked: default_masked(),
         }
     }
 }
@@ -267,6 +283,9 @@ fn default_contacts() -> u32 {
 }
 fn default_allow() -> u32 {
     1_000
+}
+fn default_masked() -> u32 {
+    5_000
 }
 fn yes() -> bool {
     true
@@ -315,6 +334,9 @@ impl Config {
         for d in &mut self.domains {
             *d = d.trim().trim_start_matches('@').to_lowercase();
         }
+        if let Some(d) = &mut self.masked.domain {
+            *d = d.trim().trim_start_matches('@').to_lowercase();
+        }
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -323,6 +345,11 @@ impl Config {
         }
         if self.hostname.is_empty() {
             bail!("hostname is required");
+        }
+        if let Some(d) = &self.masked.domain
+            && !self.is_local_domain(d)
+        {
+            bail!("masked.domain {d} is not one of the configured domains");
         }
         if self.tls.is_some() && self.acme.is_some() {
             bail!("use either [tls] (certificate files) or [acme] (automatic), not both");
@@ -392,6 +419,14 @@ impl Config {
 
     pub fn primary_domain(&self) -> &str {
         &self.domains[0]
+    }
+
+    /// Domain for new masked addresses.
+    pub fn masked_domain(&self) -> &str {
+        self.masked
+            .domain
+            .as_deref()
+            .unwrap_or_else(|| self.domains.first().map(String::as_str).unwrap_or(""))
     }
 
     pub fn is_local_domain(&self, domain: &str) -> bool {
@@ -478,6 +513,11 @@ max_message_size = 26214400
 send_per_hour = 200
 # max_contacts = 10000          # address-book entries per user
 # max_allowed_senders = 1000    # always-accepted sender patterns per user
+# max_masked = 5000             # masked addresses per user
+
+# Masked email: one address per website, created from the web client.
+# [masked]
+# domain = "{domain}"           # default: the first domain
 
 # Two servers in two places, each with its own storage, both receiving mail
 # and serving users; changes are copied both ways. See doc/replication.md.

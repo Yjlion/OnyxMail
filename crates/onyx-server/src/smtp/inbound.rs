@@ -195,7 +195,8 @@ impl Handler for MxHandler {
                 continue;
             }
             if let Err(e) =
-                delivery::deliver_plaintext(st, &user, raw.clone(), short.clone(), spam).await
+                delivery::deliver_for_address(st, &user, rcpt, raw.clone(), short.clone(), spam)
+                    .await
             {
                 tracing::error!(user = user.username, "delivery failed: {e}");
                 return Err(Reply::temp_fail("4.3.0 Temporary failure storing message"));

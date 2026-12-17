@@ -391,7 +391,7 @@ async fn background_task_and_bad_key() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn contacts_and_allowed_senders_replicate() {
+async fn contacts_masked_and_allowed_senders_replicate() {
     let v = nodes(&["a", "b"]).await;
     let (a, b) = (&v[0], &v[1]);
     let token = invite(&a.st, "dana@onyx.test").await;
@@ -405,6 +405,11 @@ async fn contacts_and_allowed_senders_replicate() {
     };
     let saved = dana_a.save_contact(None, &c).await.unwrap();
     dana_a.allow_add("@bank.test").await.unwrap();
+    let label = onyx_proto::MaskedLabel {
+        for_domain: "shop.example".into(),
+        description: String::new(),
+    };
+    let mask = dana_a.create_masked(&label, true).await.unwrap();
     sync_both(a, b).await;
 
     let dana_b = login(b, "dana@onyx.test", "dana password").await;
@@ -429,6 +434,21 @@ async fn contacts_and_allowed_senders_replicate() {
             .unwrap()
     );
 
+    // The masked address works on B, and turning it off there reaches A.
+    let on_b_masks = dana_b.masked().await.unwrap();
+    assert_eq!(on_b_masks.len(), 1);
+    assert_eq!(on_b_masks[0].label, label);
+    assert!(
+        onyx_server::store::user_by_address(&b.st.db, &mask.address.address)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    dana_b
+        .update_masked(on_b_masks[0].address.id, Some("deleted"), None)
+        .await
+        .unwrap();
+
     // Edited on B, seen on A.
     let mut c2 = c.clone();
     c2.emails = vec!["erin@new.test".into()];
@@ -436,6 +456,13 @@ async fn contacts_and_allowed_senders_replicate() {
     sync_both(a, b).await;
     let on_a = dana_a.contacts().await.unwrap();
     assert_eq!(on_a.len(), 1);
+    assert_eq!(dana_a.masked().await.unwrap()[0].address.state, "deleted");
+    assert!(
+        onyx_server::store::user_by_address(&a.st.db, &mask.address.address)
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(on_a[0].contact.emails, vec!["erin@new.test"]);
 
     // A full resync onto a new node carries contacts too.
@@ -453,6 +480,11 @@ async fn contacts_and_allowed_senders_replicate() {
     );
     assert!(
         onyx_server::contacts::sender_trusted(&c_st.db, uid, "x@bank.test")
+            .await
+            .unwrap()
+    );
+    assert!(
+        onyx_server::masked::exists(&c_st.db, &mask.address.address)
             .await
             .unwrap()
     );

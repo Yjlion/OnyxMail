@@ -8,6 +8,7 @@
 //!
 //! What replicates: accounts (keys, password hash, aliases, 2FA, recovery
 //! codes, preferences, pending signup links, allowed senders), contacts,
+//! masked addresses,
 //! mailboxes and messages (the
 //! encrypted blobs are fetched by hash). What does not: sessions (sign in
 //! again after a fail-over), the outbound queue (each node delivers what it
@@ -195,6 +196,15 @@ pub struct UserState {
     pub allow_senders: Vec<String>,
 }
 
+/// A masked address, sent whole on every change.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MaskedPut {
+    /// Owner's guid.
+    pub user: String,
+    #[serde(flatten)]
+    pub row: crate::masked::MaskedRow,
+}
+
 /// A contact, sent whole on every change.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ContactPut {
@@ -268,6 +278,7 @@ pub enum Op {
         hlc: i64,
     },
     ContactPut(Box<ContactPut>),
+    MaskedPut(Box<MaskedPut>),
     ContactDelete {
         guid: String,
         hlc: i64,
@@ -288,6 +299,7 @@ impl Op {
             Op::MsgMove { .. } => "msg_move",
             Op::MsgDelete { .. } => "msg_delete",
             Op::ContactPut(_) => "contact_put",
+            Op::MaskedPut(_) => "masked_put",
             Op::ContactDelete { .. } => "contact_delete",
         }
     }
@@ -296,6 +308,7 @@ impl Op {
         match self {
             Op::UserState(u) => u.hlc,
             Op::ContactPut(c) => c.row.hlc,
+            Op::MaskedPut(m) => m.row.hlc,
             Op::MsgInsert(m) => m
                 .hlc
                 .max(m.flags_hlc.unwrap_or(0))

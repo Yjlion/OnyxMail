@@ -75,6 +75,9 @@ pub struct Draft {
     pub attachments: Vec<(String, String, Arc<Vec<u8>>)>,
     /// The stored draft this was opened from (replaced on save, removed on send).
     pub draft_id: Option<i64>,
+    /// Send from this address (an alias or masked address) instead of the
+    /// account's own.
+    pub from: Option<String>,
 }
 
 /// A dialog shown over the app.
@@ -111,6 +114,8 @@ pub struct Ctx {
     pub contacts: RwSignal<Vec<onyx_client::ContactEntry>>,
     /// Senders always accepted (`name@example.com`, `@example.com`).
     pub allow_list: RwSignal<Vec<String>>,
+    /// Masked email addresses, labels decrypted.
+    pub masked: RwSignal<Vec<onyx_client::MaskedEntry>>,
 }
 
 impl Ctx {
@@ -133,6 +138,7 @@ impl Ctx {
             modal: RwSignal::new(None),
             contacts: RwSignal::new(Vec::new()),
             allow_list: RwSignal::new(Vec::new()),
+            masked: RwSignal::new(Vec::new()),
         }
     }
 
@@ -217,6 +223,7 @@ impl Ctx {
         self.account.set(Some(account));
         self.reload_mailboxes();
         crate::contacts::reload(*self);
+        crate::masked::reload(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -239,6 +246,7 @@ impl Ctx {
         self.modal.set(None);
         self.contacts.set(Vec::new());
         self.allow_list.set(Vec::new());
+        self.masked.set(Vec::new());
     }
 
     pub fn logout(&self) {

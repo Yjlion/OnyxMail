@@ -468,6 +468,63 @@ pub struct AllowRequest {
     pub pattern: String,
 }
 
+// ---------- masked email ----------
+
+/// States of a masked address.
+pub mod masked_state {
+    /// Created, not used yet: becomes `enabled` on its first message, and is
+    /// deleted automatically if unused for a day.
+    pub const PENDING: &str = "pending";
+    /// Mail is delivered.
+    pub const ENABLED: &str = "enabled";
+    /// Mail is accepted and filed in Trash.
+    pub const DISABLED: &str = "disabled";
+    /// Mail is refused; the address is never reused.
+    pub const DELETED: &str = "deleted";
+    pub const ALL: [&str; 4] = [PENDING, ENABLED, DISABLED, DELETED];
+}
+
+/// A masked address. `label` is an OpenPGP message to the owner holding a
+/// JSON [`MaskedLabel`]; the server cannot read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaskedAddress {
+    pub id: i64,
+    pub address: String,
+    pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<B64>,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_at: Option<i64>,
+}
+
+/// What a masked address is for (encrypted into [`MaskedAddress::label`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MaskedLabel {
+    /// The website or service, e.g. `shop.example`.
+    #[serde(default)]
+    pub for_domain: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NewMaskedRequest {
+    #[serde(default)]
+    pub label: Option<B64>,
+    /// `pending` (default) or `enabled`.
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateMaskedRequest {
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub label: Option<B64>,
+}
+
 // ---------- server info ----------
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

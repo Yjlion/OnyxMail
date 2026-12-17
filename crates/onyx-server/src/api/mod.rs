@@ -8,6 +8,7 @@ pub(crate) mod account;
 mod admin;
 mod contacts;
 mod keys;
+mod masked;
 
 /// WKD hash of a local part (exposed for tests and tooling).
 pub fn wkd_hash_for_tests(local: &str) -> String {
@@ -55,6 +56,8 @@ pub fn router(st: State) -> Router {
             get(contacts::allow_list).post(contacts::allow_add),
         )
         .route("/allowlist/{pattern}", delete(contacts::allow_delete))
+        .route("/masked", get(masked::list).post(masked::create))
+        .route("/masked/{id}", axum::routing::patch(masked::update))
         .route("/keys/lookup", get(keys::lookup))
         .route(
             "/mailboxes",

@@ -649,3 +649,19 @@ button.icon.small .ic svg, .chip .ic svg, .link.small .ic svg { width: 14px; hei
 }
 label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .contacts-pane .toolbar { position: sticky; top: 0; z-index: 1; }
+
+/* ---------- masked email ---------- */
+.masked-card h3 { display: flex; align-items: center; gap: 8px; }
+.masked-new { display: flex; gap: 8px; flex-wrap: wrap; }
+.masked-new input { flex: 1; min-width: 160px; }
+.masked-card .hrow input[type=search] { flex: 1; min-width: 160px; }
+.masked-table td:first-child { white-space: nowrap; }
+.masked-table td:first-child .icon { vertical-align: middle; }
+.masked-table tr.state-deleted td { color: var(--muted); }
+.masked-table tr.state-deleted .mono { text-decoration: line-through; }
+.label-edit { display: flex; flex-direction: column; gap: 4px; min-width: 200px; }
+.pill.masked-enabled { background: var(--state-active-bg); color: var(--state-active); }
+.pill.masked-pending { background: var(--accent-2); color: var(--accent); }
+.pill.masked-disabled { background: var(--warn-bg); color: var(--warn); }
+.pill.masked-deleted { background: var(--bad-bg); color: var(--danger); }
+.composer .field select.from-select { border: none; background: transparent; padding: 7px 0; width: auto; max-width: 100%; }

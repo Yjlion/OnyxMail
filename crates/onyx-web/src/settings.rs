@@ -17,6 +17,7 @@ pub fn SettingsPage() -> impl IntoView {
             <PasswordCard />
             <TwoFactorCard />
             <AliasCard />
+            <crate::masked::MaskedCard />
             <FolderCard />
             <KeyCard />
         </section>

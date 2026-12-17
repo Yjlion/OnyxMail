@@ -135,6 +135,28 @@ pub fn Composer() -> impl IntoView {
     let attachments = RwSignal::new(d.attachments);
     let in_reply_to = StoredValue::new(d.in_reply_to);
     let draft_id = RwSignal::new(d.draft_id);
+    let primary = ctx
+        .account
+        .get_untracked()
+        .map(|a| a.username)
+        .unwrap_or_default();
+    let from = RwSignal::new(d.from.clone().unwrap_or_else(|| primary.clone()));
+    // Addresses this message can be sent from: the account's own and its
+    // masked addresses.
+    let from_options = Memo::new(move |_| {
+        let mut v: Vec<(String, bool)> = ctx
+            .account
+            .get()
+            .map(|a| a.addresses.into_iter().map(|x| (x, false)).collect())
+            .unwrap_or_default();
+        ctx.masked.track();
+        v.extend(crate::masked::sendable(ctx).into_iter().map(|x| (x, true)));
+        let cur = from.get_untracked();
+        if !v.iter().any(|(a, _)| a.eq_ignore_ascii_case(&cur)) {
+            v.push((cur, false));
+        }
+        v
+    });
     let busy = RwSignal::new(false);
     let plan = RwSignal::new(Plan::default());
     let file_input = NodeRef::<leptos::html::Input>::new();
@@ -290,7 +312,10 @@ pub fn Composer() -> impl IntoView {
         } else {
             (body.get_untracked(), None)
         };
-        let raw = s.build_message(
+        let from_addr = from.get_untracked();
+        let raw = s.build_message_as(
+            &from_addr,
+            s.default_name_for(&from_addr).as_deref(),
             &parse_addrs(&to.get_untracked()),
             &parse_addrs(&cc.get_untracked()),
             &parse_addrs(&bcc.get_untracked()),
@@ -322,7 +347,7 @@ pub fn Composer() -> impl IntoView {
         busy.set(true);
         let old_draft = draft_id.get_untracked();
         spawn_local(async move {
-            let from = s.account.username.clone();
+            let from = from.get_untracked();
             match s.send_raw(&from, &rcpts, &raw).await {
                 Ok(r) => {
                     if let Some(id) = old_draft {
@@ -460,6 +485,18 @@ pub fn Composer() -> impl IntoView {
                     </span>
                 </header>
                 <div class="compose-body">
+                <Show when=move || from_options.with(|o| o.len() > 1)>
+                    <div class="field">
+                        <label for="c-from">{t("compose.from")}</label>
+                        <select id="c-from" class="from-select" on:change=move |ev| from.set(util::input_value(&ev))>
+                            {move || from_options.get().into_iter().map(|(a, masked)| {
+                                let sel = a.eq_ignore_ascii_case(&from.get_untracked());
+                                let label = if masked { tf("compose.from_masked", &[("addr", &a)]) } else { a.clone() };
+                                view! { <option value=a selected=sel>{label}</option> }
+                            }).collect_view()}
+                        </select>
+                    </div>
+                </Show>
                 <div class="field">
                     <label for="c-to">{t("compose.to")}</label>
                     <RecipientInput id="c-to" value=to on_blur=Callback::new(move |_| check_plan()) />
