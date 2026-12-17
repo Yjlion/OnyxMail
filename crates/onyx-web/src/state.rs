@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use leptos::prelude::*;
@@ -75,6 +76,15 @@ pub struct Draft {
     pub draft_id: Option<i64>,
 }
 
+/// A dialog shown over the app.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Modal {
+    /// The raw source of a message.
+    Source(i64),
+    /// All headers and the authentication results of a message.
+    Details(i64),
+}
+
 #[derive(Clone, Copy)]
 pub struct Ctx {
     pub account: RwSignal<Option<Account>>,
@@ -91,6 +101,11 @@ pub struct Ctx {
     /// UI language; the whole app re-renders when it changes.
     pub lang: RwSignal<Lang>,
     pub prefs: RwSignal<Prefs>,
+    /// Rows ticked in the message list (bulk actions, dragging).
+    pub checked: RwSignal<HashSet<i64>>,
+    /// The open context menu.
+    pub menu: RwSignal<Option<crate::menu::Menu>, LocalStorage>,
+    pub modal: RwSignal<Option<Modal>>,
 }
 
 impl Ctx {
@@ -108,6 +123,9 @@ impl Ctx {
             tick: RwSignal::new(0),
             lang: RwSignal::new(Lang::default()),
             prefs: RwSignal::new(Prefs::default()),
+            checked: RwSignal::new(HashSet::new()),
+            menu: RwSignal::new_local(None),
+            modal: RwSignal::new(None),
         }
     }
 
@@ -167,6 +185,13 @@ impl Ctx {
         }
     }
 
+    /// The role of the mailbox being shown (`None` for custom folders).
+    pub fn current_role(&self) -> Option<String> {
+        self.mailbox_id()
+            .and_then(|m| self.mailbox_by_id(m))
+            .and_then(|m| m.role)
+    }
+
     pub fn mailbox_by_role(&self, r: &str) -> Option<Mailbox> {
         self.mailboxes
             .with(|m| m.iter().find(|m| m.role.as_deref() == Some(r)).cloned())
@@ -200,6 +225,9 @@ impl Ctx {
         self.mailboxes.set(Vec::new());
         self.rows.set(Vec::new());
         self.compose.set(None);
+        self.checked.set(HashSet::new());
+        self.menu.set(None);
+        self.modal.set(None);
     }
 
     pub fn logout(&self) {
@@ -332,6 +360,9 @@ impl Ctx {
         self.rows.update(|rows| {
             if Some(meta.mailbox_id) != current {
                 rows.retain(|r| r.meta.id != meta.id);
+                self.checked.update(|c| {
+                    c.remove(&meta.id);
+                });
             } else if let Some(r) = rows.iter_mut().find(|r| r.meta.id == meta.id) {
                 r.meta = meta;
             }
@@ -340,6 +371,9 @@ impl Ctx {
 
     pub fn remove_row(&self, id: i64) {
         self.rows.update(|rows| rows.retain(|r| r.meta.id != id));
+        self.checked.update(|c| {
+            c.remove(&id);
+        });
     }
 
     /// Route to the message after `id` in the list (or close the reader).

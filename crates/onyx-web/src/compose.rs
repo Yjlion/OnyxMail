@@ -7,9 +7,42 @@ use onyx_proto::{flag, role};
 use wasm_bindgen::JsCast;
 
 use crate::i18n::{t, tf};
+use crate::icons::{Icon, IconButton};
 use crate::pure::{link_target, text_to_html};
 use crate::state::{Ctx, Draft, session};
 use crate::util::{self, human_size, parse_addrs};
+
+/// How the composer window is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// A window in the corner, resizable from its top-left handle.
+    Normal,
+    /// Filling the viewport.
+    Maximized,
+    /// Just the title bar; the rest of the app stays usable.
+    Minimized,
+}
+
+const SIZE_KEY: &str = "onyx.compose.size";
+
+/// The composer size the user last chose (width, height in px).
+fn saved_size() -> Option<(f64, f64)> {
+    let v = util::window()
+        .local_storage()
+        .ok()
+        .flatten()?
+        .get_item(SIZE_KEY)
+        .ok()
+        .flatten()?;
+    let (w, h) = v.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+fn save_size(w: f64, h: f64) {
+    if let Some(st) = util::window().local_storage().ok().flatten() {
+        let _ = st.set_item(SIZE_KEY, &format!("{}x{}", w.round(), h.round()));
+    }
+}
 
 #[derive(Clone, Default, PartialEq)]
 struct Plan {
@@ -104,6 +137,75 @@ pub fn Composer() -> impl IntoView {
     let plan = RwSignal::new(Plan::default());
     let file_input = NodeRef::<leptos::html::Input>::new();
     let editor = NodeRef::<leptos::html::Div>::new();
+    let mode = RwSignal::new(Mode::Normal);
+    let size = RwSignal::new(saved_size());
+    // Pointer drag on the resize handle: start point and start size.
+    let drag = StoredValue::new(None::<(f64, f64, f64, f64)>);
+    let form = NodeRef::<leptos::html::Form>::new();
+    let window_style = move || match (mode.get(), size.get()) {
+        (Mode::Normal, Some((w, h))) => format!("width:{w}px;height:{h}px"),
+        _ => String::new(),
+    };
+    let on_resize_start = move |ev: leptos::ev::PointerEvent| {
+        let Some(f) = form.get_untracked() else {
+            return;
+        };
+        let r = f.get_bounding_client_rect();
+        drag.set_value(Some((
+            ev.client_x() as f64,
+            ev.client_y() as f64,
+            r.width(),
+            r.height(),
+        )));
+        if let Some(t) = ev
+            .target()
+            .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        {
+            let _ = t.set_pointer_capture(ev.pointer_id());
+        }
+        ev.prevent_default();
+    };
+    let on_resize_move = move |ev: leptos::ev::PointerEvent| {
+        let Some((x0, y0, w0, h0)) = drag.get_value() else {
+            return;
+        };
+        let w = util::window();
+        let vw = w
+            .inner_width()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(1200.0);
+        let vh = w
+            .inner_height()
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(800.0);
+        // The window is anchored at the bottom right (left in RTL), so the
+        // handle at its top corner grows it up and towards the start.
+        let rtl = crate::i18n::current().is_rtl();
+        let dx = ev.client_x() as f64 - x0;
+        let dx = if rtl { dx } else { -dx };
+        let nw = (w0 + dx).clamp(360.0, vw - 24.0);
+        let nh = (h0 - (ev.client_y() as f64 - y0)).clamp(300.0, vh - 24.0);
+        size.set(Some((nw, nh)));
+    };
+    let on_resize_end = move |_: leptos::ev::PointerEvent| {
+        if drag.get_value().is_some() {
+            drag.set_value(None);
+            if let Some((w, h)) = size.get_untracked() {
+                save_size(w, h);
+            }
+        }
+    };
+    let toggle_max = move || {
+        mode.update(|m| {
+            *m = if *m == Mode::Maximized {
+                Mode::Normal
+            } else {
+                Mode::Maximized
+            }
+        })
+    };
 
     // Fill the editor whenever it is (re)created.
     Effect::new(move |_| {
@@ -303,12 +405,58 @@ pub fn Composer() -> impl IntoView {
     };
 
     view! {
-        <div class="modal-backdrop">
-            <form class="composer" on:submit=|ev| ev.prevent_default()>
-                <header>
-                    <h2>{t("compose.title")}</h2>
-                    <button type="button" class="icon" title=t("compose.close") on:click=discard>"✕"</button>
+        <div
+            class="modal-backdrop compose-host"
+            class:maximized=move || mode.get() == Mode::Maximized
+            class:minimized=move || mode.get() == Mode::Minimized
+        >
+            <form
+                class="composer"
+                role="dialog"
+                aria-label=t("compose.title")
+                node_ref=form
+                style=window_style
+                on:submit=|ev| ev.prevent_default()
+            >
+                <Show when=move || mode.get() == Mode::Normal>
+                    <div
+                        class="resize-handle"
+                        title=t("compose.resize")
+                        aria-hidden="true"
+                        on:pointerdown=on_resize_start
+                        on:pointermove=on_resize_move
+                        on:pointerup=on_resize_end
+                        on:pointercancel=on_resize_end
+                        on:dblclick=move |_| {
+                            size.set(None);
+                            if let Some(st) = util::window().local_storage().ok().flatten() {
+                                let _ = st.remove_item(SIZE_KEY);
+                            }
+                        }
+                    ></div>
+                </Show>
+                <header on:dblclick=move |_| toggle_max()>
+                    <h2 on:click=move |_| if mode.get_untracked() == Mode::Minimized { mode.set(Mode::Normal) }>
+                        {move || {
+                            let s = subject.get();
+                            if mode.get() == Mode::Minimized && !s.trim().is_empty() { s } else { t("compose.title").to_string() }
+                        }}
+                    </h2>
+                    <span class="window-buttons">
+                        {move || if mode.get() == Mode::Minimized {
+                            view! { <IconButton name="restore" label=t("compose.restore") on_click=move |_| mode.set(Mode::Normal) /> }.into_any()
+                        } else {
+                            view! { <IconButton name="minimize" label=t("compose.minimize") on_click=move |_| mode.set(Mode::Minimized) /> }.into_any()
+                        }}
+                        {move || if mode.get() == Mode::Maximized {
+                            view! { <IconButton name="restore" label=t("compose.restore") on_click=move |_| mode.set(Mode::Normal) /> }.into_any()
+                        } else {
+                            view! { <IconButton name="maximize" label=t("compose.maximize") on_click=move |_| mode.set(Mode::Maximized) /> }.into_any()
+                        }}
+                        <IconButton name="close" label=t("compose.close") on_click=discard />
+                    </span>
                 </header>
+                <div class="compose-body">
                 <div class="field">
                     <label for="c-to">{t("compose.to")}</label>
                     <input id="c-to" type="text" autocomplete="off" spellcheck="false" dir="auto" bind:value=to on:blur=move |_| check_plan() />
@@ -376,8 +524,9 @@ pub fn Composer() -> impl IntoView {
                         <div class="attachments">
                             {atts.into_iter().enumerate().map(|(i, (name, _, data))| view! {
                                 <span class="chip">
-                                    {format!("📎 {name} · {}", human_size(data.len()))}
-                                    <button type="button" class="icon small" title=t("compose.remove") on:click=move |_| attachments.update(|a| { if i < a.len() { a.remove(i); } })>"✕"</button>
+                                    <Icon name="attach" />
+                                    {format!("{name} · {}", human_size(data.len()))}
+                                    <button type="button" class="icon small" title=t("compose.remove") aria-label=t("compose.remove") on:click=move |_| attachments.update(|a| { if i < a.len() { a.remove(i); } })><Icon name="close" /></button>
                                 </span>
                             }).collect_view()}
                         </div>
@@ -388,6 +537,7 @@ pub fn Composer() -> impl IntoView {
                         {move || if busy.get() { t("compose.encrypting") } else { t("compose.send") }}
                     </button>
                     <label class="button">
+                        <Icon name="attach" />
                         {t("compose.attach")}
                         <input type="file" multiple hidden node_ref=file_input on:change=add_files />
                     </label>
@@ -398,6 +548,7 @@ pub fn Composer() -> impl IntoView {
                     <span class="grow"></span>
                     <button type="button" class="link danger" on:click=discard>{t("compose.discard")}</button>
                 </footer>
+                </div>
             </form>
         </div>
     }

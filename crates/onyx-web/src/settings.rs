@@ -475,29 +475,9 @@ fn FolderCard() -> impl IntoView {
                             <li>
                                 <span><bdi>{name.clone()}</bdi> <span class="muted small">{tf("settings.n_messages", &[("n", &m.total.to_string())])}</span></span>
                                 <span>
-                                    <button class="link small" on:click=move |_| {
-                                        let Some(new) = util::prompt(t("settings.rename_folder"), &name) else { return };
-                                        let new = new.trim().to_string();
-                                        if new.is_empty() { return; }
-                                        let Some(s) = session() else { return };
-                                        spawn_local(async move {
-                                            match s.rename_mailbox(id, &new).await {
-                                                Ok(m) => ctx.mailboxes.set(m),
-                                                Err(e) => ctx.api_error(e),
-                                            }
-                                        });
-                                    }>{t("settings.rename")}</button>
+                                    <button class="link small" on:click=move |_| crate::actions::rename_folder(ctx, id, &name)>{t("settings.rename")}</button>
                                     " "
-                                    <button class="link small danger" on:click=move |_| {
-                                        if !util::confirm(&tf("settings.delete_folder", &[("name", &name2)])) { return; }
-                                        let Some(s) = session() else { return };
-                                        spawn_local(async move {
-                                            match s.delete_mailbox(id).await {
-                                                Ok(m) => ctx.mailboxes.set(m),
-                                                Err(e) => ctx.api_error(e),
-                                            }
-                                        });
-                                    }>{t("settings.delete")}</button>
+                                    <button class="link small danger" on:click=move |_| crate::actions::delete_folder(ctx, id, &name2)>{t("settings.delete")}</button>
                                 </span>
                             </li>
                         }

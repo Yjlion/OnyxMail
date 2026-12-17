@@ -1,15 +1,18 @@
 use leptos::prelude::*;
-use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 
+use crate::actions;
 use crate::admin::AdminPage;
 use crate::auth::{Login, Signup};
 use crate::compose::Composer;
 use crate::i18n::t;
+use crate::icons::Icon;
 use crate::mail::MailPage;
+use crate::menu::{ContextMenu, anchor_of};
+use crate::modal::ModalHost;
 use crate::settings::SettingsPage;
-use crate::state::{Ctx, Page, Route, mailbox_label, session, sorted_mailboxes};
+use crate::state::{Ctx, Page, Route, mailbox_label, sorted_mailboxes};
 use crate::util::{self, navigate};
 
 #[component]
@@ -22,6 +25,7 @@ pub fn App() -> impl IntoView {
     let _ = util::window()
         .add_event_listener_with_callback("hashchange", on_hash.as_ref().unchecked_ref());
     on_hash.forget();
+    crate::menu::install_closers(ctx);
 
     let page = Memo::new(move |_| ctx.page());
 
@@ -41,6 +45,8 @@ pub fn App() -> impl IntoView {
             <Show when=move || ctx.compose.with(Option::is_some)>
                 <Composer />
             </Show>
+            <ModalHost />
+            <ContextMenu />
         }
     }
 }
@@ -70,22 +76,9 @@ fn Shell(children: Children) -> impl IntoView {
     });
     let reading = Memo::new(move |_| ctx.selected_msg().is_some());
 
-    let new_folder = move |_| {
-        let Some(name) = util::prompt(t("app.new_folder_prompt"), "") else {
-            return;
-        };
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        let Some(s) = session() else { return };
-        spawn_local(async move {
-            match s.create_mailbox(&name).await {
-                Ok(m) => ctx.mailboxes.set(m),
-                Err(e) => ctx.api_error(e),
-            }
-        });
-    };
+    let new_folder = move |_| actions::new_folder(ctx);
+    // The folder messages are being dragged over.
+    let drop_target = RwSignal::new(None::<i64>);
 
     view! {
         <div class="app" class:reading=reading class:menu-open=menu_open>
@@ -95,6 +88,7 @@ fn Shell(children: Children) -> impl IntoView {
                     "OnyxMail"
                 </div>
                 <button class="primary compose-btn" on:click=move |_| ctx.compose.set(Some(Default::default()))>
+                    <Icon name="edit" />
                     {t("app.new_message")}
                 </button>
                 <nav class="mailboxes">
@@ -106,19 +100,50 @@ fn Shell(children: Children) -> impl IntoView {
                             let label = mailbox_label(&m);
                             let unread = m.unread;
                             let role = m.role.clone().unwrap_or_else(|| "folder".into());
+                            let icon = crate::icons::role_icon(m.role.as_deref());
+                            // Drafts only hold drafts; nothing can be dropped there.
+                            let droppable = m.role.as_deref() != Some(onyx_proto::role::DRAFTS);
+                            let m2 = m.clone();
                             view! {
                                 <a
                                     href=format!("#/mail/{id}")
                                     class=format!("mbox role-{role}")
                                     class:active=move || current.get() == Some(id)
+                                    class:drop-target=move || drop_target.get() == Some(id)
+                                    on:contextmenu=move |ev| {
+                                        ev.prevent_default();
+                                        ev.stop_propagation();
+                                        let (x, y) = if ev.client_x() == 0 && ev.client_y() == 0 {
+                                            anchor_of(&ev)
+                                        } else {
+                                            (ev.client_x(), ev.client_y())
+                                        };
+                                        actions::folder_menu(ctx, m2.clone(), x, y);
+                                    }
+                                    on:dragover=move |ev| {
+                                        if !droppable { return; }
+                                        ev.prevent_default();
+                                        if let Some(dt) = ev.data_transfer() {
+                                            let copy = ev.ctrl_key() || ev.alt_key() || ev.meta_key();
+                                            dt.set_drop_effect(if copy { "copy" } else { "move" });
+                                        }
+                                        drop_target.set(Some(id));
+                                    }
+                                    on:dragleave=move |_| if drop_target.get_untracked() == Some(id) { drop_target.set(None) }
+                                    on:drop=move |ev| {
+                                        ev.prevent_default();
+                                        drop_target.set(None);
+                                        actions::drop_on_folder(ctx, id, &ev);
+                                    }
                                 >
+                                    <Icon name=icon />
                                     <span class="name">{label}</span>
                                     {(unread > 0).then(|| view! { <span class="count">{unread}</span> })}
                                 </a>
                             }
                         }
                     />
-                    <button class="link small" on:click=new_folder>{t("app.new_folder")}</button>
+                    <button class="link small" on:click=new_folder><Icon name="folder-plus" />{t("app.new_folder")}</button>
                 </nav>
                 <div class="account">
                     <div class="who" title=move || ctx.account.get().map(|a| a.fingerprint).unwrap_or_default()>
@@ -140,7 +165,7 @@ fn Shell(children: Children) -> impl IntoView {
                         menu_open.update(|v| *v = !*v)
                     }
                 >
-                    "☰"
+                    <Icon name="menu" />
                 </button>
                 {children()}
             </div>

@@ -24,7 +24,12 @@ Users with two-factor authentication then enter the 6-digit code from their auth
 - New mail appears by itself within a second (live updates).
 - HTML mail is shown in a locked-down frame: no scripts, and **remote images and other remote content are blocked** so senders cannot track when you open a message. A notice says when something was blocked.
 - Badges show when an external sender encrypted the message with PGP themselves, and whether the sender passed the DKIM/SPF/DMARC checks. *Show details* lists all headers.
-- Toolbar: reply, reply all, forward, archive, delete, mark as spam / not spam, move to a folder, star, mark unread, download as `.eml`.
+- Toolbar (icons, with their names as tooltips): reply, reply all, forward, archive, delete, mark as spam / not spam, move to a folder, star, mark unread, view source, details, download as `.eml`.
+- **View source** shows the raw message as stored; for PGP/MIME mail it also shows the decrypted inner message. It can be copied or downloaded.
+- **Details** lists every header, the SPF/DKIM/DMARC results from `Authentication-Results`, the folder, size, flags and how the message was encrypted.
+- **Right-click** a message for a menu: open, reply, forward, mark read/unread, star, move to or copy to a folder, archive, spam, delete, view source and details. Right-click a folder to open it, mark it all read, empty it (Trash and Spam), rename or delete it (your own folders), or create a new folder. Shift+F10 or the menu key opens the menu from the keyboard; arrow keys move through it.
+- **Select** messages with their check boxes (Shift-click selects a range). The list toolbar then archives, deletes, marks spam, marks read or unread, stars or moves all of them, and the context menu acts on all of them.
+- **Drag** messages onto a folder in the sidebar to move them; hold Ctrl (or Alt / ⌘) to copy instead. Dragging a selected message drags the whole selection.
 
 ![HTML mail with remote images blocked](../screenshot/reader-html.png)
 
@@ -43,6 +48,8 @@ As you type recipients, the composer shows how the message will travel:
 New messages are written as **rich text** by default: the toolbar has bold, italic, underline, strike-through, lists, quotes and links. The message is sent as HTML with a plain-text alternative made from it, and only a small set of safe tags and `http`/`https`/`mailto` links is kept. Press **Plain text** to write plain text instead (formatting is removed after a confirmation); *Settings → Appearance* chooses the default. Replies and forwards quote the original in the same format.
 
 Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are stored encrypted to your own key.
+
+The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.
 
 ## Settings
 

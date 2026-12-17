@@ -4,14 +4,14 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use onyx_proto::{UpdateMessageRequest, flag, role};
 
+use crate::actions;
 use crate::app::back_to_list;
 use crate::i18n::{t, tf};
+use crate::icons::{Icon, IconButton};
+use crate::menu::anchor_of;
 use crate::message::{Parsed, parse};
-use crate::pure::{
-    escape_html, frame_doc, has_remote_content, link_spans, prefixed, quote, quote_html,
-    reply_all_cc, text_to_html,
-};
-use crate::state::{Ctx, Draft, mailbox_label, session, sorted_mailboxes};
+use crate::pure::{frame_doc, has_remote_content, link_spans};
+use crate::state::{Ctx, Modal, mailbox_label, session, sorted_mailboxes};
 use crate::util::{self, human_size, long_date};
 
 #[derive(Clone)]
@@ -72,181 +72,22 @@ pub fn Reader(id: i64) -> impl IntoView {
         }
     });
 
-    let current_role = Memo::new(move |_| {
-        ctx.mailbox_id()
-            .and_then(|m| ctx.mailbox_by_id(m))
-            .and_then(|m| m.role)
-    });
+    let current_role = Memo::new(move |_| ctx.current_role());
 
-    let move_to = move |target: i64| {
-        let Some(s) = session() else { return };
-        ctx.select_next_after(id);
-        spawn_local(async move {
-            let req = UpdateMessageRequest {
-                mailbox_id: Some(target),
-                ..Default::default()
-            };
-            match s.update_message(id, &req).await {
-                Ok(m) => {
-                    ctx.update_row(m);
-                    ctx.reload_mailboxes();
-                }
-                Err(e) => ctx.api_error(e),
-            }
-        });
-    };
-    let move_role = move |r: &'static str| {
-        if let Some(m) = ctx.mailbox_by_role(r) {
-            move_to(m.id);
-        }
-    };
-    let delete_forever = move |_| {
-        if !util::confirm(t("reader.delete_confirm")) {
-            return;
-        }
-        let Some(s) = session() else { return };
-        ctx.select_next_after(id);
-        spawn_local(async move {
-            match s.delete_message(id).await {
-                Ok(()) => {
-                    ctx.remove_row(id);
-                    ctx.reload_mailboxes();
-                }
-                Err(e) => ctx.api_error(e),
-            }
-        });
-    };
     let mark_unread = move |_| {
-        let Some(s) = session() else { return };
         back_to_list(&ctx);
-        spawn_local(async move {
-            let req = UpdateMessageRequest {
-                remove_flags: vec![flag::SEEN.into()],
-                ..Default::default()
-            };
-            match s.update_message(id, &req).await {
-                Ok(m) => {
-                    ctx.update_row(m);
-                    ctx.reload_mailboxes();
-                }
-                Err(e) => ctx.api_error(e),
-            }
-        });
+        actions::set_flag(ctx, vec![id], flag::SEEN, false);
     };
     let toggle_star = move |_| {
-        let Some(s) = session() else { return };
         let on = flagged.get_untracked();
-        spawn_local(async move {
-            let mut req = UpdateMessageRequest::default();
-            if on {
-                req.remove_flags.push(flag::FLAGGED.into());
-            } else {
-                req.add_flags.push(flag::FLAGGED.into());
-            }
-            match s.update_message(id, &req).await {
-                Ok(m) => {
-                    flagged.set(!on);
-                    ctx.update_row(m);
-                }
-                Err(e) => ctx.api_error(e),
-            }
-        });
+        flagged.set(!on);
+        actions::set_flag(ctx, vec![id], flag::FLAGGED, !on);
     };
-
     let compose_from = move |kind: &'static str| {
-        let State::Ready(p) = state.get_untracked() else {
-            return;
-        };
-        let me: Vec<String> = ctx
-            .account
-            .get_untracked()
-            .map(|a| a.addresses.iter().map(|x| x.to_lowercase()).collect())
-            .unwrap_or_default();
-        let outgoing = current_role
-            .get_untracked()
-            .is_some_and(|r| r == role::SENT || r == role::DRAFTS);
-        // The original as HTML, for a rich-text reply or forward.
-        let original_html = || match &p.html {
-            Some(h) => onyx_client::html::sanitize_quoted(h),
-            None => text_to_html(&p.text),
-        };
-        let draft = match kind {
-            "edit" => crate::compose::draft_from_parts(
-                p.to.clone(),
-                p.cc.clone(),
-                p.subject.clone(),
-                p.text.clone(),
-                p.html.clone(),
-                p.attachments
-                    .iter()
-                    .map(|a| (a.name.clone(), a.ctype.clone(), a.data.clone()))
-                    .collect(),
-                id,
-            ),
-            "forward" => {
-                let fields = [
-                    (t("reader.from"), p.from.clone()),
-                    (t("reader.date"), long_date(p.date)),
-                    (t("reader.subject"), p.subject.clone()),
-                    (t("reader.to"), p.to.join(", ")),
-                ];
-                let mut body = format!("\n\n{}\n", t("reader.forwarded"));
-                for (k, v) in &fields {
-                    body.push_str(&format!("{k}: {v}\n"));
-                }
-                body.push('\n');
-                body.push_str(&p.text);
-                let mut html = format!(
-                    "<div><br></div><div><br></div><div>{}</div>",
-                    escape_html(t("reader.forwarded"))
-                );
-                for (k, v) in &fields {
-                    html.push_str(&format!(
-                        "<div><b>{}:</b> {}</div>",
-                        escape_html(k),
-                        escape_html(v)
-                    ));
-                }
-                html.push_str("<div><br></div>");
-                html.push_str(&original_html());
-                Draft {
-                    subject: prefixed("Fwd:", &p.subject),
-                    body,
-                    html: Some(html),
-                    attachments: p
-                        .attachments
-                        .iter()
-                        .map(|a| (a.name.clone(), a.ctype.clone(), a.data.clone()))
-                        .collect(),
-                    ..Default::default()
-                }
-            }
-            _ => {
-                let primary = if outgoing {
-                    p.to.join(", ")
-                } else {
-                    p.reply_to.clone().unwrap_or_else(|| p.from.clone())
-                };
-                let mut cc = String::new();
-                if kind == "all" {
-                    cc = reply_all_cc(&p.to, &p.cc, &me, &primary).join(", ");
-                }
-                let intro = tf(
-                    "reader.wrote",
-                    &[("date", &long_date(p.date)), ("from", &p.from)],
-                );
-                Draft {
-                    to: primary,
-                    cc,
-                    subject: prefixed("Re:", &p.subject),
-                    body: quote(&intro, &p.text),
-                    html: Some(quote_html(&intro, &original_html())),
-                    in_reply_to: p.message_id.clone(),
-                    ..Default::default()
-                }
-            }
-        };
-        ctx.compose.set(Some(draft));
+        if let State::Ready(p) = state.get_untracked() {
+            ctx.compose
+                .set(Some(actions::reply_draft(ctx, id, &p, kind)));
+        }
     };
 
     let other_folders = move || {
@@ -258,14 +99,14 @@ pub fn Reader(id: i64) -> impl IntoView {
     };
 
     view! {
-        <div class="toolbar">
-            <button class="icon back" title=t("reader.back") on:click=move |_| back_to_list(&ctx)>"←"</button>
+        <div class="toolbar" role="toolbar" aria-label=t("reader.actions")>
+            <IconButton name="back" class="back" label=t("reader.back") on_click=move |_| back_to_list(&ctx) />
             <Show when=move || current_role.get().as_deref() == Some(role::DRAFTS)>
-                <button class="primary" on:click=move |_| compose_from("edit")>{t("reader.edit_draft")}</button>
+                <button class="primary" on:click=move |_| compose_from("edit")><Icon name="edit" />{t("reader.edit_draft")}</button>
             </Show>
-            <button on:click=move |_| compose_from("reply")>{t("reader.reply")}</button>
-            <button on:click=move |_| compose_from("all")>{t("reader.reply_all")}</button>
-            <button on:click=move |_| compose_from("forward")>{t("reader.forward")}</button>
+            <IconButton name="reply" label=t("reader.reply") on_click=move |_| compose_from("reply") />
+            <IconButton name="reply-all" label=t("reader.reply_all") on_click=move |_| compose_from("all") />
+            <IconButton name="forward" label=t("reader.forward") on_click=move |_| compose_from("forward") />
             <span class="sep"></span>
             {move || {
                 let r = current_role.get();
@@ -274,27 +115,35 @@ pub fn Reader(id: i64) -> impl IntoView {
                 let in_archive = r.as_deref() == Some(role::ARCHIVE);
                 view! {
                     {(!in_archive && !in_trash).then(|| view! {
-                        <button on:click=move |_| move_role(role::ARCHIVE)>{t("reader.archive")}</button>
+                        <IconButton name="archive" label=t("reader.archive")
+                            on_click=move |_| actions::move_to_role(ctx, vec![id], role::ARCHIVE) />
                     })}
-                    {if in_trash {
-                        view! { <button class="danger" on:click=delete_forever>{t("reader.delete_forever")}</button> }.into_any()
-                    } else {
-                        view! { <button on:click=move |_| move_role(role::TRASH)>{t("reader.delete")}</button> }.into_any()
-                    }}
                     {if in_spam {
-                        view! { <button on:click=move |_| move_role(role::INBOX)>{t("reader.not_spam")}</button> }.into_any()
+                        view! { <IconButton name="not-spam" label=t("reader.not_spam")
+                            on_click=move |_| actions::move_to_role(ctx, vec![id], role::INBOX) /> }.into_any()
                     } else if !in_trash {
-                        view! { <button on:click=move |_| move_role(role::SPAM)>{t("reader.spam")}</button> }.into_any()
+                        view! { <IconButton name="spam" label=t("reader.spam")
+                            on_click=move |_| actions::move_to_role(ctx, vec![id], role::SPAM) /> }.into_any()
                     } else {
                         ().into_any()
+                    }}
+                    {if in_trash {
+                        view! { <IconButton name="trash" class="danger" label=t("reader.delete_forever")
+                            on_click=move |_| actions::delete_forever(ctx, vec![id]) /> }.into_any()
+                    } else {
+                        view! { <IconButton name="trash" label=t("reader.delete")
+                            on_click=move |_| actions::move_to_role(ctx, vec![id], role::TRASH) /> }.into_any()
                     }}
                 }
             }}
             <select
                 class="move"
                 title=t("reader.move_title")
+                aria-label=t("reader.move_title")
                 on:change=move |ev| {
-                    if let Ok(target) = util::input_value(&ev).parse::<i64>() { move_to(target) }
+                    if let Ok(target) = util::input_value(&ev).parse::<i64>() {
+                        actions::move_msgs(ctx, vec![id], target)
+                    }
                 }
             >
                 <option value="" selected>{t("reader.move")}</option>
@@ -303,15 +152,21 @@ pub fn Reader(id: i64) -> impl IntoView {
                 }).collect_view()}
             </select>
             <span class="grow"></span>
-            <button class="icon" title=t("mail.star") on:click=toggle_star>
-                {move || if flagged.get() { "★" } else { "☆" }}
-            </button>
-            <button class="icon" title=t("reader.mark_unread") on:click=mark_unread>"●"</button>
-            <button class="icon" title=t("reader.download_eml") on:click=move |_| {
+            <IconButton name="star" class=Signal::derive(move || if flagged.get() { "star on".to_string() } else { "star".to_string() }) label=t("mail.star")
+                pressed=Signal::derive(move || flagged.get()) on_click=toggle_star />
+            <IconButton name="unread" label=t("reader.mark_unread") on_click=mark_unread />
+            <IconButton name="source" label=t("menu.view_source") on_click=move |_| ctx.modal.set(Some(Modal::Source(id))) />
+            <IconButton name="info" label=t("menu.details") on_click=move |_| ctx.modal.set(Some(Modal::Details(id))) />
+            <IconButton name="download" label=t("reader.download_eml") on_click=move |_| {
                 if let State::Ready(p) = state.get_untracked() {
                     util::download(&format!("message-{id}.eml"), "message/rfc822", &p.raw);
                 }
-            }>"⤓"</button>
+            } />
+            <IconButton name="more" label=t("menu.more") on_click=move |ev| {
+                ev.stop_propagation();
+                let (x, y) = anchor_of(&ev);
+                actions::message_menu(ctx, id, x, y);
+            } />
         </div>
         {move || match state.get() {
             State::Loading => view! { <p class="placeholder">{t("reader.decrypting")}</p> }.into_any(),
@@ -365,7 +220,7 @@ fn MessageBody(p: Arc<Parsed>, auth: Option<String>) -> impl IntoView {
                         let label = format!("{} · {}", a.name, human_size(a.data.len()));
                         view! {
                             <button class="chip" title=t("reader.download") on:click=move |_| util::download(&a.name, &a.ctype, &a.data)>
-                                "📎 " {label}
+                                <Icon name="attach" /> {label}
                             </button>
                         }
                     }).collect_view()}

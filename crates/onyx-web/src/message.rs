@@ -28,6 +28,8 @@ pub struct Parsed {
     /// The sender encrypted this message to us with PGP/MIME.
     pub pgp_mime: bool,
     pub raw: Arc<Vec<u8>>,
+    /// The decrypted inner message of a PGP/MIME message.
+    pub inner_raw: Option<Arc<Vec<u8>>>,
 }
 
 /// Parse a decrypted RFC 5322 message for display. `decrypt` opens an
@@ -141,8 +143,114 @@ pub fn parse(raw: Vec<u8>, received_at: i64, decrypt: &dyn Fn(&[u8]) -> Option<V
         text,
         attachments,
         pgp_mime,
+        inner_raw: inner_raw.map(Arc::new),
         raw: Arc::new(raw),
     }
+}
+
+/// The header fields of a message in order, as (name, value) with folded
+/// lines joined. Values are shown as sent (encoded words are not decoded).
+pub fn header_fields(raw: &[u8]) -> Vec<(String, String)> {
+    let text = String::from_utf8_lossy(raw);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            break; // end of the header section
+        }
+        if line.starts_with([' ', '\t']) {
+            if let Some((_, v)) = out.last_mut() {
+                v.push(' ');
+                v.push_str(line.trim());
+            }
+            continue;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            out.push((name.trim().to_string(), value.trim().to_string()));
+        }
+    }
+    out
+}
+
+/// One check in an `Authentication-Results` header (RFC 8601).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AuthCheck {
+    /// The server that did the check.
+    pub server: String,
+    /// spf, dkim, dmarc, arc, ...
+    pub method: String,
+    /// pass, fail, softfail, neutral, none, temperror, permerror, ...
+    pub result: String,
+    /// The rest: reason and properties such as `header.d=example.com`.
+    pub detail: String,
+}
+
+impl AuthCheck {
+    pub fn passed(&self) -> bool {
+        self.result.eq_ignore_ascii_case("pass")
+    }
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.result.to_ascii_lowercase().as_str(),
+            "fail" | "softfail" | "permerror"
+        )
+    }
+}
+
+/// Remove RFC 5322 comments `( ... )`, which may nest.
+fn strip_comments(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut depth = 0usize;
+    let mut quoted = false;
+    for c in s.chars() {
+        match c {
+            '"' if depth == 0 => {
+                quoted = !quoted;
+                out.push(c);
+            }
+            '(' if !quoted => depth += 1,
+            ')' if !quoted && depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Every check in the message's `Authentication-Results` headers.
+pub fn auth_checks(raw: &[u8]) -> Vec<AuthCheck> {
+    let mut out = Vec::new();
+    for (name, value) in header_fields(raw) {
+        if !name.eq_ignore_ascii_case("Authentication-Results") {
+            continue;
+        }
+        let value = strip_comments(&value);
+        let mut parts = value.split(';').map(str::trim);
+        let server = parts
+            .next()
+            .unwrap_or_default()
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        for part in parts {
+            let Some((method, rest)) = part.split_once('=') else {
+                continue; // "none"
+            };
+            let rest = rest.trim();
+            let (result, detail) = match rest.split_once(char::is_whitespace) {
+                Some((r, d)) => (r, d.trim()),
+                None => (rest, ""),
+            };
+            out.push(AuthCheck {
+                server: server.clone(),
+                method: method.trim().to_ascii_lowercase(),
+                result: result.to_ascii_lowercase(),
+                detail: detail.split_whitespace().collect::<Vec<_>>().join(" "),
+            });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -172,6 +280,36 @@ mod tests {
         assert_eq!(pdf.ctype, "application/pdf");
         assert_eq!(pdf.data.as_slice(), b"%PDF-1.4");
         assert!(!p.pgp_mime);
+    }
+
+    #[test]
+    fn headers_are_unfolded_in_order() {
+        let raw = b"Received: from a\r\n\tby b; Mon, 1 Jan 2024\r\nSubject: Hi\r\nX-Empty:\r\n\r\nBody: not a header\r\n";
+        let h = header_fields(raw);
+        assert_eq!(
+            h,
+            vec![
+                ("Received".into(), "from a by b; Mon, 1 Jan 2024".into()),
+                ("Subject".into(), "Hi".into()),
+                ("X-Empty".into(), String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn authentication_results() {
+        let raw = b"Authentication-Results: mx.onyx.test;\r\n dkim=pass (2048-bit key) header.d=ex.com header.s=s1;\r\n spf=softfail (sender IP is 1.2.3.4) smtp.mailfrom=ex.com;\r\n dmarc=fail header.from=ex.com\r\nAuthentication-Results: other.test; none\r\nSubject: x\r\n\r\n";
+        let c = auth_checks(raw);
+        assert_eq!(c.len(), 3, "{c:?}");
+        assert_eq!(c[0].server, "mx.onyx.test");
+        assert_eq!(c[0].method, "dkim");
+        assert!(c[0].passed());
+        assert_eq!(c[0].detail, "header.d=ex.com header.s=s1");
+        assert_eq!(c[1].method, "spf");
+        assert!(c[1].failed());
+        assert_eq!(c[1].detail, "smtp.mailfrom=ex.com");
+        assert_eq!(c[2].method, "dmarc");
+        assert_eq!(c[2].result, "fail");
     }
 
     #[test]
