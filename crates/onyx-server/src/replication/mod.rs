@@ -198,6 +198,9 @@ pub struct UserState {
     /// Domains whose catch-all this account is.
     #[serde(default)]
     pub catchall: Vec<String>,
+    /// Own storage quota (None: the server default).
+    #[serde(default)]
+    pub quota_bytes: Option<i64>,
 }
 
 /// A masked address, sent whole on every change.
@@ -383,10 +386,12 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         totp_pending: Option<Vec<u8>>,
         totp_last_step: i64,
         created_at: i64,
+        quota_bytes: Option<i64>,
     }
     let Some(r): Option<Row> = sqlx::query_as(
         "SELECT guid, state_hlc, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key,
-                fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_pending, totp_last_step, created_at
+                fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_pending, totp_last_step, created_at,
+                quota_bytes
          FROM users WHERE id = ?",
     )
     .bind(user_id)
@@ -447,6 +452,7 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         invites,
         allow_senders,
         catchall,
+        quota_bytes: r.quota_bytes,
     }))
 }
 

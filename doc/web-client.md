@@ -99,6 +99,7 @@ Replying to a message that came in on a masked address sends from that address, 
 
 ![Settings](../screenshot/settings.png)
 
+- **Storage**: how much encrypted mail you keep and, if the administrator set a quota, how much of it you use. Trash and Spam count too, so empty them to free space. When the mailbox is full, new mail is refused (senders get a temporary error, and a message larger than the space left is refused) and you cannot save drafts or send with a copy in Sent.
 - **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
 ![Two-factor setup](../screenshot/settings-2fa.png)

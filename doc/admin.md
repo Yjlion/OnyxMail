@@ -11,7 +11,7 @@ Sign in as an administrator and choose **Administration** in the sidebar.
 | Tab | What you can do |
 |---|---|
 | **Overview** | Active users, stored messages, encrypted storage, outbound queue length, uptime. TLS certificate source and expiry (warns when fewer than 14 days are left or Let's Encrypt is still pending), listeners, relay, DKIM selector. |
-| **Users** | Create users (one-time signup link with a *Copy* button), list them with state, message count, storage and aliases. Disable or enable an account, issue a *new link* to someone who has not signed up yet, *reset* an account, turn off its two-factor authentication (*Reset 2FA*), or delete it. |
+| **Users** | Create users (one-time signup link with a *Copy* button), list them with state, message count, storage, quota and aliases. Click a user's quota to change it (a size such as `5G`, `0` for unlimited, empty for the server default). Disable or enable an account, issue a *new link* to someone who has not signed up yet, *reset* an account, turn off its two-factor authentication (*Reset 2FA*), or delete it. |
 | **Outbound queue** | Messages to other servers that are not delivered yet, with attempts, next try and the last error. *Retry all now* or *Drop* a message. |
 | **DNS records** | Every record to publish, with a *Copy* button per value. **Catch-all addresses**: per domain, the user that receives mail for addresses that do not exist (see [sub-addresses and catch-all](configuration.md#addressing-sub-addresses)). |
 | **DMARC** | Reports other providers send about mail using your domains, if [`[dmarc_reports]`](configuration.md#dmarc_reports-receive-dmarc-reports) is set: per domain, messages that passed and failed, how many the receivers quarantined or rejected, a chart per day (with a table view), the sources that fail most (spoofers, or your own services missing SPF or DKIM), each aggregate report with its rows, and failure reports with the failing message's headers. Choose a domain and a period of 7 to 365 days. |
@@ -44,6 +44,7 @@ The commands refuse to run as a user other than the owner of `data_dir`: run as 
 | `onyx-server user add ADDR [--admin] [--days N]` | Create a user and print a signup link. |
 | `onyx-server user list` | Users with state (`active`, `invited`, `disabled`) and message counts. |
 | `onyx-server user disable ADDR` / `enable ADDR` | Block or allow login and mail delivery. Disabling signs the user out everywhere. Mail to a disabled user is rejected. |
+| `onyx-server user quota ADDR SIZE` | Set the storage quota: a size such as `5G`, `default` (the `[limits] default_quota`) or `unlimited`. `user list` shows storage and quota. |
 | `onyx-server user reset ADDR --yes` | Forgotten password: delete the user's keys **and all their mail**, then print a new signup link. |
 | `onyx-server user reset-2fa ADDR` | Turn off two-factor authentication for a user who lost their phone and recovery codes. Mail and password are unchanged. Verify who is asking first. |
 | `onyx-server user delete ADDR --yes` | Delete the user and all their mail. |

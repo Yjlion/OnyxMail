@@ -13,6 +13,7 @@ pub fn SettingsPage() -> impl IntoView {
         <section class="settings">
             <h2>{t("settings.title")}</h2>
             <AccountCard />
+            <StorageCard />
             <AppearanceCard />
             <SearchCard />
             <PasswordCard />
@@ -95,6 +96,54 @@ fn AccountCard() -> impl IntoView {
                         {a.is_admin.then(|| view! { <dt>{t("settings.role")}</dt><dd>{t("settings.administrator")}</dd> })}
                     </dl>
                     <p class="muted small">{t("settings.fingerprint_hint")}</p>
+                </div>
+            }
+        })
+    }
+}
+
+/// Storage used and the quota.
+#[component]
+fn StorageCard() -> impl IntoView {
+    let usage = RwSignal::new(None::<onyx_proto::Usage>);
+    if let Some(s) = session() {
+        spawn_local(async move {
+            if let Ok(u) = s.usage().await {
+                usage.set(Some(u));
+            }
+        });
+    }
+    move || {
+        usage.get().map(|u| {
+            let used = util::human_size(u.used as usize);
+            let body = match u.quota {
+                Some(q) => {
+                    let pct = (u.used as f64 * 100.0 / q as f64).min(100.0);
+                    let label = tf(
+                        "storage.used_of",
+                        &[
+                            ("used", &used),
+                            ("quota", &util::human_size(q as usize)),
+                            ("pct", &format!("{pct:.0}")),
+                        ],
+                    );
+                    let warn = pct >= 90.0;
+                    view! {
+                        <div class="progress" class:warn=warn role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{pct:.0}") aria-label=label.clone()>
+                            <span style=format!("width: {pct:.1}%")></span>
+                        </div>
+                        <p class="small">{label}</p>
+                        {(u.used >= q).then(|| view! { <p class="error-text small">{t("storage.full")}</p> })}
+                    }
+                    .into_any()
+                }
+                None => view! { <p class="small">{tf("storage.used_unlimited", &[("used", &used)])}</p> }.into_any(),
+            };
+            view! {
+                <div class="card">
+                    <h3>{t("storage.title")}</h3>
+                    {body}
+                    <p class="muted small">{t("storage.hint")}</p>
                 </div>
             }
         })

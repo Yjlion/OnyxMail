@@ -244,6 +244,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-
 .snippet mark { background: var(--warn-bg); color: var(--text); border-radius: 3px; padding: 0 1px; }
 .progress { height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.progress.warn > span { background: var(--danger); }
 .star { background: none; border: none; color: var(--muted); padding: 0 4px; font-size: 15px; align-self: flex-start; }
 .star.on { color: #e6a700; }
 .placeholder { color: var(--muted); padding: 24px; text-align: center; }

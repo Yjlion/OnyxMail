@@ -1,6 +1,6 @@
 # Two servers: replication
 
-OnyxMail can run on **two servers in two places**, each with its own disk. Both receive mail as MX hosts and both serve the web client, the bridge and the admin portal. Every change made on one server is copied to the other: accounts, passwords, 2FA, aliases, catch-all addresses, folders, messages and flags. If one server or its site goes down, the other carries on alone. When it comes back, it catches up by itself.
+OnyxMail can run on **two servers in two places**, each with its own disk. Both receive mail as MX hosts and both serve the web client, the bridge and the admin portal. Every change made on one server is copied to the other: accounts, passwords, 2FA, aliases, quotas, catch-all addresses, folders, messages and flags. If one server or its site goes down, the other carries on alone. When it comes back, it catches up by itself.
 
 It works like Dovecot's replicator: two equal servers and no shared storage. It is built for slow or unreliable links between sites and needs little care.
 

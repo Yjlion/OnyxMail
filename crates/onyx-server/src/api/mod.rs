@@ -29,6 +29,7 @@ pub fn router(st: State) -> Router {
         .route("/auth/password", post(account::change_password))
         .route("/account", get(account::account))
         .route("/account/prefs", axum::routing::put(account::set_prefs))
+        .route("/account/usage", get(account::usage))
         .route("/auth/totp/setup", post(account::totp_setup))
         .route("/auth/totp/enable", post(account::totp_enable))
         .route("/auth/totp/disable", post(account::totp_disable))
@@ -89,6 +90,10 @@ pub fn router(st: State) -> Router {
         .route("/admin/catchall/{domain}", delete(admin::clear_catchall))
         .route("/admin/users", get(admin::users).post(admin::add_user))
         .route("/admin/users/{id}", delete(admin::delete_user))
+        .route(
+            "/admin/users/{id}/quota",
+            axum::routing::put(admin::set_quota),
+        )
         .route("/admin/users/{id}/{action}", post(admin::user_action))
         .route("/admin/queue", get(admin::queue))
         .route("/admin/queue/retry", post(admin::queue_retry))

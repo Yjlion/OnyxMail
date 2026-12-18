@@ -89,7 +89,7 @@ impl Handler for LmtpHandler {
             return Ok(());
         }
         match self.mx.resolve_rcpt(rcpt).await {
-            Some(_) => Ok(()),
+            Some(r) => self.mx.quota_ok(&r, 0).await,
             None => Err(Reply::new(550, "5.1.1 No such user here")),
         }
     }
@@ -144,6 +144,11 @@ impl Handler for LmtpHandler {
             let user = &resolved.user;
             if let Some(r) = done.get(&user.id) {
                 replies.push(r.clone());
+                continue;
+            }
+            if let Err(r) = self.mx.quota_ok(&resolved, raw.len() as u64).await {
+                done.insert(user.id, r.clone());
+                replies.push(r);
                 continue;
             }
             let spam =

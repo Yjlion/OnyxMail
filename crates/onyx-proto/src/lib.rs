@@ -631,6 +631,51 @@ pub struct AdminUser {
     /// Two-factor authentication is enabled.
     #[serde(default)]
     pub totp: bool,
+    /// Storage quota that applies, in bytes; None when unlimited.
+    #[serde(default)]
+    pub quota: Option<u64>,
+    /// The user has a quota of their own (not the server default).
+    #[serde(default)]
+    pub quota_custom: bool,
+}
+
+/// `PUT /admin/users/{id}/quota`: bytes, 0 for unlimited, null for the
+/// server default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuotaRequest {
+    pub quota: Option<u64>,
+}
+
+/// Parse a size: a number of bytes, optionally followed by K, M, G or T
+/// (powers of 1024, an optional trailing "B" or "iB" is ignored).
+pub fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim().to_ascii_uppercase();
+    let s = s
+        .strip_suffix("IB")
+        .or_else(|| s.strip_suffix('B'))
+        .unwrap_or(&s);
+    let (num, mult) = match s.chars().last()? {
+        'K' => (&s[..s.len() - 1], 1u64 << 10),
+        'M' => (&s[..s.len() - 1], 1 << 20),
+        'G' => (&s[..s.len() - 1], 1 << 30),
+        'T' => (&s[..s.len() - 1], 1 << 40),
+        _ => (s, 1),
+    };
+    let num = num.trim();
+    if let Ok(n) = num.parse::<u64>() {
+        return n.checked_mul(mult);
+    }
+    let f: f64 = num.parse().ok()?;
+    (f.is_finite() && f >= 0.0).then_some((f * mult as f64) as u64)
+}
+
+/// `GET /account/usage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Bytes of (encrypted) mail stored.
+    pub used: u64,
+    /// The storage quota in bytes; None when unlimited.
+    pub quota: Option<u64>,
 }
 
 /// A domain's catch-all: mail for unknown addresses on `domain` goes to `user`.

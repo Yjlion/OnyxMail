@@ -20,6 +20,7 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | POST | `/auth/logout` | Revoke the current session. |
 | POST | `/auth/password` | Current auth key, new salt/auth key/sealed key. Revokes other sessions. |
 | GET | `/account` | The signed-in account (addresses, fingerprint, admin flag, preferences, 2FA state). |
+| GET | `/account/usage` | `{used, quota}`: bytes of encrypted mail stored, and the quota (`null` when unlimited). |
 | PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`. |
 | GET/POST | `/aliases` | List / add an alias. |
 | DELETE | `/aliases/{address}` | Remove an alias. |
@@ -54,6 +55,7 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/admin/dns` | DNS records to publish. |
 | GET/POST | `/admin/users` | List users / create one (`{address, is_admin, days}` → signup link). |
 | POST | `/admin/users/{id}/{action}` | `disable`, `enable`, `reset-2fa`, `reset` (returns a new link) or `invite` (new link for a pending user). |
+| PUT | `/admin/users/{id}/quota` | `{quota}`: bytes, `0` for unlimited, `null` for the server's `default_quota`. Returns the user list. |
 | DELETE | `/admin/users/{id}` | Delete a user and their mail. |
 | GET/PUT | `/admin/catchall` | Catch-all addresses / set one (`{domain, user}`). |
 | DELETE | `/admin/catchall/{domain}` | Remove a domain's catch-all. |
@@ -72,4 +74,4 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | `/.well-known/openpgpkey/…` | Web Key Directory (direct and advanced methods) for users' public keys. |
 | `/.well-known/acme-challenge/{token}` | ACME HTTP-01 challenges (also on port 80). |
 
-Errors are returned as `{"error": "<code>", "message": "<text>"}` with a matching status: `bad_request` 400, `unauthorized`/`invalid_credentials` 401, `forbidden` 403, `not_found` 404, `conflict` 409, `too_large` 413, `rate_limited` 429, `internal` 500.
+Errors are returned as `{"error": "<code>", "message": "<text>"}` with a matching status: `bad_request` 400, `unauthorized`/`invalid_credentials` 401, `forbidden` 403, `not_found` 404, `conflict` 409, `too_large` 413, `rate_limited` 429, `quota_exceeded` 507 (your mailbox, or an internal recipient's, is full), `internal` 500.

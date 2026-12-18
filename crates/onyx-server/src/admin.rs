@@ -227,7 +227,7 @@ pub async fn user_by_id(pool: &SqlitePool, id: i64) -> anyhow::Result<store::Use
         .with_context(|| format!("no such user: #{id}"))
 }
 
-pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
+pub async fn list_users(pool: &SqlitePool, cfg: &Config) -> anyhow::Result<Vec<AdminUser>> {
     type Row = (
         i64,
         String,
@@ -239,10 +239,11 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
         i64,
         i64,
         bool,
+        Option<i64>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.public_key IS NOT NULL,
-                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL
+                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL, u.quota_bytes
          FROM users u LEFT JOIN messages m ON m.user_id = u.id
          GROUP BY u.id ORDER BY u.username",
     )
@@ -266,7 +267,12 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
                 bytes,
                 created,
                 totp,
+                quota_bytes,
             )| {
+                let quota = match quota_bytes {
+                    Some(q) => q.max(0) as u64,
+                    None => cfg.limits.default_quota,
+                };
                 AdminUser {
                     id,
                     address,
@@ -289,10 +295,26 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
                         .collect(),
                     created_at: created,
                     totp,
+                    quota: (quota > 0).then_some(quota),
+                    quota_custom: quota_bytes.is_some(),
                 }
             },
         )
         .collect())
+}
+
+/// Set a user's storage quota: bytes, 0 for unlimited, None for the
+/// server default.
+pub async fn set_quota(pool: &SqlitePool, user_id: i64, quota: Option<u64>) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE users SET quota_bytes = ? WHERE id = ?")
+        .bind(quota.map(|q| q.min(i64::MAX as u64) as i64))
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    repl::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Disable (logging the user out everywhere and refusing their mail) or re-enable.

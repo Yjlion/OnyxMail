@@ -453,6 +453,11 @@ impl Session {
     // ----- two-factor authentication -----
 
     /// Start enrolment: returns the secret to show as a QR code.
+    /// Storage used and the quota.
+    pub async fn usage(&self) -> Result<Usage> {
+        self.client.get("/account/usage").await
+    }
+
     pub async fn totp_setup(&self) -> Result<TotpSetupResponse> {
         self.client.post("/auth/totp/setup", &()).await
     }
@@ -863,6 +868,17 @@ impl Session {
 
     pub async fn admin_delete_user(&self, id: i64) -> Result<()> {
         self.delete_path(&format!("/admin/users/{id}")).await
+    }
+
+    /// Set a user's quota: bytes, 0 for unlimited, None for the default.
+    pub async fn admin_set_quota(&self, id: i64, quota: Option<u64>) -> Result<Vec<AdminUser>> {
+        self.client
+            .send_json(
+                reqwest::Method::PUT,
+                &format!("/admin/users/{id}/quota"),
+                &QuotaRequest { quota },
+            )
+            .await
     }
 
     pub async fn admin_catchall(&self) -> Result<Vec<CatchAll>> {

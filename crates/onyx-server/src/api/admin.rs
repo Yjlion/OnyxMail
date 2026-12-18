@@ -6,7 +6,8 @@ use axum::extract::{FromRequestParts, Path, Query, State as AxState};
 use axum::http::request::Parts;
 use onyx_proto::{
     AdminOverview, AdminUser, CatchAll, DmarcFailure, DmarcQuery, DmarcReportDetail,
-    DmarcReportInfo, DmarcSummary, DnsRecord, InviteResponse, NewUserRequest, QueueItem, TlsStatus,
+    DmarcReportInfo, DmarcSummary, DnsRecord, InviteResponse, NewUserRequest, QueueItem,
+    QuotaRequest, TlsStatus,
 };
 
 use crate::admin;
@@ -112,8 +113,22 @@ pub async fn clear_catchall(
     Ok(())
 }
 
+pub async fn set_quota(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Path(id): Path<i64>,
+    Json(req): Json<QuotaRequest>,
+) -> Result<Json<Vec<AdminUser>>> {
+    let u = admin::user_by_id(&st.db, id)
+        .await
+        .map_err(|_| Error::NotFound)?;
+    admin::set_quota(&st.db, id, req.quota).await?;
+    tracing::info!(user = u.username, quota = ?req.quota, "admin set quota");
+    Ok(Json(admin::list_users(&st.db, &st.cfg).await?))
+}
+
 pub async fn users(_a: Admin, AxState(st): AxState<State>) -> Result<Json<Vec<AdminUser>>> {
-    Ok(Json(admin::list_users(&st.db).await?))
+    Ok(Json(admin::list_users(&st.db, &st.cfg).await?))
 }
 
 pub async fn add_user(

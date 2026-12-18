@@ -29,6 +29,8 @@ pub struct User {
     /// Sealed TOTP secret (see `totp::seal`) when 2FA is enabled.
     pub totp_secret: Option<Vec<u8>>,
     pub totp_last_step: i64,
+    /// Own storage quota: None follows the server default, 0 is unlimited.
+    pub quota_bytes: Option<i64>,
 }
 
 impl User {
@@ -37,12 +39,21 @@ impl User {
         !self.disabled && self.public_key.is_some() && self.auth_hash.is_some()
     }
 
+    /// The storage quota that applies, in bytes; None when unlimited.
+    pub fn quota(&self, cfg: &crate::config::Config) -> Option<u64> {
+        let q = match self.quota_bytes {
+            Some(q) => q.max(0) as u64,
+            None => cfg.limits.default_quota,
+        };
+        (q > 0).then_some(q)
+    }
+
     pub fn prefs(&self) -> onyx_proto::Prefs {
         serde_json::from_str(&self.prefs).unwrap_or_default()
     }
 }
 
-const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_last_step";
+const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_last_step, quota_bytes";
 
 pub async fn user_by_id(db: &SqlitePool, id: i64) -> Result<Option<User>> {
     Ok(sqlx::query_as::<_, User>(AssertSqlSafe(format!(
@@ -197,6 +208,37 @@ pub async fn resolve(db: &SqlitePool, separator: &str, addr: &str) -> Result<Opt
             .map(|u| found((u, Via::CatchAll), addr, None))),
         None => Ok(None),
     }
+}
+
+/// Bytes of (encrypted) mail the user stores.
+pub async fn usage(db: &SqlitePool, user_id: i64) -> Result<u64> {
+    let n: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM messages WHERE user_id = ?")
+            .bind(user_id)
+            .fetch_one(db)
+            .await?;
+    Ok(n.max(0) as u64)
+}
+
+/// Refuse to store `extra` more bytes for `user` when that would exceed
+/// their quota. `whose` names the mailbox in the error ("your", or the
+/// recipient's address).
+pub async fn check_quota(
+    st: &AppState,
+    user: &User,
+    extra: u64,
+    whose: Option<&str>,
+) -> Result<()> {
+    let Some(quota) = user.quota(&st.cfg) else {
+        return Ok(());
+    };
+    if usage(&st.db, user.id).await? + extra > quota {
+        return Err(Error::QuotaExceeded(match whose {
+            None => "your mailbox is full: delete some mail (and empty the Trash) first".into(),
+            Some(a) => format!("the mailbox of {a} is full"),
+        }));
+    }
+    Ok(())
 }
 
 pub async fn addresses(db: &SqlitePool, user: &User) -> Result<Vec<String>> {

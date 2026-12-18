@@ -225,6 +225,13 @@ pub async fn account(S(st): S<State>, a: AuthUser) -> Result<Json<Account>> {
     Ok(Json(account_of(&st, &a.user).await?))
 }
 
+pub async fn usage(S(st): S<State>, a: AuthUser) -> Result<Json<Usage>> {
+    Ok(Json(Usage {
+        used: store::usage(&st.db, a.user.id).await?,
+        quota: a.user.quota(&st.cfg),
+    }))
+}
+
 pub async fn change_password(
     S(st): S<State>,
     a: AuthUser,

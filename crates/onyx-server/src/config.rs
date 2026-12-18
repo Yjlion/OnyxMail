@@ -328,6 +328,27 @@ pub struct Limits {
     /// Masked addresses a user may create (deleted ones count too).
     #[serde(default = "default_masked")]
     pub max_masked: u32,
+    /// Storage per user (encrypted mail), for users without a quota of
+    /// their own. A number of bytes or a size such as "5G"; 0 is unlimited.
+    #[serde(default, deserialize_with = "de_size")]
+    pub default_quota: u64,
+}
+
+pub use onyx_proto::parse_size;
+
+fn de_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Size {
+        N(u64),
+        S(String),
+    }
+    match Size::deserialize(d)? {
+        Size::N(n) => Ok(n),
+        Size::S(s) => {
+            parse_size(&s).ok_or_else(|| serde::de::Error::custom(format!("invalid size {s:?}")))
+        }
+    }
 }
 
 impl Default for Limits {
@@ -341,6 +362,7 @@ impl Default for Limits {
             max_contacts: default_contacts(),
             max_allowed_senders: default_allow(),
             max_masked: default_masked(),
+            default_quota: 0,
         }
     }
 }
@@ -617,6 +639,7 @@ send_per_hour = 200
 # max_contacts = 10000          # address-book entries per user
 # max_allowed_senders = 1000    # always-accepted sender patterns per user
 # max_masked = 5000             # masked addresses per user
+# default_quota = "5G"          # storage per user; 0 = unlimited (default)
 
 # Masked email: one address per website, created from the web client.
 # [masked]
@@ -641,6 +664,21 @@ send_per_hour = 200
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes() {
+        assert_eq!(parse_size("1024"), Some(1024));
+        assert_eq!(parse_size("5G"), Some(5 << 30));
+        assert_eq!(parse_size("5 GiB"), Some(5 << 30));
+        assert_eq!(parse_size("1.5m"), Some(3 << 19));
+        assert_eq!(parse_size("200MB"), Some(200 << 20));
+        assert_eq!(parse_size("lots"), None);
+        assert_eq!(parse_size(""), None);
+        let l: Limits = toml::from_str("default_quota = \"2G\"").unwrap();
+        assert_eq!(l.default_quota, 2 << 30);
+        let l: Limits = toml::from_str("default_quota = 1000").unwrap();
+        assert_eq!(l.default_quota, 1000);
+    }
 
     #[test]
     fn example_parses() {

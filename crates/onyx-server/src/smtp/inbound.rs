@@ -38,6 +38,27 @@ impl MxHandler {
         }
     }
 
+    /// Refuse a recipient whose quota leaves no room for `size` more bytes:
+    /// a temporary failure while nothing fits any more (RCPT), a permanent
+    /// one for a message that is too large for what is left (DATA).
+    pub(crate) async fn quota_ok(&self, r: &Resolved, size: u64) -> Result<(), Reply> {
+        let st = &self.st;
+        let Some(quota) = r.user.quota(&st.cfg) else {
+            return Ok(());
+        };
+        let used = store::usage(&st.db, r.user.id).await.unwrap_or(0);
+        if used >= quota {
+            return Err(Reply::new(452, "4.2.2 Mailbox full"));
+        }
+        if size > 0 && used + size > quota {
+            return Err(Reply::new(
+                552,
+                "5.2.2 Mailbox full: message exceeds the recipient's storage quota",
+            ));
+        }
+        Ok(())
+    }
+
     async fn dnsbl_listed(&self, ip: IpAddr) -> Option<String> {
         let auth = self.st.authenticator.as_ref()?;
         let IpAddr::V4(v4) = ip else { return None };
@@ -151,7 +172,7 @@ impl Handler for MxHandler {
             return Ok(());
         }
         match self.resolve_rcpt(rcpt).await {
-            Some(_) => Ok(()),
+            Some(r) => self.quota_ok(&r, 0).await,
             None => Err(Reply::new(550, "5.1.1 No such user here")),
         }
     }
@@ -205,6 +226,9 @@ impl Handler for MxHandler {
             if !seen.insert(r.user.id) {
                 continue;
             }
+            // SMTP has one reply for all recipients: a full mailbox refuses
+            // the message for everyone, as a DMARC refusal does.
+            self.quota_ok(&r, raw.len() as u64).await?;
             let user = &r.user;
             match policy::check(st, user.id, rcpt, from.as_deref(), short.as_deref(), spam).await {
                 Decision::Deliver { spam } => plan.push((r, spam)),

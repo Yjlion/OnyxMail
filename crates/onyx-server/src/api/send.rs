@@ -52,6 +52,7 @@ pub async fn send(
             .await?
             .filter(|r| r.user.is_active())
             .ok_or_else(|| Error::BadRequest(format!("{} is not a local user", d.rcpt)))?;
+        store::check_quota(&st, &rcpt.user, d.copy.body.0.len() as u64, Some(&d.rcpt)).await?;
         internal.push((rcpt, d));
     }
     if let Some(ext) = &req.external {
@@ -78,6 +79,7 @@ pub async fn send(
     }
     if let Some(c) = &req.sent_copy {
         require_ciphertext(&c.body.0, &c.summary.0, max)?;
+        store::check_quota(&st, user, c.body.0.len() as u64, None).await?;
     }
 
     let mut delivered_internal = 0;
