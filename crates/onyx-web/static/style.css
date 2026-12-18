@@ -735,3 +735,9 @@ label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .toast.undo { display: flex; gap: 16px; align-items: center; cursor: default; }
 .toast.undo .link { color: inherit; font-weight: 600; text-decoration: underline; }
 .scheduled h2 .ic { vertical-align: -3px; }
+
+/* ---------- settings forms ---------- */
+.card label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin: 8px 0; }
+.card label.field input, .card label.field textarea, .card label.field select { color: var(--text); font-size: 14px; }
+.hrow.wrap { flex-wrap: wrap; align-items: flex-end; }
+.hrow.wrap label.field { margin: 0; }

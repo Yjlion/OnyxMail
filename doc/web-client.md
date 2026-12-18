@@ -112,6 +112,7 @@ Replying to a message that came in on a masked address sends from that address, 
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
 ![Two-factor setup](../screenshot/settings-2fa.png)
 
+- **Vacation reply**: answer mail automatically while you are away, optionally only between two dates. Each sender gets at most one reply every few days (4 by default). Mailing lists, newsletters, bulk and automatic mail, bounces, spam, mail that failed DMARC, and messages where you were only Bcc'd are never answered. The reply comes from the address the message was sent to: a masked address answers as itself, without your name. The server writes the replies, so their subject and text are stored unencrypted (see [Security](security.md)).
 - **Change password**: re-encrypts your private key with the new password on your device and signs out other sessions.
 - **Aliases**: extra addresses that deliver to your inbox and that you can send from.
 - **Folders**: create, rename, delete.

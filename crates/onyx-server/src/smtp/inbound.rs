@@ -263,8 +263,15 @@ impl MxHandler {
         }
         for (r, spam) in plan {
             let user = &r.user;
-            if let Err(e) =
-                delivery::deliver_for_address(st, &r, raw.clone(), short.clone(), spam).await
+            if let Err(e) = delivery::deliver_for_address(
+                st,
+                &r,
+                Some(env.mail_from.as_str()),
+                raw.clone(),
+                short.clone(),
+                spam,
+            )
+            .await
             {
                 tracing::error!(user = user.username, "delivery failed: {e}");
                 return Err(Reply::temp_fail("4.3.0 Temporary failure storing message"));

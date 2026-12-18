@@ -225,6 +225,19 @@ pub async fn account(S(st): S<State>, a: AuthUser) -> Result<Json<Account>> {
     Ok(Json(account_of(&st, &a.user).await?))
 }
 
+pub async fn get_autoreply(S(st): S<State>, a: AuthUser) -> Result<Json<AutoReply>> {
+    Ok(Json(crate::autoreply::get(&st.db, a.user.id).await?))
+}
+
+pub async fn set_autoreply(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(req): Json<AutoReply>,
+) -> Result<Json<AutoReply>> {
+    crate::autoreply::set(&st.db, a.user.id, &req).await?;
+    Ok(Json(crate::autoreply::get(&st.db, a.user.id).await?))
+}
+
 pub async fn usage(S(st): S<State>, a: AuthUser) -> Result<Json<Usage>> {
     Ok(Json(Usage {
         used: store::usage(&st.db, a.user.id).await?,

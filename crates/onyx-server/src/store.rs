@@ -101,6 +101,8 @@ pub struct Resolved {
     /// The `+tag` part, if the address had one.
     pub tag: Option<String>,
     pub via: Via,
+    /// The address as given (normalized).
+    pub original: String,
 }
 
 async fn lookup_exact(db: &SqlitePool, addr: &str) -> Result<Option<(User, Via)>> {
@@ -158,11 +160,13 @@ pub fn split_tag(addr: &str, separator: &str) -> Option<(String, String)> {
 /// caught by anything. The user may be inactive: callers check.
 pub async fn resolve(db: &SqlitePool, separator: &str, addr: &str) -> Result<Option<Resolved>> {
     let addr = crate::util::normalize_address(addr);
+    let original = addr.clone();
     let found = |(user, via): (User, Via), address: String, tag: Option<String>| Resolved {
         user,
         address,
         tag,
         via,
+        original: original.clone(),
     };
     if let Some(hit) = lookup_exact(db, &addr).await? {
         return Ok(Some(found(hit, addr, None)));

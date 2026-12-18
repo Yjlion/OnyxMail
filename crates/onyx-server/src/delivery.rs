@@ -59,6 +59,7 @@ pub async fn deliver_plaintext(
 pub async fn deliver_for_address(
     st: &AppState,
     rcpt: &Resolved,
+    mail_from: Option<&str>,
     raw: Vec<u8>,
     auth_results: Option<String>,
     spam: bool,
@@ -72,7 +73,8 @@ pub async fn deliver_for_address(
         _ if spam => role::SPAM,
         _ => role::INBOX,
     };
-    let enc = encrypt_for(user, raw, auth_results).await?;
+    let verdict = auth_results.clone();
+    let enc = encrypt_for(user, raw.clone(), auth_results).await?;
     let mailbox = store::mailbox_by_role(&st.db, user.id, role).await?;
     let m =
         store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await?;
@@ -81,6 +83,17 @@ pub async fn deliver_for_address(
     } else {
         crate::metrics::IN_DELIVERED.inc();
     }
+    crate::autoreply::maybe_reply(
+        st,
+        crate::autoreply::Incoming {
+            mail_from,
+            raw: Some(&raw),
+            verdict: verdict.as_deref(),
+            junk: role != role::INBOX,
+            rcpt,
+        },
+    )
+    .await;
     Ok(m)
 }
 

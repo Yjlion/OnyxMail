@@ -30,6 +30,10 @@ pub fn router(st: State) -> Router {
         .route("/account", get(account::account))
         .route("/account/prefs", axum::routing::put(account::set_prefs))
         .route("/account/usage", get(account::usage))
+        .route(
+            "/account/autoreply",
+            get(account::get_autoreply).put(account::set_autoreply),
+        )
         .route("/auth/totp/setup", post(account::totp_setup))
         .route("/auth/totp/enable", post(account::totp_enable))
         .route("/auth/totp/disable", post(account::totp_disable))

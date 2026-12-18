@@ -704,6 +704,79 @@ pub fn parse_size(s: &str) -> Option<u64> {
     (f.is_finite() && f >= 0.0).then_some((f * mult as f64) as u64)
 }
 
+/// Vacation auto-reply (`GET/PUT /account/autoreply`). Stored on the
+/// server in plaintext, since the server writes the replies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoReply {
+    pub enabled: bool,
+    /// Reply only from this time on (unix seconds).
+    #[serde(default)]
+    pub start_at: Option<i64>,
+    /// ...and until this time.
+    #[serde(default)]
+    pub end_at: Option<i64>,
+    /// Subject of the reply; empty: "Re: " and the original subject.
+    #[serde(default)]
+    pub subject: String,
+    pub body: String,
+    /// Reply to the same sender at most once in this many days.
+    #[serde(default = "autoreply_interval")]
+    pub interval_days: u32,
+}
+
+fn autoreply_interval() -> u32 {
+    4
+}
+
+impl Default for AutoReply {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start_at: None,
+            end_at: None,
+            subject: String::new(),
+            body: String::new(),
+            interval_days: autoreply_interval(),
+        }
+    }
+}
+
+impl AutoReply {
+    pub const MAX_SUBJECT: usize = 200;
+    pub const MAX_BODY: usize = 10_000;
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.subject.chars().count() > Self::MAX_SUBJECT {
+            return Err("the subject is too long".into());
+        }
+        if self.subject.contains(['\r', '\n']) {
+            return Err("the subject must be one line".into());
+        }
+        if self.body.len() > Self::MAX_BODY {
+            return Err("the message is too long".into());
+        }
+        if self.enabled && self.body.trim().is_empty() {
+            return Err("write the message to send".into());
+        }
+        if !(1..=30).contains(&self.interval_days) {
+            return Err("the interval must be 1 to 30 days".into());
+        }
+        if let (Some(a), Some(b)) = (self.start_at, self.end_at)
+            && b <= a
+        {
+            return Err("the end must be after the start".into());
+        }
+        Ok(())
+    }
+
+    /// Whether replies go out at `now`.
+    pub fn active_at(&self, now: i64) -> bool {
+        self.enabled
+            && self.start_at.is_none_or(|s| now >= s)
+            && self.end_at.is_none_or(|e| now < e)
+    }
+}
+
 /// `GET /account/usage`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {

@@ -453,6 +453,16 @@ impl Session {
     // ----- two-factor authentication -----
 
     /// Start enrolment: returns the secret to show as a QR code.
+    pub async fn autoreply(&self) -> Result<AutoReply> {
+        self.client.get("/account/autoreply").await
+    }
+
+    pub async fn set_autoreply(&self, a: &AutoReply) -> Result<AutoReply> {
+        self.client
+            .send_json(reqwest::Method::PUT, "/account/autoreply", a)
+            .await
+    }
+
     /// Storage used and the quota.
     pub async fn usage(&self) -> Result<Usage> {
         self.client.get("/account/usage").await

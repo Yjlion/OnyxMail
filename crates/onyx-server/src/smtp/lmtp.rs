@@ -178,6 +178,7 @@ impl Handler for LmtpHandler {
             let r = match delivery::deliver_for_address(
                 st,
                 &resolved,
+                Some(env.mail_from.as_str()),
                 raw.clone(),
                 short.clone(),
                 spam,

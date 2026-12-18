@@ -28,6 +28,7 @@ The server never sees the password or the key-encryption key, and so it cannot o
 | Masked addresses | **The address and its state** (needed to route mail). What it is for (website, description) is encrypted to your key. Mail sent from a masked address carries no display name, and its Message-ID uses the masked domain. |
 | DMARC reports | **Yes.** Reports sent to `[dmarc_reports]` addresses are stored as plain text for the admin portal. They are about mail using your domains, sent by other providers; failure reports keep the headers (sender, recipient, subject) of the failing message, usually a spoof, never its body. |
 | Scheduled messages and the undo delay | **Like outgoing mail.** Copies for users of this server are encrypted to them before they are held. The copy for external recipients is held sealed with a server key until it is due, as in the outbound queue. The send time is stored in plaintext. |
+| Vacation reply | **Yes.** The reply's subject and text, and its dates, are stored as plain text, because the server sends the replies itself. The server also remembers which senders got a reply in the last few weeks. |
 | Always-accepted senders | **Yes.** The addresses and domains you add are stored as plain text, because the server applies them when mail arrives. |
 
 The test suite checks that no message text or subject is ever written to the database or blob files.

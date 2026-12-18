@@ -66,6 +66,33 @@ pub fn utc_day(ts: i64) -> String {
     d.to_locale_date_string("default", &opts).into()
 }
 
+/// `YYYY-MM-DD` of `ts` in local time, for `<input type="date">`.
+pub fn local_day(ts: i64) -> String {
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts as f64 * 1000.0));
+    format!(
+        "{:04}-{:02}-{:02}",
+        d.get_full_year(),
+        d.get_month() + 1,
+        d.get_date()
+    )
+}
+
+/// Local midnight at the start of the day `days_after` days after the
+/// `YYYY-MM-DD` day `v`. None for an empty or invalid value.
+pub fn local_day_start(v: &str, days_after: u32) -> Option<i64> {
+    let v = v.trim();
+    if v.is_empty() {
+        return None;
+    }
+    // "YYYY-MM-DDT00:00" is read as local time ("YYYY-MM-DD" alone as UTC).
+    let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_str(&format!("{v}T00:00")));
+    if d.get_time().is_nan() {
+        return None;
+    }
+    d.set_date(d.get_date() + days_after);
+    Some((d.get_time() / 1000.0) as i64)
+}
+
 pub fn long_date(ts: i64) -> String {
     let d = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ts as f64 * 1000.0));
     let opts = js_sys::Object::new();

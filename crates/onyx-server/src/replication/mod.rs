@@ -201,6 +201,9 @@ pub struct UserState {
     /// Own storage quota (None: the server default).
     #[serde(default)]
     pub quota_bytes: Option<i64>,
+    /// Vacation auto-reply settings, once saved.
+    #[serde(default)]
+    pub autoreply: Option<onyx_proto::AutoReply>,
 }
 
 /// A masked address, sent whole on every change.
@@ -422,6 +425,7 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
             .bind(user_id)
             .fetch_all(&mut *conn)
             .await?;
+    let autoreply = crate::autoreply::load(&mut *conn, user_id).await?;
     let catchall: Vec<String> =
         sqlx::query_scalar("SELECT domain FROM catchall WHERE user_id = ? ORDER BY domain")
             .bind(user_id)
@@ -453,6 +457,7 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         allow_senders,
         catchall,
         quota_bytes: r.quota_bytes,
+        autoreply,
     }))
 }
 

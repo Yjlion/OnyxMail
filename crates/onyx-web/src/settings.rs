@@ -18,6 +18,7 @@ pub fn SettingsPage() -> impl IntoView {
             <SearchCard />
             <PasswordCard />
             <TwoFactorCard />
+            <VacationCard />
             <AliasCard />
             <crate::masked::MaskedCard />
             <FolderCard />
@@ -492,6 +493,89 @@ fn TwoFactorCard() -> impl IntoView {
                 TfaStep::Regenerate => code_form(t("tfa.new_codes_prompt"), t("tfa.new_codes"), false).into_any(),
             }}
             {move || err.get().map(|e| view! { <p class="error">{e}</p> })}
+        </form>
+    }
+}
+
+/// Vacation auto-reply.
+#[component]
+fn VacationCard() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let loaded = RwSignal::new(false);
+    let enabled = RwSignal::new(false);
+    let from_day = RwSignal::new(String::new());
+    let until_day = RwSignal::new(String::new());
+    let subject = RwSignal::new(String::new());
+    let body = RwSignal::new(String::new());
+    let interval = RwSignal::new(4u32);
+    let busy = RwSignal::new(false);
+    if let Some(s) = session() {
+        spawn_local(async move {
+            match s.autoreply().await {
+                Ok(a) => {
+                    enabled.set(a.enabled);
+                    from_day.set(a.start_at.map(util::local_day).unwrap_or_default());
+                    // The end is stored as the start of the day after the last.
+                    until_day.set(a.end_at.map(|e| util::local_day(e - 1)).unwrap_or_default());
+                    subject.set(a.subject);
+                    body.set(a.body);
+                    interval.set(a.interval_days);
+                    loaded.set(true);
+                }
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    }
+    let save = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let a = onyx_proto::AutoReply {
+            enabled: enabled.get_untracked(),
+            start_at: util::local_day_start(&from_day.get_untracked(), 0),
+            end_at: util::local_day_start(&until_day.get_untracked(), 1),
+            subject: subject.get_untracked().trim().to_string(),
+            body: body.get_untracked(),
+            interval_days: interval.get_untracked(),
+        };
+        let Some(s) = session() else { return };
+        busy.set(true);
+        spawn_local(async move {
+            match s.set_autoreply(&a).await {
+                Ok(_) => ctx.info(if a.enabled {
+                    t("vacation.saved_on")
+                } else {
+                    t("vacation.saved_off")
+                }),
+                Err(e) => ctx.api_error(e),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <form class="card vacation" on:submit=save>
+            <h3>{t("vacation.title")}</h3>
+            <p class="muted small">{t("vacation.hint")}</p>
+            <Show when=move || loaded.get() fallback=|| view! { <p class="muted">{t("app.loading_short")}</p> }>
+                <label class="check"><input type="checkbox" bind:checked=enabled /> {t("vacation.enable")}</label>
+                <div class="hrow wrap">
+                    <label class="field">{t("vacation.from")}<input type="date" bind:value=from_day /></label>
+                    <label class="field">{t("vacation.until")}<input type="date" bind:value=until_day /></label>
+                    <label class="field">{t("vacation.interval")}
+                        <select on:change=move |ev| if let Ok(n) = event_target_value(&ev).parse() { interval.set(n) }>
+                            {move || [1u32, 2, 4, 7, 14].into_iter().map(|n| view! {
+                                <option value=n.to_string() selected=n == interval.get()>{tf("vacation.days", &[("n", &n.to_string())])}</option>
+                            }).collect_view()}
+                        </select>
+                    </label>
+                </div>
+                <label class="field">{t("vacation.subject")}
+                    <input type="text" maxlength="200" dir="auto" placeholder=t("vacation.subject_hint") bind:value=subject />
+                </label>
+                <label class="field">{t("vacation.message")}
+                    <textarea rows="5" dir="auto" maxlength="10000" bind:value=body></textarea>
+                </label>
+                <p class="muted small">{t("vacation.plaintext")}</p>
+                <div><button type="submit" class="primary" disabled=busy>{t("vacation.save")}</button></div>
+            </Show>
         </form>
     }
 }

@@ -561,6 +561,7 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
             .execute(&mut *conn)
             .await?;
     }
+    crate::autoreply::store_tx(conn, id, u.autoreply.as_ref()).await?;
     for d in &u.catchall {
         // The newer state wins a domain claimed on both nodes.
         sqlx::query("INSERT OR REPLACE INTO catchall (domain, user_id) VALUES (?, ?)")

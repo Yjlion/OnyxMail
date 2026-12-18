@@ -133,6 +133,17 @@ pub async fn dispatch(
         )
         .await?;
         delivered_internal += 1;
+        crate::autoreply::maybe_reply(
+            st,
+            crate::autoreply::Incoming {
+                mail_from: Some(&from),
+                raw: None,
+                verdict: None,
+                junk: folder != role::INBOX,
+                rcpt: &rcpt,
+            },
+        )
+        .await;
     }
     let mut queued_external = 0;
     if let Some(ext) = &req.external {

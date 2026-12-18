@@ -4,6 +4,7 @@ pub mod acme;
 pub mod admin;
 pub mod api;
 pub mod auth;
+pub mod autoreply;
 pub mod blobs;
 pub mod config;
 pub mod contacts;
