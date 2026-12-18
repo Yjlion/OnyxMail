@@ -6,8 +6,9 @@
 //! got. Rows are identified by guids; conflicts are settled by a hybrid
 //! logical clock (last writer wins), and a delete always wins.
 //!
-//! What replicates: accounts (keys, password hash, aliases, 2FA, recovery
-//! codes, preferences, pending signup links, allowed senders), contacts,
+//! What replicates: accounts (keys, password hash, aliases, 2FA, passkeys, recovery
+//! codes, preferences, pending signup links, allowed senders, catch-all
+//! domains), contacts,
 //! masked addresses,
 //! mailboxes and messages (the
 //! encrypted blobs are fetched by hash). What does not: sessions (sign in
@@ -194,6 +195,41 @@ pub struct UserState {
     /// Always-accepted sender patterns.
     #[serde(default)]
     pub allow_senders: Vec<String>,
+    /// Domains whose catch-all this account is.
+    #[serde(default)]
+    pub catchall: Vec<String>,
+    /// Own storage quota (None: the server default).
+    #[serde(default)]
+    pub quota_bytes: Option<i64>,
+    /// Vacation auto-reply settings, once saved.
+    #[serde(default)]
+    pub autoreply: Option<onyx_proto::AutoReply>,
+    /// Server filter rules (JSON).
+    #[serde(default = "empty_list")]
+    pub filter_rules: String,
+    /// Client filter rules, encrypted to the user.
+    #[serde(default)]
+    pub client_rules: Option<B64>,
+    /// Passkeys (second factor).
+    #[serde(default)]
+    pub passkeys: Vec<PasskeyState>,
+}
+
+/// A registered passkey. On apply the higher sign count wins, so a used
+/// counter never goes back.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, sqlx::FromRow)]
+pub struct PasskeyState {
+    pub cred_id: Vec<u8>,
+    pub public_key: Vec<u8>,
+    pub alg: i64,
+    pub sign_count: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+}
+
+fn empty_list() -> String {
+    "[]".into()
 }
 
 /// A masked address, sent whole on every change.
@@ -283,6 +319,12 @@ pub enum Op {
         guid: String,
         hlc: i64,
     },
+    /// A password-protected message for outside recipients.
+    ExternalPut(Box<crate::external::ExternalPut>),
+    ExternalDelete {
+        guid: String,
+        hlc: i64,
+    },
 }
 
 impl Op {
@@ -301,6 +343,8 @@ impl Op {
             Op::ContactPut(_) => "contact_put",
             Op::MaskedPut(_) => "masked_put",
             Op::ContactDelete { .. } => "contact_delete",
+            Op::ExternalPut(_) => "external_put",
+            Op::ExternalDelete { .. } => "external_delete",
         }
     }
 
@@ -309,6 +353,7 @@ impl Op {
             Op::UserState(u) => u.hlc,
             Op::ContactPut(c) => c.row.hlc,
             Op::MaskedPut(m) => m.row.hlc,
+            Op::ExternalPut(e) => e.hlc,
             Op::MsgInsert(m) => m
                 .hlc
                 .max(m.flags_hlc.unwrap_or(0))
@@ -321,7 +366,8 @@ impl Op {
             | Op::MsgFlags { hlc, .. }
             | Op::MsgMove { hlc, .. }
             | Op::MsgDelete { hlc, .. }
-            | Op::ContactDelete { hlc, .. } => *hlc,
+            | Op::ContactDelete { hlc, .. }
+            | Op::ExternalDelete { hlc, .. } => *hlc,
         }
     }
 }
@@ -379,10 +425,14 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         totp_pending: Option<Vec<u8>>,
         totp_last_step: i64,
         created_at: i64,
+        quota_bytes: Option<i64>,
+        filter_rules: String,
+        client_rules: Option<Vec<u8>>,
     }
     let Some(r): Option<Row> = sqlx::query_as(
         "SELECT guid, state_hlc, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key,
-                fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_pending, totp_last_step, created_at
+                fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_pending, totp_last_step, created_at,
+                quota_bytes, filter_rules, client_rules
          FROM users WHERE id = ?",
     )
     .bind(user_id)
@@ -413,6 +463,19 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
             .bind(user_id)
             .fetch_all(&mut *conn)
             .await?;
+    let autoreply = crate::autoreply::load(&mut *conn, user_id).await?;
+    let catchall: Vec<String> =
+        sqlx::query_scalar("SELECT domain FROM catchall WHERE user_id = ? ORDER BY domain")
+            .bind(user_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    let passkeys: Vec<PasskeyState> = sqlx::query_as(
+        "SELECT cred_id, public_key, alg, sign_count, name, created_at, last_used
+         FROM webauthn_credentials WHERE user_id = ? ORDER BY cred_id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(Some(UserState {
         guid: r.guid,
         hlc: r.state_hlc,
@@ -437,6 +500,12 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         recovery_codes,
         invites,
         allow_senders,
+        catchall,
+        quota_bytes: r.quota_bytes,
+        autoreply,
+        filter_rules: r.filter_rules,
+        client_rules: r.client_rules.map(B64),
+        passkeys,
     }))
 }
 

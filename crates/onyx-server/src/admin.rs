@@ -2,7 +2,7 @@
 //! admin API. Nothing here can read mail: it manages accounts and the queue.
 
 use anyhow::{Context, bail};
-use onyx_proto::{AdminUser, DnsRecord, InviteResponse, QueueItem};
+use onyx_proto::{AdminUser, CatchAll, DnsRecord, InviteResponse, QueueItem};
 use sqlx::SqlitePool;
 
 use crate::config::Config;
@@ -149,6 +149,72 @@ pub async fn add_user(
     issue_invite(pool, cfg, id, &address, days).await
 }
 
+/// Catch-all addresses, by domain.
+pub async fn list_catchall(pool: &SqlitePool) -> anyhow::Result<Vec<CatchAll>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT c.domain, u.username FROM catchall c JOIN users u ON u.id = c.user_id ORDER BY c.domain",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(domain, user)| CatchAll { domain, user })
+        .collect())
+}
+
+/// Send mail for unknown addresses on `domain` to `user` (replacing any
+/// earlier catch-all of the domain).
+pub async fn set_catchall(
+    pool: &SqlitePool,
+    cfg: &Config,
+    domain: &str,
+    user: &str,
+) -> anyhow::Result<CatchAll> {
+    let domain = domain.trim().trim_start_matches('@').to_lowercase();
+    if !cfg.is_local_domain(&domain) {
+        bail!(
+            "{domain} is not one of the configured domains ({})",
+            cfg.domains.join(", ")
+        );
+    }
+    let u = find_user(pool, user).await?;
+    let mut tx = pool.begin().await?;
+    let old: Option<i64> = sqlx::query_scalar("SELECT user_id FROM catchall WHERE domain = ?")
+        .bind(&domain)
+        .fetch_optional(&mut *tx)
+        .await?;
+    sqlx::query("INSERT OR REPLACE INTO catchall (domain, user_id) VALUES (?, ?)")
+        .bind(&domain)
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(old) = old.filter(|o| *o != u.id) {
+        repl::log_user(&mut tx, old).await?;
+    }
+    repl::log_user(&mut tx, u.id).await?;
+    tx.commit().await?;
+    Ok(CatchAll {
+        domain,
+        user: u.username,
+    })
+}
+
+/// Remove a domain's catch-all. False if it had none.
+pub async fn clear_catchall(pool: &SqlitePool, domain: &str) -> anyhow::Result<bool> {
+    let domain = domain.trim().trim_start_matches('@').to_lowercase();
+    let mut tx = pool.begin().await?;
+    let old: Option<i64> =
+        sqlx::query_scalar("DELETE FROM catchall WHERE domain = ? RETURNING user_id")
+            .bind(&domain)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some(id) = old {
+        repl::log_user(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(old.is_some())
+}
+
 pub async fn find_user(pool: &SqlitePool, address: &str) -> anyhow::Result<store::User> {
     store::user_by_name(pool, address)
         .await?
@@ -161,7 +227,7 @@ pub async fn user_by_id(pool: &SqlitePool, id: i64) -> anyhow::Result<store::Use
         .with_context(|| format!("no such user: #{id}"))
 }
 
-pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
+pub async fn list_users(pool: &SqlitePool, cfg: &Config) -> anyhow::Result<Vec<AdminUser>> {
     type Row = (
         i64,
         String,
@@ -173,10 +239,13 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
         i64,
         i64,
         bool,
+        Option<i64>,
+        i64,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.public_key IS NOT NULL,
-                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL
+                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL, u.quota_bytes,
+                (SELECT COUNT(*) FROM webauthn_credentials w WHERE w.user_id = u.id)
          FROM users u LEFT JOIN messages m ON m.user_id = u.id
          GROUP BY u.id ORDER BY u.username",
     )
@@ -200,7 +269,13 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
                 bytes,
                 created,
                 totp,
+                quota_bytes,
+                passkeys,
             )| {
+                let quota = match quota_bytes {
+                    Some(q) => q.max(0) as u64,
+                    None => cfg.limits.default_quota,
+                };
                 AdminUser {
                     id,
                     address,
@@ -223,10 +298,27 @@ pub async fn list_users(pool: &SqlitePool) -> anyhow::Result<Vec<AdminUser>> {
                         .collect(),
                     created_at: created,
                     totp,
+                    passkeys: passkeys as u32,
+                    quota: (quota > 0).then_some(quota),
+                    quota_custom: quota_bytes.is_some(),
                 }
             },
         )
         .collect())
+}
+
+/// Set a user's storage quota: bytes, 0 for unlimited, None for the
+/// server default.
+pub async fn set_quota(pool: &SqlitePool, user_id: i64, quota: Option<u64>) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE users SET quota_bytes = ? WHERE id = ?")
+        .bind(quota.map(|q| q.min(i64::MAX as u64) as i64))
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    repl::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Disable (logging the user out everywhere and refusing their mail) or re-enable.
@@ -289,6 +381,18 @@ pub async fn reset_user(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
+    // Password-protected links stop working.
+    sqlx::query(
+        "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM external_messages WHERE user_id = ?",
+    )
+    .bind(now())
+    .bind(u.id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM external_messages WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
     // Masked addresses keep working; their labels were encrypted to the old key.
     sqlx::query("UPDATE masked_addresses SET label = NULL WHERE user_id = ?")
         .bind(u.id)
@@ -302,6 +406,10 @@ pub async fn reset_user(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE users SET salt = NULL, auth_hash = NULL, public_key = NULL, fingerprint = NULL, locked_key = NULL, totp_secret = NULL, totp_pending = NULL, totp_last_step = 0, tombstone_floor = modseq + 1, modseq = modseq + 1 WHERE id = ?")
         .bind(u.id)
         .execute(&mut *tx)
@@ -311,7 +419,8 @@ pub async fn reset_user(
     issue_invite(pool, cfg, u.id, &u.username, DEFAULT_INVITE_DAYS).await
 }
 
-/// Turn off two-factor authentication (lost authenticator and recovery codes).
+/// Turn off two-factor authentication: TOTP, passkeys and recovery codes
+/// (lost authenticator and recovery codes).
 pub async fn reset_2fa(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -324,6 +433,33 @@ pub async fn reset_2fa(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    repl::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Turn TOTP off for a user; passkeys stay, and so do the recovery codes
+/// while there are passkeys.
+pub async fn disable_totp(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = 0 WHERE id = ?",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM recovery_codes WHERE user_id = ?
+         AND NOT EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?)",
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     repl::log_user(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(())
@@ -352,12 +488,13 @@ pub async fn delete_user(pool: &SqlitePool, cfg: &Config, user_id: i64) -> anyho
 
 /// Remove blob files no message references any more.
 pub async fn gc_orphan_blobs(cfg: &Config, pool: &SqlitePool) -> anyhow::Result<usize> {
-    let live: std::collections::HashSet<String> =
-        sqlx::query_scalar("SELECT DISTINCT blob_hash FROM messages")
-            .fetch_all(pool)
-            .await?
-            .into_iter()
-            .collect();
+    let live: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT blob_hash FROM messages UNION SELECT blob_hash FROM external_messages",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
     let mut removed = 0;
     let Ok(dirs) = std::fs::read_dir(cfg.blob_dir()) else {
         return Ok(0);

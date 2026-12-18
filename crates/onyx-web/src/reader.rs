@@ -173,14 +173,18 @@ pub fn Reader(id: i64) -> impl IntoView {
             State::Failed(e) => view! { <p class="error pad">{t("reader.open_failed")} {e}</p> }.into_any(),
             State::Ready(p) => {
                 let auth = auth.clone();
-                view! { <MessageBody p auth /> }.into_any()
+                let ext = onyx_client::external_id(p.inner_raw.as_deref().map_or(&p.raw[..], |r| &r[..]));
+                view! {
+                    {ext.map(|id| view! { <crate::secure::ExternalBanner id /> })}
+                    <MessageBody p auth />
+                }.into_any()
             }
         }}
     }
 }
 
 #[component]
-fn MessageBody(p: Arc<Parsed>, auth: Option<String>) -> impl IntoView {
+pub(crate) fn MessageBody(p: Arc<Parsed>, auth: Option<String>) -> impl IntoView {
     let show_details = RwSignal::new(false);
     let remote_blocked = p.html.as_deref().is_some_and(has_remote_content);
     let atts = p.attachments.clone();

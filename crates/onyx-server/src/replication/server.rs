@@ -139,11 +139,11 @@ async fn ops(S(st): S<State>, Query(q): Query<OpsQuery>) -> Result<Response> {
 }
 
 async fn blob(S(st): S<State>, Path(hash): Path<String>) -> Result<Response> {
-    let referenced: Option<i64> =
-        sqlx::query_scalar("SELECT 1 FROM messages WHERE blob_hash = ? LIMIT 1")
-            .bind(&hash)
-            .fetch_optional(&st.db)
-            .await?;
+    let referenced: Option<i64> = sqlx::query_scalar(crate::store::BLOB_REFERENCED)
+        .bind(&hash)
+        .bind(&hash)
+        .fetch_optional(&st.db)
+        .await?;
     if referenced.is_none() {
         return Err(Error::NotFound);
     }

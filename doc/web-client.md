@@ -14,7 +14,7 @@ Open the signup link your administrator sent you, pick a display name and a pass
 
 Enter your address (or just the name before `@`) and password. Deriving your keys takes a second or two by design: it makes password guessing expensive. The unlocked key is kept in memory only, so **reloading the page signs you out**.
 
-Users with two-factor authentication then enter the 6-digit code from their authenticator app, or one of their recovery codes.
+Users with two-factor authentication then enter the 6-digit code from their authenticator app, or one of their recovery codes. Users with a passkey click **Use passkey** and confirm on their phone, computer or security key.
 
 ![Two-factor sign-in](../screenshot/login-2fa.png)
 
@@ -67,9 +67,36 @@ As you type recipients, the composer shows how the message will travel:
 
 New messages are written as **rich text** by default: the toolbar has bold, italic, underline, strike-through, lists, quotes and links. The message is sent as HTML with a plain-text alternative made from it, and only a small set of safe tags and `http`/`https`/`mailto` links is kept. Press **Plain text** to write plain text instead (formatting is removed after a confirmation); *Settings → Appearance* chooses the default. Replies and forwards quote the original in the same format.
 
+### Password-protected mail
+
+For recipients outside OnyxMail who have no OpenPGP key, tick **Protect with a password** next to the *Not end-to-end* badge. Choose a password (at least 8 characters; a meter shows how strong it is), an optional hint that is shown on the page, and how long the link works (1 to 28 days). The message, with its attachments, is encrypted with the password in your browser. The outside recipients get an email with the same subject and a link instead of the message. Recipients with an account on this server still get the message itself, end to end.
+
+Tell the recipients the password another way: by phone, in person or in a chat app. They open the link, enter the password, and read the message in their browser. They cannot reply through the page.
+
+The Sent copy shows a bar with the link's expiry and when it was first opened, and a **Revoke link** button that makes it stop working at once. Undoing the send, or cancelling a scheduled message, also revokes the link. Password-protected messages count towards your storage until they expire.
+
 Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are stored encrypted to your own key.
 
 The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.
+
+## Filters and rules
+
+*Settings → Filters and rules* sorts new mail as it lands in the Inbox. Each rule has conditions (all or any of them must match) and actions: move to a folder, mark as read, star, add a label, or move to Trash. A rule can also stop later rules from running on the messages it matched. Rules run in the order shown, and the arrows change it.
+
+The server cannot read your mail, so where a rule runs depends on what it looks at. The editor shows a badge for each rule:
+
+- **On the server**: rules that only look at the envelope, meaning the sender's address, the address the mail was sent to, and its `+tag` (`you+receipts@...`, see [sub-addresses](configuration.md#addressing-sub-addresses)). They run as mail arrives, even when no app is open, and also apply to mail from other users of the server. These rules are stored on the server in plaintext.
+- **In your browser**: rules on the From header, the subject, To/Cc, the mailing list (`List-Id`) or attachments. They need the decrypted message, so the web client applies them to new Inbox mail whenever it is open, and [onyx-bridge](bridge.md) does the same in the background. Mail that arrives while neither is running is sorted the next time one is. These rules are stored encrypted to your key, so the server cannot see what you filter on.
+
+New rules act on mail that arrives after you save them. **Apply to the Inbox now** runs the browser rules over everything already in the Inbox. A message a rule has handled is marked so it is not handled again, so if you move it back by hand it stays put. Labels are shown as small tags before the subject. A rule that moves mail to a folder you later renamed or deleted leaves the mail in the Inbox: edit the rule.
+
+## Undo send and sending later
+
+After you press **Send**, the message is held for 10 seconds and a **Sending… Undo** bar appears. **Undo** takes the message back and opens it again, unchanged, so you can fix it. *Settings → Appearance → Undo send* sets the delay (5, 10, 20 or 30 seconds) or turns it off.
+
+The clock next to **Send** sends a message later: this evening, tomorrow morning, Monday morning, or a date and time you pick. The server holds the message and sends it at that time, even if you are not signed in. The message's date is the time it goes out. **Scheduled** in the sidebar lists the messages waiting to be sent: change the time, send one now, or **Edit** it (this takes it back and opens it in the composer). If a scheduled message can no longer be sent when it is due (for example, a recipient's account was removed), you get a notice and the message is put in Drafts.
+
+Scheduled messages are held sealed with the server's queue key, like outgoing mail in the queue (see [Security](security.md)). The copies for recipients on this server are encrypted to them before they are scheduled. Desktop clients using onyx-bridge always send at once.
 
 ## Contacts
 
@@ -99,10 +126,14 @@ Replying to a message that came in on a masked address sends from that address, 
 
 ![Settings](../screenshot/settings.png)
 
+- **Storage**: how much encrypted mail you keep and, if the administrator set a quota, how much of it you use. Trash and Spam count too, so empty them to free space. When the mailbox is full, new mail is refused (senders get a temporary error, and a message larger than the space left is refused) and you cannot save drafts or send with a copy in Sent.
 - **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
 ![Two-factor setup](../screenshot/settings-2fa.png)
 
+- **Passkeys**: add a passkey on this device, your phone or a security key as a second sign-in step, instead of or next to the authenticator app. Your password is still needed. Your first second factor comes with 10 recovery codes. Removing a passkey asks you to confirm with a passkey or a code. Passkeys need an HTTPS address. The bridge cannot use them, so sign in there with a recovery code.
+
+- **Vacation reply**: answer mail automatically while you are away, optionally only between two dates. Each sender gets at most one reply every few days (4 by default). Mailing lists, newsletters, bulk and automatic mail, bounces, spam, mail that failed DMARC, and messages where you were only Bcc'd are never answered. The reply comes from the address the message was sent to: a masked address answers as itself, without your name. The server writes the replies, so their subject and text are stored unencrypted (see [Security](security.md)).
 - **Change password**: re-encrypts your private key with the new password on your device and signs out other sessions.
 - **Aliases**: extra addresses that deliver to your inbox and that you can send from.
 - **Folders**: create, rename, delete.

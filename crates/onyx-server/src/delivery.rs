@@ -6,7 +6,7 @@ use onyx_proto::{MessageMeta, role};
 
 use crate::error::{Error, Result};
 use crate::state::AppState;
-use crate::store::{self, User};
+use crate::store::{self, Resolved, User};
 use crate::util::now;
 
 pub struct Encrypted {
@@ -53,18 +53,19 @@ pub async fn deliver_plaintext(
     store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
 }
 
-/// Deliver mail that arrived for `rcpt` (one of `user`'s addresses): the
-/// folder follows the verdict and, for a masked address, its state (a
-/// disabled masked address files mail in Trash).
+/// Deliver mail that arrived for `rcpt`: the folder follows the verdict
+/// and, for a masked address, its state (a disabled masked address files
+/// mail in Trash).
 pub async fn deliver_for_address(
     st: &AppState,
-    user: &User,
-    rcpt: &str,
+    rcpt: &Resolved,
+    mail_from: Option<&str>,
     raw: Vec<u8>,
     auth_results: Option<String>,
     spam: bool,
 ) -> Result<MessageMeta> {
-    let role = match crate::masked::record_delivery(&st.db, rcpt)
+    let user = &rcpt.user;
+    let role = match crate::masked::record_delivery(&st.db, &rcpt.address)
         .await?
         .as_deref()
     {
@@ -72,9 +73,37 @@ pub async fn deliver_for_address(
         _ if spam => role::SPAM,
         _ => role::INBOX,
     };
-    let enc = encrypt_for(user, raw, auth_results).await?;
-    let mailbox = store::mailbox_by_role(&st.db, user.id, role).await?;
-    store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
+    // Server filter rules decide where Inbox mail goes.
+    let (folder, role, flags) = if role == role::INBOX {
+        crate::filters::place(&st.db, mail_from, rcpt).await?
+    } else {
+        (None, role, Vec::new())
+    };
+    let verdict = auth_results.clone();
+    let enc = encrypt_for(user, raw.clone(), auth_results).await?;
+    let mailbox = match folder {
+        Some(id) => id,
+        None => store::mailbox_by_role(&st.db, user.id, role).await?,
+    };
+    let m =
+        store::insert_message(st, user.id, mailbox, &flags, now(), &enc.body, &enc.summary).await?;
+    if role == role::SPAM {
+        crate::metrics::IN_SPAM.inc();
+    } else {
+        crate::metrics::IN_DELIVERED.inc();
+    }
+    crate::autoreply::maybe_reply(
+        st,
+        crate::autoreply::Incoming {
+            mail_from,
+            raw: Some(&raw),
+            verdict: verdict.as_deref(),
+            junk: role == role::SPAM || role == role::TRASH,
+            rcpt,
+        },
+    )
+    .await;
+    Ok(m)
 }
 
 /// Build a simple plaintext notification e-mail from the mail system.

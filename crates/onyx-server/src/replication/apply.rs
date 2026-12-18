@@ -56,10 +56,14 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
         Op::UserState(u) => user_state(conn, u).await?,
         Op::UserDelete { guid, .. } => {
             if let Some(id) = user_id_of(conn, guid).await? {
-                fx.gc = sqlx::query_scalar("SELECT blob_hash FROM messages WHERE user_id = ?")
-                    .bind(id)
-                    .fetch_all(&mut *conn)
-                    .await?;
+                fx.gc = sqlx::query_scalar(
+                    "SELECT blob_hash FROM messages WHERE user_id = ?
+                     UNION SELECT blob_hash FROM external_messages WHERE user_id = ?",
+                )
+                .bind(id)
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
                 sqlx::query("DELETE FROM users WHERE id = ?")
                     .bind(id)
                     .execute(&mut *conn)
@@ -69,9 +73,25 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
         }
         Op::UserReset { guid, .. } => {
             if let Some(id) = user_id_of(conn, guid).await? {
-                fx.gc = sqlx::query_scalar("SELECT blob_hash FROM messages WHERE user_id = ?")
+                fx.gc = sqlx::query_scalar(
+                    "SELECT blob_hash FROM messages WHERE user_id = ?
+                     UNION SELECT blob_hash FROM external_messages WHERE user_id = ?",
+                )
+                .bind(id)
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
+                // Password-protected links of the old account stop working.
+                sqlx::query(
+                    "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM external_messages WHERE user_id = ?",
+                )
+                .bind(now())
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+                sqlx::query("DELETE FROM external_messages WHERE user_id = ?")
                     .bind(id)
-                    .fetch_all(&mut *conn)
+                    .execute(&mut *conn)
                     .await?;
                 // Remember the wiped messages so a resync cannot bring them back.
                 sqlx::query(
@@ -257,6 +277,11 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                 fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
             }
             mark_deleted(conn, guid).await?;
+        }
+        Op::ExternalPut(e) => crate::external::apply_put(conn, e).await?,
+        Op::ExternalDelete { guid, .. } => {
+            fx.gc
+                .extend(crate::external::apply_delete(conn, guid).await?);
         }
     }
     Ok(fx)
@@ -505,7 +530,8 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
     sqlx::query(
         "UPDATE users SET username = ?, display_name = ?, salt = ?, kdf_m = ?, kdf_t = ?, kdf_p = ?, auth_hash = ?,
             public_key = ?, fingerprint = ?, locked_key = ?, is_admin = ?, disabled = ?, prefs = ?, totp_secret = ?,
-            totp_pending = ?, totp_last_step = MAX(totp_last_step, ?), state_hlc = ? WHERE id = ?",
+            totp_pending = ?, totp_last_step = MAX(totp_last_step, ?), quota_bytes = ?, filter_rules = ?,
+            client_rules = ?, state_hlc = ? WHERE id = ?",
     )
     .bind(&u.username)
     .bind(&u.display_name)
@@ -523,11 +549,20 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
     .bind(u.totp_secret.as_ref().map(|b| &b.0))
     .bind(u.totp_pending.as_ref().map(|b| &b.0))
     .bind(u.totp_last_step)
+    .bind(u.quota_bytes)
+    .bind(&u.filter_rules)
+    .bind(u.client_rules.as_ref().map(|b| &b.0))
     .bind(u.hlc)
     .bind(id)
     .execute(&mut *conn)
     .await?;
-    for table in ["aliases", "recovery_codes", "invites", "sender_allow"] {
+    for table in [
+        "aliases",
+        "recovery_codes",
+        "invites",
+        "sender_allow",
+        "catchall",
+    ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE user_id = ?"
         )))
@@ -553,6 +588,52 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
             .bind(p)
             .execute(&mut *conn)
             .await?;
+    }
+    crate::autoreply::store_tx(conn, id, u.autoreply.as_ref()).await?;
+    for d in &u.catchall {
+        // The newer state wins a domain claimed on both nodes.
+        sqlx::query("INSERT OR REPLACE INTO catchall (domain, user_id) VALUES (?, ?)")
+            .bind(d)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    // Passkeys: drop the ones the state no longer has, upsert the rest.
+    let have: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT cred_id FROM webauthn_credentials WHERE user_id = ?")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    for c in have {
+        if !u.passkeys.iter().any(|p| p.cred_id == c) {
+            sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ? AND cred_id = ?")
+                .bind(id)
+                .bind(&c)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    for p in &u.passkeys {
+        sqlx::query(
+            "INSERT INTO webauthn_credentials
+             (user_id, cred_id, public_key, alg, sign_count, name, created_at, last_used)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(cred_id) DO UPDATE SET
+               name = excluded.name,
+               sign_count = MAX(sign_count, excluded.sign_count),
+               last_used = MAX(COALESCE(last_used, 0), COALESCE(excluded.last_used, 0))
+             WHERE user_id = excluded.user_id",
+        )
+        .bind(id)
+        .bind(&p.cred_id)
+        .bind(&p.public_key)
+        .bind(p.alg)
+        .bind(p.sign_count)
+        .bind(&p.name)
+        .bind(p.created_at)
+        .bind(p.last_used)
+        .execute(&mut *conn)
+        .await?;
     }
     for c in &u.recovery_codes {
         sqlx::query("INSERT OR IGNORE INTO recovery_codes (user_id, code_hash) VALUES (?, ?)")

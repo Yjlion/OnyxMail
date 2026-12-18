@@ -24,6 +24,9 @@ pub enum Error {
     RateLimited,
     #[error("payload too large")]
     TooLarge,
+    /// The user's (or a recipient's) storage quota is used up.
+    #[error("{0}")]
+    QuotaExceeded(String),
     #[error("database error: {0}")]
     Db(#[from] sqlx::Error),
     #[error("{0}")]
@@ -51,6 +54,7 @@ impl IntoResponse for Error {
             Error::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
             Error::RateLimited => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             Error::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            Error::QuotaExceeded(_) => (StatusCode::INSUFFICIENT_STORAGE, "quota_exceeded"),
             Error::Db(_) | Error::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         };
         let message = match &self {

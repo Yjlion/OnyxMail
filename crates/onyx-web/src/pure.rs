@@ -12,6 +12,9 @@ pub enum Route {
     Settings,
     Admin,
     Contacts,
+    Scheduled,
+    /// A password-protected message for someone outside OnyxMail.
+    Secure(String),
 }
 
 impl Route {
@@ -23,9 +26,11 @@ impl Route {
             .collect();
         match parts.as_slice() {
             ["signup", token] => Route::Signup(token.to_string()),
+            ["secure", token] => Route::Secure(token.to_string()),
             ["login"] => Route::Login,
             ["settings"] => Route::Settings,
             ["admin"] => Route::Admin,
+            ["scheduled"] => Route::Scheduled,
             ["contacts", ..] => Route::Contacts,
             ["mail", mb, rest @ ..] => Route::Mail {
                 mailbox: mb.parse().ok(),
@@ -339,9 +344,49 @@ pub fn has_remote_content(html: &str) -> bool {
     .any(|n| h.contains(n))
 }
 
+/// Rough password strength for the compose form: 0 (too short) to 3.
+pub fn password_strength(pw: &str) -> u8 {
+    let n = pw.chars().count();
+    if n < 8 {
+        return 0;
+    }
+    let classes = [
+        pw.chars().any(|c| c.is_lowercase()),
+        pw.chars().any(|c| c.is_uppercase()),
+        pw.chars().any(|c| c.is_numeric()),
+        pw.chars().any(|c| !c.is_alphanumeric()),
+    ]
+    .iter()
+    .filter(|b| **b)
+    .count();
+    let distinct = pw.chars().collect::<std::collections::HashSet<_>>().len();
+    if distinct < 5 {
+        return 1;
+    }
+    match (n, classes) {
+        (16.., _) | (12.., 3..) => 3,
+        (12.., _) | (8.., 3..) => 2,
+        _ => 1,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secure_route_and_strength() {
+        assert_eq!(
+            Route::parse("#/secure/abc_-1"),
+            Route::Secure("abc_-1".into())
+        );
+        assert_eq!(password_strength("short"), 0);
+        assert_eq!(password_strength("aaaaaaaaaaaaaaaaaaaa"), 1);
+        assert_eq!(password_strength("password"), 1);
+        assert_eq!(password_strength("Passw0rd!"), 2);
+        assert_eq!(password_strength("blue river 77 bus"), 3);
+        assert_eq!(password_strength("Tr0ub4dor&3xyz"), 3);
+    }
 
     #[test]
     fn routes() {
@@ -350,6 +395,7 @@ mod tests {
         assert_eq!(Route::parse("#/settings"), Route::Settings);
         assert_eq!(Route::parse("#/admin"), Route::Admin);
         assert_eq!(Route::parse("#/contacts"), Route::Contacts);
+        assert_eq!(Route::parse("#/scheduled"), Route::Scheduled);
         assert_eq!(
             Route::parse("#/mail/3/42"),
             Route::Mail {

@@ -244,6 +244,7 @@ label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-
 .snippet mark { background: var(--warn-bg); color: var(--text); border-radius: 3px; padding: 0 1px; }
 .progress { height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--accent); transition: width .3s; }
+.progress.warn > span { background: var(--danger); }
 .star { background: none; border: none; color: var(--muted); padding: 0 4px; font-size: 15px; align-self: flex-start; }
 .star.on { color: #e6a700; }
 .placeholder { color: var(--muted); padding: 24px; text-align: center; }
@@ -513,6 +514,14 @@ button.small { padding: 3px 9px; font-size: 12px; }
 .qr svg { width: 180px; height: 180px; }
 .secret { font-size: 14px; letter-spacing: .5px; margin: 0; }
 .codes { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 16px; font-size: 14px; }
+.passkey-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.passkey-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.passkey-list li:last-child { border-bottom: none; }
+.passkey-list .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.passkey-list .grow strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link.danger-text { color: var(--danger); }
+.confirm-box { padding: 10px 12px; margin: 4px 0 10px; border: 1px solid var(--border); border-radius: 8px; }
+.confirm-box .code-input { width: 12em; }
 .code-input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 2px; max-width: 220px; }
 .auth .code-input { max-width: none; font-size: 18px; text-align: center; }
 .center-text { text-align: center; margin: 0; }
@@ -709,3 +718,72 @@ label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .pill.masked-deleted { background: var(--bad-bg); color: var(--danger); }
 .composer .field select.from-select { border: none; background: transparent; padding: 7px 0; width: auto; max-width: 100%; }
 .error-text { color: var(--danger); }
+
+/* ---------- send later / undo ---------- */
+.split-button { position: relative; display: inline-flex; }
+.split-button > button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.split-button > button.icon-only { border-start-start-radius: 0; border-end-start-radius: 0; padding-inline: 8px; margin-inline-start: 1px; }
+.popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  inset-inline-start: 0;
+  z-index: 30;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 260px;
+}
+.popover .menu-item { display: flex; justify-content: space-between; gap: 12px; text-align: start; }
+.popover label { display: flex; flex-direction: column; gap: 4px; }
+.toast.undo { display: flex; gap: 16px; align-items: center; cursor: default; }
+.toast.undo .link { color: inherit; font-weight: 600; text-decoration: underline; }
+.scheduled h2 .ic { vertical-align: -3px; }
+
+/* ---------- settings forms ---------- */
+.card label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin: 8px 0; }
+.card label.field input, .card label.field textarea, .card label.field select { color: var(--text); font-size: 14px; }
+.hrow.wrap { flex-wrap: wrap; align-items: flex-end; }
+.hrow.wrap label.field { margin: 0; }
+
+/* ---------- filters ---------- */
+.rule-list { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.rule { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.rule.disabled { opacity: .55; }
+.rule-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rule .actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+.rule-editor { border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.rule-editor .cond { flex-wrap: wrap; }
+.rule-editor .cond input[type=text] { flex: 1; min-width: 160px; }
+.label-chip { font-size: 11px; padding: 0 6px; margin-inline-end: 6px; border-radius: 999px; background: var(--accent-soft, var(--panel-2)); border: 1px solid var(--border); vertical-align: 1px; }
+.rule-editor .hrow { flex-wrap: nowrap; }
+.rule-editor .hrow > select, .rule-editor .hrow > button { width: auto; flex: 0 0 auto; }
+.rule-editor .hrow > input[type=text] { width: auto; flex: 1 1 160px; min-width: 120px; }
+.hrow.wrap label.field select, .hrow.wrap label.field input { width: auto; }
+@media (max-width: 700px) { .rule-editor .hrow { flex-wrap: wrap; } }
+
+/* Password-protected mail for outside recipients */
+.plan .protect-toggle { display: inline-flex; align-items: center; gap: 6px; margin-inline-start: 8px; }
+.protect { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; }
+.protect p { margin: 0; }
+.protect-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+.protect-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.protect-grid label.wide { grid-column: 1 / -1; }
+.protect-grid input, .protect-grid select { width: 100%; }
+@media (max-width: 640px) { .protect-grid { grid-template-columns: 1fr; } }
+.strength { display: flex; align-items: center; gap: 8px; }
+.strength .meter { width: 120px; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
+.strength .meter > span { display: block; height: 100%; width: 8%; background: var(--danger); }
+.strength .meter.s1 > span { width: 33%; background: var(--danger); }
+.strength .meter.s2 > span { width: 66%; background: var(--warn); }
+.strength .meter.s3 > span { width: 100%; background: var(--ok); }
+.secure-page { min-height: 100vh; }
+.secure-open { max-width: 900px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; padding: 12px; }
+.secure-open > .notice { margin: 8px 22px 0; }
+.secure-open .message { overflow: visible; }
+.secure-open .html-body { min-height: 60vh; }
+.external-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 22px 0; flex-wrap: wrap; }

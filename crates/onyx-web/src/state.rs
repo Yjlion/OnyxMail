@@ -43,6 +43,8 @@ pub enum Page {
     Settings,
     Admin,
     Contacts,
+    Scheduled,
+    Secure(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +101,8 @@ pub struct Ctx {
     pub list_loading: RwSignal<bool>,
     pub compose: RwSignal<Option<Draft>>,
     pub toast: RwSignal<Option<(bool, String)>>,
+    /// A sent message held for the undo delay.
+    pub undo: RwSignal<Option<crate::scheduled::Undo>>,
     pub search: RwSignal<String>,
     /// Bumped after a background refresh so open views can reload.
     pub tick: RwSignal<u64>,
@@ -133,6 +137,7 @@ impl Ctx {
             list_loading: RwSignal::new(false),
             compose: RwSignal::new(None),
             toast: RwSignal::new(None),
+            undo: RwSignal::new(None),
             search: RwSignal::new(String::new()),
             tick: RwSignal::new(0),
             lang: RwSignal::new(Lang::default()),
@@ -151,11 +156,14 @@ impl Ctx {
     pub fn page(&self) -> Page {
         match self.route.get() {
             Route::Signup(t) => Page::Signup(t),
+            // Opened by people without an account; works signed in too.
+            Route::Secure(t) => Page::Secure(t),
             _ if self.account.with(Option::is_none) => Page::Login,
             Route::Login => Page::Mail,
             Route::Settings => Page::Settings,
             Route::Admin => Page::Admin,
             Route::Contacts => Page::Contacts,
+            Route::Scheduled => Page::Scheduled,
             Route::Mail { .. } => Page::Mail,
         }
     }
@@ -231,6 +239,7 @@ impl Ctx {
         crate::contacts::reload(*self);
         crate::masked::reload(*self);
         crate::search::start(*self);
+        crate::filters::run_soon(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -351,6 +360,7 @@ impl Ctx {
             }
             ctx.reload_mailboxes();
             crate::search::sync_soon(ctx);
+            crate::filters::run_soon(ctx);
             if matches!(ctx.route.get_untracked(), Route::Contacts) {
                 crate::contacts::reload(ctx);
             } else if let Some(mb) = ctx.mailbox_id_untracked() {

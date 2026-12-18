@@ -7,15 +7,17 @@ use crate::state::State;
 pub(crate) mod account;
 mod admin;
 mod contacts;
+mod external;
 mod keys;
 mod masked;
+mod passkeys;
 
 /// WKD hash of a local part (exposed for tests and tooling).
 pub fn wkd_hash_for_tests(local: &str) -> String {
     keys::wkd_hash(local)
 }
-mod mail;
-mod send;
+pub(crate) mod mail;
+pub(crate) mod send;
 
 pub fn router(st: State) -> Router {
     let limit = st.cfg.limits.max_message_size * 4 + 1024 * 1024;
@@ -25,16 +27,44 @@ pub fn router(st: State) -> Router {
         .route("/auth/invite/{token}", get(account::invite_info))
         .route("/auth/signup", post(account::signup))
         .route("/auth/login", post(account::login))
+        .route("/auth/second-factor", post(account::second_factor_options))
         .route("/auth/logout", post(account::logout))
         .route("/auth/password", post(account::change_password))
         .route("/account", get(account::account))
         .route("/account/prefs", axum::routing::put(account::set_prefs))
+        .route("/account/usage", get(account::usage))
+        .route(
+            "/filters",
+            get(account::get_filters).put(account::set_filters),
+        )
+        .route(
+            "/account/client-rules",
+            get(account::get_client_rules).put(account::set_client_rules),
+        )
+        .route(
+            "/account/autoreply",
+            get(account::get_autoreply).put(account::set_autoreply),
+        )
         .route("/auth/totp/setup", post(account::totp_setup))
         .route("/auth/totp/enable", post(account::totp_enable))
         .route("/auth/totp/disable", post(account::totp_disable))
         .route(
             "/auth/recovery-codes",
             post(account::regenerate_recovery_codes),
+        )
+        .route("/auth/webauthn", get(passkeys::list))
+        .route("/auth/webauthn/challenge", post(passkeys::challenge))
+        .route(
+            "/auth/webauthn/register/start",
+            post(passkeys::register_start),
+        )
+        .route(
+            "/auth/webauthn/register/finish",
+            post(passkeys::register_finish),
+        )
+        .route(
+            "/auth/webauthn/{id}",
+            axum::routing::patch(passkeys::rename).delete(passkeys::remove),
         )
         .route(
             "/aliases",
@@ -80,10 +110,27 @@ pub fn router(st: State) -> Router {
         .route("/changes", get(mail::changes))
         .route("/events", get(mail::events))
         .route("/send", post(send::send))
+        .route("/scheduled", get(send::list_scheduled))
+        .route("/external", get(external::list).post(external::create))
+        .route("/external/{id}", delete(external::revoke))
+        .route("/secure/{token}", get(external::open))
+        .route(
+            "/scheduled/{id}",
+            delete(send::cancel_scheduled).patch(send::reschedule),
+        )
         .route("/admin/overview", get(admin::overview))
         .route("/admin/dns", get(admin::dns))
+        .route(
+            "/admin/catchall",
+            get(admin::catchall).put(admin::set_catchall),
+        )
+        .route("/admin/catchall/{domain}", delete(admin::clear_catchall))
         .route("/admin/users", get(admin::users).post(admin::add_user))
         .route("/admin/users/{id}", delete(admin::delete_user))
+        .route(
+            "/admin/users/{id}/quota",
+            axum::routing::put(admin::set_quota),
+        )
         .route("/admin/users/{id}/{action}", post(admin::user_action))
         .route("/admin/queue", get(admin::queue))
         .route("/admin/queue/retry", post(admin::queue_retry))

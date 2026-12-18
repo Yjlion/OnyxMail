@@ -4,7 +4,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use onyx_proto::{AdminOverview, AdminUser, DnsRecord, InviteResponse, QueueItem};
+use onyx_proto::{AdminOverview, AdminUser, CatchAll, DnsRecord, InviteResponse, QueueItem};
 
 use crate::i18n::{t, tf};
 use crate::state::{Ctx, session};
@@ -275,6 +275,40 @@ fn Users() -> impl IntoView {
         });
     };
 
+    let set_quota = move |u: AdminUser| {
+        let current = if u.quota_custom {
+            u.quota.map_or("0".to_string(), |q| {
+                util::human_size(q as usize).replace(' ', "")
+            })
+        } else {
+            String::new()
+        };
+        let Some(answer) =
+            util::prompt(&tf("admin.quota_prompt", &[("user", &u.address)]), &current)
+        else {
+            return;
+        };
+        let answer = answer.trim().to_string();
+        let quota = if answer.is_empty() {
+            None
+        } else {
+            match onyx_proto::parse_size(&answer) {
+                Some(q) => Some(q),
+                None => {
+                    ctx.error(tf("admin.quota_invalid", &[("value", &answer)]));
+                    return;
+                }
+            }
+        };
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            match s.admin_set_quota(u.id, quota).await {
+                Ok(list) => users.set(Some(list)),
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    };
+
     view! {
         <form class="card" on:submit=add>
             <h3>{t("admin.add_user")}</h3>
@@ -297,23 +331,31 @@ fn Users() -> impl IntoView {
                             {list.into_iter().map(|u| {
                                 let me = my_id() == Some(u.id);
                                 let state = u.state.clone();
-                                let (u1, u2, u3, u4, u5, u6) = (u.clone(), u.clone(), u.clone(), u.clone(), u.clone(), u.clone());
+                                let (u1, u2, u3, u4, u5, u6, u7) = (u.clone(), u.clone(), u.clone(), u.clone(), u.clone(), u.clone(), u.clone());
+                                let quota = match u.quota {
+                                    Some(q) => util::human_size(q as usize),
+                                    None => t("admin.unlimited").to_string(),
+                                };
+                                let quota = if u.quota_custom { quota } else { format!("{quota} {}", t("admin.default_suffix")) };
                                 let state_label = match state.as_str() { "active" => t("admin.state.active"), "invited" => t("admin.state.invited"), _ => t("admin.state.disabled") };
                                 view! {
                                     <tr>
                                         <td>
-                                            <div><span dir="ltr">{u.address.clone()}</span> {u.is_admin.then(|| view! { <span class="badge">{t("admin.badge_admin")}</span> })} {u.totp.then(|| view! { <span class="badge">"2FA"</span> })} {me.then(|| view! { <span class="muted small">{t("admin.you")}</span> })}</div>
+                                            <div><span dir="ltr">{u.address.clone()}</span> {u.is_admin.then(|| view! { <span class="badge">{t("admin.badge_admin")}</span> })} {u.totp.then(|| view! { <span class="badge">"2FA"</span> })} {(u.passkeys > 0).then(|| view! { <span class="badge" title=t("passkey.title")>{format!("🔑 {}", u.passkeys)}</span> })} {me.then(|| view! { <span class="muted small">{t("admin.you")}</span> })}</div>
                                             {(!u.aliases.is_empty()).then(|| view! { <div class="muted small" dir="auto">{tf("admin.aliases", &[("list", &u.aliases.join(", "))])}</div> })}
                                         </td>
                                         <td><span class=format!("pill state-{state}")>{state_label}</span></td>
                                         <td class="num">{u.messages}</td>
-                                        <td class="num">{util::human_size(u.storage_bytes.max(0) as usize)}</td>
+                                        <td class="num">
+                                            <div>{util::human_size(u.storage_bytes.max(0) as usize)}</div>
+                                            <button class="link small muted" title=t("admin.quota") on:click=move |_| set_quota(u7.clone())>{quota}</button>
+                                        </td>
                                         <td class="actions">
                                             {(state == "invited").then(|| view! { <button class="small" on:click=move |_| act(u1.clone(), "invite")>{t("admin.new_link")}</button> })}
                                             {(!me && state == "disabled").then(|| view! { <button class="small" on:click=move |_| act(u2.clone(), "enable")>{t("admin.enable")}</button> })}
                                             {(!me && state != "disabled").then(|| view! { <button class="small" on:click=move |_| act(u5.clone(), "disable")>{t("admin.disable")}</button> })}
                                             {(!me && state == "active").then(|| view! { <button class="small danger" on:click=move |_| act(u3.clone(), "reset")>{t("admin.reset")}</button> })}
-                                            {(!me && u.totp).then(|| view! { <button class="small" on:click=move |_| act(u6.clone(), "reset-2fa")>{t("admin.reset_2fa")}</button> })}
+                                            {(!me && (u.totp || u.passkeys > 0)).then(|| view! { <button class="small" on:click=move |_| act(u6.clone(), "reset-2fa")>{t("admin.reset_2fa")}</button> })}
                                             {(!me).then(|| view! { <button class="small danger" on:click=move |_| act(u4.clone(), "delete")>{t("admin.delete")}</button> })}
                                         </td>
                                     </tr>
@@ -418,7 +460,18 @@ fn Dns() -> impl IntoView {
             }
         });
     }
+    // The configured domains are the names of the MX records.
+    let domains = Signal::derive(move || {
+        recs.with(|r| {
+            r.iter()
+                .flatten()
+                .filter(|r| r.rtype == "MX")
+                .map(|r| r.name.clone())
+                .collect::<Vec<_>>()
+        })
+    });
     view! {
+        <CatchAllCard domains />
         <div class="card">
             <h3>{t("admin.tab.dns")}</h3>
             <p class="muted small">{t("admin.dns_hint")}</p>
@@ -448,6 +501,108 @@ fn Dns() -> impl IntoView {
                     </div>
                 }.into_any(),
             }}
+        </div>
+    }
+}
+
+#[component]
+fn CatchAllCard(domains: Signal<Vec<String>>) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let list = RwSignal::new(None::<Vec<CatchAll>>);
+    let users = RwSignal::new(Vec::<String>::new());
+    let domain = RwSignal::new(String::new());
+    let user = RwSignal::new(String::new());
+    let reload = move || {
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            match s.admin_catchall().await {
+                Ok(c) => list.set(Some(c)),
+                Err(e) => ctx.api_error(e),
+            }
+            if let Ok(u) = s.admin_users().await {
+                users.set(
+                    u.into_iter()
+                        .filter(|u| u.state == "active")
+                        .map(|u| u.address)
+                        .collect(),
+                );
+            }
+        });
+    };
+    reload();
+    let set = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let d = domain.get_untracked();
+        let d = if d.is_empty() {
+            domains.get_untracked().first().cloned().unwrap_or_default()
+        } else {
+            d
+        };
+        let u = user.get_untracked();
+        let u = if u.is_empty() {
+            users.get_untracked().first().cloned().unwrap_or_default()
+        } else {
+            u
+        };
+        if d.is_empty() || u.is_empty() {
+            return;
+        }
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            if let Err(e) = s.admin_set_catchall(&d, &u).await {
+                ctx.api_error(e);
+            }
+            reload();
+        });
+    };
+    let remove = move |d: String| {
+        if !util::confirm(&tf("admin.catchall_confirm", &[("domain", &d)])) {
+            return;
+        }
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            if let Err(e) = s.admin_clear_catchall(&d).await {
+                ctx.api_error(e);
+            }
+            reload();
+        });
+    };
+    view! {
+        <div class="card">
+            <h3>{t("admin.catchall")}</h3>
+            <p class="muted small">{t("admin.catchall_hint")}</p>
+            {move || match list.get() {
+                None => view! { <p class="muted">{t("app.loading_short")}</p> }.into_any(),
+                Some(l) if l.is_empty() => view! { <p class="empty-note">{t("admin.catchall_none")}</p> }.into_any(),
+                Some(l) => view! {
+                    <div class="table-wrap">
+                    <table class="table">
+                        <thead><tr><th>{t("admin.col.domain")}</th><th>{t("admin.col.delivers_to")}</th><th></th></tr></thead>
+                        <tbody>
+                            {l.into_iter().map(|c| {
+                                let d = c.domain.clone();
+                                view! {
+                                    <tr>
+                                        <td class="mono" dir="ltr">{format!("*@{}", c.domain)}</td>
+                                        <td dir="ltr">{c.user}</td>
+                                        <td class="actions"><button class="small danger" on:click=move |_| remove(d.clone())>{t("admin.catchall_remove")}</button></td>
+                                    </tr>
+                                }
+                            }).collect_view()}
+                        </tbody>
+                    </table>
+                    </div>
+                }.into_any(),
+            }}
+            <form class="hrow" on:submit=set>
+                <select aria-label=t("admin.col.domain") on:change=move |ev| domain.set(event_target_value(&ev))>
+                    {move || domains.get().into_iter().map(|d| view! { <option value=d.clone()>{format!("*@{d}")}</option> }).collect_view()}
+                </select>
+                <select aria-label=t("admin.col.delivers_to") on:change=move |ev| user.set(event_target_value(&ev))>
+                    {move || users.get().into_iter().map(|u| view! { <option value=u.clone()>{u.clone()}</option> }).collect_view()}
+                </select>
+                <button type="submit" class="primary small">{t("admin.catchall_set")}</button>
+            </form>
         </div>
     }
 }

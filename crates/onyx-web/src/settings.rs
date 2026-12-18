@@ -13,10 +13,14 @@ pub fn SettingsPage() -> impl IntoView {
         <section class="settings">
             <h2>{t("settings.title")}</h2>
             <AccountCard />
+            <StorageCard />
             <AppearanceCard />
             <SearchCard />
             <PasswordCard />
             <TwoFactorCard />
+            <PasskeysCard />
+            <VacationCard />
+            <crate::filters::FiltersCard />
             <AliasCard />
             <crate::masked::MaskedCard />
             <FolderCard />
@@ -95,6 +99,54 @@ fn AccountCard() -> impl IntoView {
                         {a.is_admin.then(|| view! { <dt>{t("settings.role")}</dt><dd>{t("settings.administrator")}</dd> })}
                     </dl>
                     <p class="muted small">{t("settings.fingerprint_hint")}</p>
+                </div>
+            }
+        })
+    }
+}
+
+/// Storage used and the quota.
+#[component]
+fn StorageCard() -> impl IntoView {
+    let usage = RwSignal::new(None::<onyx_proto::Usage>);
+    if let Some(s) = session() {
+        spawn_local(async move {
+            if let Ok(u) = s.usage().await {
+                usage.set(Some(u));
+            }
+        });
+    }
+    move || {
+        usage.get().map(|u| {
+            let used = util::human_size(u.used as usize);
+            let body = match u.quota {
+                Some(q) => {
+                    let pct = (u.used as f64 * 100.0 / q as f64).min(100.0);
+                    let label = tf(
+                        "storage.used_of",
+                        &[
+                            ("used", &used),
+                            ("quota", &util::human_size(q as usize)),
+                            ("pct", &format!("{pct:.0}")),
+                        ],
+                    );
+                    let warn = pct >= 90.0;
+                    view! {
+                        <div class="progress" class:warn=warn role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow=format!("{pct:.0}") aria-label=label.clone()>
+                            <span style=format!("width: {pct:.1}%")></span>
+                        </div>
+                        <p class="small">{label}</p>
+                        {(u.used >= q).then(|| view! { <p class="error-text small">{t("storage.full")}</p> })}
+                    }
+                    .into_any()
+                }
+                None => view! { <p class="small">{tf("storage.used_unlimited", &[("used", &used)])}</p> }.into_any(),
+            };
+            view! {
+                <div class="card">
+                    <h3>{t("storage.title")}</h3>
+                    {body}
+                    <p class="muted small">{t("storage.hint")}</p>
                 </div>
             }
         })
@@ -184,6 +236,24 @@ fn AppearanceCard() -> impl IntoView {
                     }
                 />
                 {t("settings.compose_html")}
+            </label>
+            <label class="hrow">
+                {t("settings.undo_send")}
+                <select on:change=move |ev| {
+                    if let Ok(n) = event_target_value(&ev).parse::<u32>() {
+                        crate::prefs::update(&ctx, |p| p.undo_send = Some(n));
+                    }
+                }>
+                    {move || {
+                        let cur = ctx.prefs.with(|p| p.undo_send.unwrap_or(onyx_proto::prefs::UNDO_SEND[0]));
+                        let mut opts = onyx_proto::prefs::UNDO_SEND.to_vec();
+                        opts.sort_unstable();
+                        opts.into_iter().map(|n| {
+                            let label = if n == 0 { t("settings.undo_off").to_string() } else { tf("settings.undo_seconds", &[("n", &n.to_string())]) };
+                            view! { <option value=n.to_string() selected=n == cur>{label}</option> }
+                        }).collect_view()
+                    }}
+                </select>
             </label>
         </div>
     }
@@ -322,7 +392,12 @@ fn TwoFactorCard() -> impl IntoView {
                 TfaStep::Setup(_) => match s.totp_enable(&c).await {
                     Ok(codes) => {
                         sync_account(&s);
-                        step.set(TfaStep::Codes(codes));
+                        // With passkeys, the existing recovery codes stay.
+                        step.set(if codes.is_empty() {
+                            TfaStep::Idle
+                        } else {
+                            TfaStep::Codes(codes)
+                        });
                         ctx.info(t("tfa.enabled"));
                     }
                     Err(e) => fail(e),
@@ -346,6 +421,44 @@ fn TwoFactorCard() -> impl IntoView {
         });
     };
 
+    // Confirm the pending step with a passkey instead of a code.
+    let with_passkey = move |_| {
+        let Some(mut s) = session() else { return };
+        let current = step.get_untracked();
+        err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let assertion = match s.passkey_challenge().await {
+                Ok(req) => crate::passkey::get(&req).await,
+                Err(e) => Err(e.to_string()),
+            };
+            match assertion {
+                Ok(a) => match current {
+                    TfaStep::Disable => match s.totp_disable(a).await {
+                        Ok(()) => {
+                            sync_account(&s);
+                            step.set(TfaStep::Idle);
+                            ctx.info(t("tfa.disabled"));
+                        }
+                        Err(e) => fail(e),
+                    },
+                    TfaStep::Regenerate => match s.regenerate_recovery_codes(a).await {
+                        Ok(codes) => step.set(TfaStep::Codes(codes)),
+                        Err(e) => fail(e),
+                    },
+                    _ => {}
+                },
+                Err(e) => err.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+    let can_passkey = move || {
+        ctx.account
+            .with(|a| a.as_ref().is_some_and(|a| a.passkeys > 0))
+            && crate::passkey::supported()
+    };
+
     let code_form = move |prompt: &'static str, button: &'static str, danger: bool| {
         view! {
             <p class="small">{prompt}</p>
@@ -360,6 +473,9 @@ fn TwoFactorCard() -> impl IntoView {
                     bind:value=code
                 />
                 <button type="submit" class:primary=!danger class:danger=danger disabled=busy on:click=submit>{button}</button>
+                <Show when=move || can_passkey() && !matches!(step.get(), TfaStep::Setup(_))>
+                    <button type="button" disabled=busy on:click=with_passkey>{t("auth.use_passkey")}</button>
+                </Show>
                 <button type="button" class="link" on:click=move |_| { step.set(TfaStep::Idle); err.set(None); code.set(String::new()); }>
                     {t("app.cancel")}
                 </button>
@@ -397,34 +513,372 @@ fn TwoFactorCard() -> impl IntoView {
                         {code_form(t("auth.totp_prompt"), t("tfa.confirm"), false)}
                     }.into_any()
                 }
-                TfaStep::Codes(codes) => {
-                    let text = codes.join("\n");
-                    let text2 = text.clone();
-                    let user = ctx.account.get_untracked().map(|a| a.username).unwrap_or_default();
-                    view! {
-                        <h4>{t("tfa.codes_title")}</h4>
-                        <p class="warn">{t("tfa.codes_hint")}</p>
-                        <ul class="codes mono" dir="ltr">
-                            {codes.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}
-                        </ul>
-                        <div class="inline">
-                            <button type="button" on:click=move |_| {
-                                let _ = util::window().navigator().clipboard().write_text(&text);
-                                ctx.info(t("app.copied"));
-                            }>{t("app.copy")}</button>
-                            <button type="button" on:click=move |_| util::download(
-                                &format!("onyxmail-recovery-codes-{user}.txt"),
-                                "text/plain",
-                                text2.as_bytes(),
-                            )>{t("tfa.download")}</button>
-                            <button type="button" class="primary" on:click=move |_| step.set(TfaStep::Idle)>{t("tfa.done")}</button>
-                        </div>
-                    }.into_any()
-                }
+                TfaStep::Codes(codes) => view! {
+                    <RecoveryCodesView codes on_done=Callback::new(move |_| step.set(TfaStep::Idle)) />
+                }.into_any(),
                 TfaStep::Disable => code_form(t("tfa.disable_prompt"), t("tfa.disable"), true).into_any(),
                 TfaStep::Regenerate => code_form(t("tfa.new_codes_prompt"), t("tfa.new_codes"), false).into_any(),
             }}
             {move || err.get().map(|e| view! { <p class="error">{e}</p> })}
+        </form>
+    }
+}
+
+/// Freshly generated recovery codes, shown once.
+#[component]
+fn RecoveryCodesView(codes: Vec<String>, on_done: Callback<()>) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let text = codes.join("\n");
+    let text2 = text.clone();
+    let user = ctx
+        .account
+        .get_untracked()
+        .map(|a| a.username)
+        .unwrap_or_default();
+    view! {
+        <h4>{t("tfa.codes_title")}</h4>
+        <p class="warn">{t("tfa.codes_hint")}</p>
+        <ul class="codes mono" dir="ltr">
+            {codes.into_iter().map(|c| view! { <li>{c}</li> }).collect_view()}
+        </ul>
+        <div class="inline">
+            <button type="button" on:click=move |_| {
+                let _ = util::window().navigator().clipboard().write_text(&text);
+                ctx.info(t("app.copied"));
+            }>{t("app.copy")}</button>
+            <button type="button" on:click=move |_| util::download(
+                &format!("onyxmail-recovery-codes-{user}.txt"),
+                "text/plain",
+                text2.as_bytes(),
+            )>{t("tfa.download")}</button>
+            <button type="button" class="primary" on:click=move |_| on_done.run(())>{t("tfa.done")}</button>
+        </div>
+    }
+}
+
+/// Passkeys as a second factor: add, rename, remove.
+#[component]
+fn PasskeysCard() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let list = RwSignal::new(Vec::<onyx_proto::Passkey>::new());
+    let name = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let err = RwSignal::new(None::<String>);
+    let codes = RwSignal::new(None::<Vec<String>>);
+    // A passkey being removed: confirm with a passkey or a code first.
+    let removing = RwSignal::new(None::<i64>);
+    let code = RwSignal::new(String::new());
+    let supported = crate::passkey::supported();
+    let totp_on = move || {
+        ctx.account
+            .with(|a| a.as_ref().is_some_and(|a| a.totp_enabled))
+    };
+
+    if let Some(s) = session() {
+        spawn_local(async move {
+            match s.passkeys().await {
+                Ok(l) => list.set(l),
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    }
+    let sync_account = move |s: &onyx_client::Session| {
+        let a = s.account.clone();
+        with_session_mut(|cur| cur.account = a.clone());
+        ctx.account.set(Some(a));
+    };
+    let fail = move |e: onyx_client::Error| {
+        if e.bad_totp() {
+            err.set(Some(t("auth.totp_wrong").into()));
+        } else if e.is_unauthorized() {
+            ctx.api_error(e);
+        } else {
+            err.set(Some(e.to_string()));
+        }
+    };
+
+    let add = move |_| {
+        let Some(mut s) = session() else { return };
+        let n = name.get_untracked().trim().to_string();
+        let n = if n.is_empty() {
+            t("passkey.default_name").to_string()
+        } else {
+            n
+        };
+        err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let reg = match s.passkey_register_start().await {
+                Ok(opts) => crate::passkey::create(&opts, &n).await,
+                Err(e) => {
+                    fail(e);
+                    busy.set(false);
+                    return;
+                }
+            };
+            match reg {
+                Ok(reg) => match s.passkey_register_finish(&reg).await {
+                    Ok(r) => {
+                        sync_account(&s);
+                        list.update(|l| l.push(r.passkey));
+                        name.set(String::new());
+                        codes.set(r.recovery_codes);
+                        ctx.info(t("passkey.added"));
+                    }
+                    Err(e) => fail(e),
+                },
+                Err(e) => err.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+
+    let rename = move |p: onyx_proto::Passkey| {
+        let Some(new) = util::prompt(t("passkey.rename_prompt"), &p.name) else {
+            return;
+        };
+        let new = new.trim().to_string();
+        if new.is_empty() || new == p.name {
+            return;
+        }
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            match s.rename_passkey(p.id, &new).await {
+                Ok(l) => list.set(l),
+                Err(e) => fail(e),
+            }
+        });
+    };
+
+    // Remove `id`, confirmed by a code or (code = None) a passkey.
+    let remove = move |id: i64, typed: Option<String>| {
+        let Some(mut s) = session() else { return };
+        err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let confirm = match typed {
+                Some(c) => Ok(onyx_proto::TotpCodeRequest::from(c.as_str())),
+                None => match s.passkey_challenge().await {
+                    Ok(req) => crate::passkey::get(&req).await.map(Into::into),
+                    Err(e) => Err(e.to_string()),
+                },
+            };
+            match confirm {
+                Ok(c) => match s.remove_passkey(id, c).await {
+                    Ok(l) => {
+                        sync_account(&s);
+                        list.set(l);
+                        removing.set(None);
+                        code.set(String::new());
+                        ctx.info(t("passkey.removed"));
+                    }
+                    Err(e) => fail(e),
+                },
+                Err(e) => err.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+
+    // Passkey-only accounts replace their recovery codes here.
+    let new_codes = move |_| {
+        let Some(s) = session() else { return };
+        err.set(None);
+        busy.set(true);
+        spawn_local(async move {
+            let a = match s.passkey_challenge().await {
+                Ok(req) => crate::passkey::get(&req).await,
+                Err(e) => Err(e.to_string()),
+            };
+            match a {
+                Ok(a) => match s.regenerate_recovery_codes(a).await {
+                    Ok(c) => codes.set(Some(c)),
+                    Err(e) => fail(e),
+                },
+                Err(e) => err.set(Some(e)),
+            }
+            busy.set(false);
+        });
+    };
+
+    view! {
+        <form class="card passkeys" on:submit=|ev| ev.prevent_default()>
+            <h3>{t("passkey.title")}</h3>
+            {move || match codes.get() {
+                Some(c) => view! {
+                    <RecoveryCodesView codes=c on_done=Callback::new(move |_| codes.set(None)) />
+                }.into_any(),
+                None => view! {
+                    <p class="muted small">{t("passkey.hint")}</p>
+                    <ul class="passkey-list">
+                        {move || list.get().into_iter().map(|p| {
+                            let id = p.id;
+                            let p2 = p.clone();
+                            let used = match p.last_used {
+                                Some(ts) => tf("passkey.last_used", &[("date", &util::short_date(ts))]),
+                                None => t("passkey.never_used").to_string(),
+                            };
+                            view! {
+                                <li>
+                                    <span class="icon-key" aria-hidden="true">"🔑"</span>
+                                    <span class="grow">
+                                        <strong dir="auto">{p.name.clone()}</strong>
+                                        <span class="muted small">
+                                            {tf("passkey.added_on", &[("date", &util::short_date(p.created_at))])}
+                                            " · " {used}
+                                        </span>
+                                    </span>
+                                    <button type="button" class="link small" on:click=move |_| rename(p2.clone())>{t("passkey.rename")}</button>
+                                    <button type="button" class="link small danger-text" on:click=move |_| {
+                                        removing.set(Some(id));
+                                        code.set(String::new());
+                                        err.set(None);
+                                    }>{t("passkey.remove")}</button>
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ul>
+                    <Show when=move || list.with(Vec::is_empty)>
+                        <p class="muted small">{t("passkey.none")}</p>
+                    </Show>
+                    {move || removing.get().map(|id| view! {
+                        <div class="confirm-box">
+                            <p class="small">{t("passkey.remove_prompt")}</p>
+                            <div class="inline">
+                                {supported.then(|| view! {
+                                    <button type="button" disabled=busy on:click=move |_| remove(id, None)>{t("auth.use_passkey")}</button>
+                                })}
+                                <input
+                                    type="text"
+                                    class="code-input"
+                                    autocomplete="one-time-code"
+                                    dir="ltr"
+                                    placeholder=t("passkey.code_placeholder")
+                                    bind:value=code
+                                />
+                                <button type="submit" class="danger" disabled=busy on:click=move |_| {
+                                    let c = code.get_untracked();
+                                    if !c.trim().is_empty() {
+                                        remove(id, Some(c));
+                                    }
+                                }>{t("passkey.remove")}</button>
+                                <button type="button" class="link" on:click=move |_| { removing.set(None); err.set(None); }>
+                                    {t("app.cancel")}
+                                </button>
+                            </div>
+                        </div>
+                    })}
+                    {if supported {
+                        view! {
+                            <div class="inline">
+                                <input
+                                    type="text"
+                                    maxlength="64"
+                                    dir="auto"
+                                    aria-label=t("passkey.name")
+                                    placeholder=t("passkey.name")
+                                    bind:value=name
+                                />
+                                <button type="button" class="primary" disabled=busy on:click=add>
+                                    {move || if busy.get() { t("passkey.waiting") } else { t("passkey.add") }}
+                                </button>
+                                <Show when=move || !totp_on() && !list.with(Vec::is_empty)>
+                                    <button type="button" disabled=busy on:click=new_codes>{t("tfa.new_codes")}</button>
+                                </Show>
+                            </div>
+                        }.into_any()
+                    } else {
+                        view! { <p class="warn small">{t("passkey.unsupported")}</p> }.into_any()
+                    }}
+                    <Show when=move || !list.with(Vec::is_empty)>
+                        <p class="muted small">{t("passkey.bridge_note")}</p>
+                    </Show>
+                }.into_any(),
+            }}
+            {move || err.get().map(|e| view! { <p class="error">{e}</p> })}
+        </form>
+    }
+}
+
+/// Vacation auto-reply.
+#[component]
+fn VacationCard() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let loaded = RwSignal::new(false);
+    let enabled = RwSignal::new(false);
+    let from_day = RwSignal::new(String::new());
+    let until_day = RwSignal::new(String::new());
+    let subject = RwSignal::new(String::new());
+    let body = RwSignal::new(String::new());
+    let interval = RwSignal::new(4u32);
+    let busy = RwSignal::new(false);
+    if let Some(s) = session() {
+        spawn_local(async move {
+            match s.autoreply().await {
+                Ok(a) => {
+                    enabled.set(a.enabled);
+                    from_day.set(a.start_at.map(util::local_day).unwrap_or_default());
+                    // The end is stored as the start of the day after the last.
+                    until_day.set(a.end_at.map(|e| util::local_day(e - 1)).unwrap_or_default());
+                    subject.set(a.subject);
+                    body.set(a.body);
+                    interval.set(a.interval_days);
+                    loaded.set(true);
+                }
+                Err(e) => ctx.api_error(e),
+            }
+        });
+    }
+    let save = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let a = onyx_proto::AutoReply {
+            enabled: enabled.get_untracked(),
+            start_at: util::local_day_start(&from_day.get_untracked(), 0),
+            end_at: util::local_day_start(&until_day.get_untracked(), 1),
+            subject: subject.get_untracked().trim().to_string(),
+            body: body.get_untracked(),
+            interval_days: interval.get_untracked(),
+        };
+        let Some(s) = session() else { return };
+        busy.set(true);
+        spawn_local(async move {
+            match s.set_autoreply(&a).await {
+                Ok(_) => ctx.info(if a.enabled {
+                    t("vacation.saved_on")
+                } else {
+                    t("vacation.saved_off")
+                }),
+                Err(e) => ctx.api_error(e),
+            }
+            busy.set(false);
+        });
+    };
+    view! {
+        <form class="card vacation" on:submit=save>
+            <h3>{t("vacation.title")}</h3>
+            <p class="muted small">{t("vacation.hint")}</p>
+            <Show when=move || loaded.get() fallback=|| view! { <p class="muted">{t("app.loading_short")}</p> }>
+                <label class="check"><input type="checkbox" bind:checked=enabled /> {t("vacation.enable")}</label>
+                <div class="hrow wrap">
+                    <label class="field">{t("vacation.from")}<input type="date" bind:value=from_day /></label>
+                    <label class="field">{t("vacation.until")}<input type="date" bind:value=until_day /></label>
+                    <label class="field">{t("vacation.interval")}
+                        <select on:change=move |ev| if let Ok(n) = event_target_value(&ev).parse() { interval.set(n) }>
+                            {move || [1u32, 2, 4, 7, 14].into_iter().map(|n| view! {
+                                <option value=n.to_string() selected=n == interval.get()>{tf("vacation.days", &[("n", &n.to_string())])}</option>
+                            }).collect_view()}
+                        </select>
+                    </label>
+                </div>
+                <label class="field">{t("vacation.subject")}
+                    <input type="text" maxlength="200" dir="auto" placeholder=t("vacation.subject_hint") bind:value=subject />
+                </label>
+                <label class="field">{t("vacation.message")}
+                    <textarea rows="5" dir="auto" maxlength="10000" bind:value=body></textarea>
+                </label>
+                <p class="muted small">{t("vacation.plaintext")}</p>
+                <div><button type="submit" class="primary" disabled=busy>{t("vacation.save")}</button></div>
+            </Show>
         </form>
     }
 }

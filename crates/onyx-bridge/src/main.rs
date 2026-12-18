@@ -115,6 +115,15 @@ async fn main() -> anyhow::Result<()> {
                     {
                         if e.bad_totp() {
                             eprintln!("That code was wrong or already used.");
+                        } else if pending
+                            .second_factor_options()
+                            .await
+                            .is_ok_and(|o| !o.totp && o.passkey.is_some())
+                        {
+                            eprintln!(
+                                "This account signs in with a passkey, which the bridge cannot use. \
+                                 Enter one of your recovery codes instead."
+                            );
                         }
                         code = Some(rpassword::prompt_password(
                             "Two-factor code (or a recovery code): ",

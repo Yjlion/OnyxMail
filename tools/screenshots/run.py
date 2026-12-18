@@ -15,7 +15,7 @@ T = 60_000
 def shot(page, name):
     page.wait_for_timeout(400)
     for _ in range(3):
-        t = page.locator(".toast")
+        t = page.locator(".toast:not(.undo)")
         if t.count() == 0:
             break
         t.first.click()

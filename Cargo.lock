@@ -3368,7 +3368,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onyx-bridge"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3399,7 +3399,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-client"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
@@ -3416,7 +3416,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-crypto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -3436,7 +3436,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-proto"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3445,13 +3445,14 @@ dependencies = [
 
 [[package]]
 name = "onyx-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "argon2",
  "axum",
  "base64 0.22.1",
  "clap",
+ "ed25519-dalek 2.2.0",
  "flate2",
  "futures",
  "hex",
@@ -3467,6 +3468,7 @@ dependencies = [
  "onyx-crypto",
  "onyx-proto",
  "onyx-smtpd",
+ "p256",
  "rand 0.8.8",
  "rcgen",
  "reqwest",
@@ -3493,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-sitegen"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "pulldown-cmark",
@@ -3501,7 +3503,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-smtpd"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "tokio",
@@ -3510,7 +3512,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-web"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",

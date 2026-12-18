@@ -36,13 +36,16 @@ pub fn App() -> impl IntoView {
         ctx.lang.track();
         view! {
             <Toast />
+            <crate::scheduled::UndoToast />
             {move || match page.get() {
                 Page::Signup(token) => view! { <Signup token /> }.into_any(),
+                Page::Secure(token) => view! { <crate::secure::SecurePage token /> }.into_any(),
                 Page::Login => view! { <Login /> }.into_any(),
                 Page::Mail => view! { <Shell><MailPage /></Shell> }.into_any(),
                 Page::Settings => view! { <Shell><SettingsPage /></Shell> }.into_any(),
                 Page::Admin => view! { <Shell><AdminPage /></Shell> }.into_any(),
                 Page::Contacts => view! { <Shell><ContactsPage /></Shell> }.into_any(),
+                Page::Scheduled => view! { <Shell><crate::scheduled::ScheduledPage /></Shell> }.into_any(),
             }}
             <Show when=move || ctx.compose.with(Option::is_some)>
                 <Composer />
@@ -73,7 +76,9 @@ fn Shell(children: Children) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let menu_open = RwSignal::new(false);
     let current = Memo::new(move |_| match ctx.route.get() {
-        Route::Settings | Route::Admin | Route::Contacts => None,
+        Route::Settings | Route::Admin | Route::Contacts | Route::Scheduled | Route::Secure(_) => {
+            None
+        }
         _ => ctx.mailbox_id(),
     });
     let reading = Memo::new(move |_| ctx.selected_msg().is_some());
@@ -145,6 +150,10 @@ fn Shell(children: Children) -> impl IntoView {
                             }
                         }
                     />
+                    <a href="#/scheduled" class="mbox role-scheduled" class:active=move || matches!(ctx.route.get(), Route::Scheduled)>
+                        <Icon name="clock" />
+                        <span class="name">{t("scheduled.title")}</span>
+                    </a>
                     <button class="link small" on:click=new_folder><Icon name="folder-plus" />{t("app.new_folder")}</button>
                 </nav>
                 <div class="account">

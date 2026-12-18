@@ -102,7 +102,10 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         authenticator,
         http,
         queue_notify: Default::default(),
+        schedule_notify: Default::default(),
         login_limiter: crate::ratelimit::Limiter::new(10, Duration::from_secs(900)),
+        webauthn_used: Default::default(),
+        external_limiter: crate::ratelimit::Limiter::new(60, Duration::from_secs(600)),
         acme_challenges: Default::default(),
         tls: Default::default(),
         started_at: crate::util::now(),
@@ -351,6 +354,26 @@ pub async fn run(st: State) -> anyhow::Result<()> {
         smtp::outbound::worker(st2).await;
         Ok(())
     });
+    let st2 = st.clone();
+    tasks.spawn(async move {
+        crate::scheduled::worker(st2).await;
+        Ok(())
+    });
+    if let Some(m) = &st.cfg.metrics {
+        let l = TcpListener::bind(m.listen)
+            .await
+            .with_context(|| format!("binding metrics {}", m.listen))?;
+        tracing::info!(
+            "Prometheus metrics on http://{}/metrics{}",
+            m.listen,
+            if m.token.is_some() {
+                " (bearer token)"
+            } else {
+                ""
+            }
+        );
+        tasks.spawn(crate::metrics::serve(st.clone(), l));
+    }
     if let Some(r) = &st.repl {
         let l = TcpListener::bind(r.cfg.listen)
             .await
@@ -391,6 +414,14 @@ pub async fn run(st: State) -> anyhow::Result<()> {
                 Ok(n) if n > 0 => tracing::info!("deleted {n} unused pending masked addresses"),
                 Ok(_) => {}
                 Err(e) => tracing::warn!("sweeping masked addresses: {e}"),
+            }
+            match crate::external::sweep(&st2).await {
+                Ok(n) if n > 0 => tracing::info!("deleted {n} expired password-protected messages"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("sweeping password-protected messages: {e}"),
+            }
+            if let Err(e) = crate::autoreply::prune(&st2.db).await {
+                tracing::warn!("pruning auto-reply records: {e}");
             }
             let days = st2.cfg.dmarc_reports.retention_days;
             if let Err(e) = crate::dmarc_reports::prune(&st2.db, days).await {

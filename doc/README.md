@@ -12,6 +12,7 @@ OnyxMail is a small, self-hosted mail server that stores mail encrypted with eac
 6. [Backups and upgrades](backup.md).
 7. [LMTP: OnyxMail behind Postfix or Exim](lmtp.md).
 8. [Two servers in two places: replication](replication.md).
+9. [Monitoring with Prometheus](metrics.md).
 
 ## Using it
 

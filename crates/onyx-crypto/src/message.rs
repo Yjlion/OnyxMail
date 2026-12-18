@@ -67,6 +67,43 @@ pub fn decrypt(key: &PrivateKey, data: &[u8]) -> Result<Vec<u8>> {
     msg.as_data_vec().map_err(|e| Error::Invalid(e.to_string()))
 }
 
+/// Argon2 parameters for password-protected messages: 3 passes, 4 lanes,
+/// 2^16 KiB = 64 MiB (RFC 9106's second recommendation).
+const PW_ARGON2: (u8, u8, u8) = (3, 4, 16);
+
+/// Encrypt `data` with a password only (no public key): SEIPDv2 with
+/// AES-256/OCB, and the session key under an Argon2 S2K. For mail to people
+/// outside OnyxMail, who open it in the browser.
+pub fn encrypt_with_password(password: &str, data: &[u8]) -> Result<Vec<u8>> {
+    use pgp::crypto::aead::{AeadAlgorithm, ChunkSize};
+    use pgp::types::StringToKey;
+    if password.is_empty() {
+        return Err(Error::Invalid("empty password".into()));
+    }
+    let mut rng = rand::thread_rng();
+    let (t, p, m) = PW_ARGON2;
+    let mut builder = MessageBuilder::from_bytes("", data.to_vec()).seipd_v2(
+        &mut rng,
+        SymmetricKeyAlgorithm::AES256,
+        AeadAlgorithm::Ocb,
+        ChunkSize::C64KiB,
+    );
+    let s2k = StringToKey::new_argon2(&mut rng, t, p, m);
+    builder.encrypt_with_password(&mut rng, s2k, &Password::from(password))?;
+    Ok(builder.to_vec(&mut rng)?)
+}
+
+/// Decrypt a message from [`encrypt_with_password`]. A wrong password is an
+/// error.
+pub fn decrypt_with_password(password: &str, data: &[u8]) -> Result<Vec<u8>> {
+    let msg = Message::from_bytes(data)?;
+    let mut msg = msg.decrypt_with_password(&Password::from(password))?;
+    if msg.is_compressed() {
+        msg = msg.decompress()?;
+    }
+    msg.as_data_vec().map_err(|e| Error::Invalid(e.to_string()))
+}
+
 /// True if `data` looks like an OpenPGP message (binary or armored).
 pub fn is_pgp_message(data: &[u8]) -> bool {
     data.starts_with(b"-----BEGIN PGP MESSAGE")
@@ -97,6 +134,9 @@ pub struct Summary {
     /// Set by the server for inbound mail: e.g. "pass", "fail".
     #[serde(default)]
     pub auth_results: Option<String>,
+    /// The `List-Id` header (without angle brackets), for filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_id: Option<String>,
 }
 
 impl Summary {
@@ -112,6 +152,17 @@ impl Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_roundtrip() {
+        let body = b"Subject: secret\r\n\r\nfor your eyes only\r\n";
+        let ct = encrypt_with_password("open sesame 42", body).unwrap();
+        assert!(is_pgp_message(&ct));
+        assert_eq!(decrypt_with_password("open sesame 42", &ct).unwrap(), body);
+        assert!(decrypt_with_password("open sesame 43", &ct).is_err());
+        assert!(decrypt_with_password("", &ct).is_err());
+        assert!(encrypt_with_password("", body).is_err());
+    }
 
     #[test]
     fn roundtrip_multi_recipient() {

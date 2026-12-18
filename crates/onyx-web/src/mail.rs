@@ -345,6 +345,7 @@ fn MessageRow(row: Row, selected: Memo<Option<i64>>, outgoing: Memo<bool>) -> im
                     <span class="date">{short_date(row.sum.date)}</span>
                 </div>
                 <div class="subject">
+                    {row.meta.flags.iter().filter(|f| !f.starts_with('\\') && !f.starts_with('$')).map(|l| view! { <span class="label-chip">{l.clone()}</span> }).collect_view()}
                     {if row.sum.subject.is_empty() { t("mail.no_subject").to_string() } else { row.sum.subject.clone() }}
                 </div>
                 <div class="snippet">{row.sum.snippet.clone()}</div>
