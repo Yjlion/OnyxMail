@@ -330,7 +330,26 @@ pub fn Composer() -> impl IntoView {
 
     let close = move || ctx.compose.set(None);
 
-    let send = move |_| {
+    // The message as it stands, to reopen it if sending is undone.
+    let snapshot = move || Draft {
+        to: to.get_untracked(),
+        cc: cc.get_untracked(),
+        bcc: bcc.get_untracked(),
+        subject: subject.get_untracked(),
+        body: body.get_untracked(),
+        html: if html_mode.get_untracked() {
+            editor_html()
+        } else {
+            None
+        },
+        in_reply_to: in_reply_to.get_value(),
+        attachments: attachments.get_untracked(),
+        draft_id: None,
+        from: Some(from.get_untracked()),
+    };
+
+    // Send now (held for the undo delay, if one is set) or at `later`.
+    let do_send = move |later: Option<i64>| {
         if busy.get_untracked() {
             return;
         }
@@ -344,30 +363,47 @@ pub fn Composer() -> impl IntoView {
         if subject.get_untracked().trim().is_empty() && !util::confirm(t("compose.no_subject")) {
             return;
         }
+        let undo = ctx
+            .prefs
+            .with_untracked(|p| p.undo_send.unwrap_or(onyx_proto::prefs::UNDO_SEND[0]));
+        let send_at =
+            later.or_else(|| (undo > 0).then(|| onyx_client::now_secs() + i64::from(undo)));
+        let draft = snapshot();
         busy.set(true);
         let old_draft = draft_id.get_untracked();
         spawn_local(async move {
             let from = from.get_untracked();
-            match s.send_raw(&from, &rcpts, &raw).await {
+            match s.send_raw_at(&from, &rcpts, &raw, send_at).await {
                 Ok(r) => {
                     if let Some(id) = old_draft {
                         let _ = s.delete_message(id).await;
                     }
                     close();
-                    let mut parts = Vec::new();
-                    if r.delivered_internal > 0 {
-                        parts.push(tf(
-                            "compose.delivered",
-                            &[("n", &r.delivered_internal.to_string())],
-                        ));
+                    match r.scheduled {
+                        Some(item) if later.is_some() => {
+                            ctx.info(tf(
+                                "compose.scheduled_for",
+                                &[("when", &util::long_date(item.send_at))],
+                            ));
+                        }
+                        Some(item) => crate::scheduled::offer_undo(ctx, item, draft),
+                        None => {
+                            let mut parts = Vec::new();
+                            if r.delivered_internal > 0 {
+                                parts.push(tf(
+                                    "compose.delivered",
+                                    &[("n", &r.delivered_internal.to_string())],
+                                ));
+                            }
+                            if r.queued_external > 0 {
+                                parts.push(tf(
+                                    "compose.queued",
+                                    &[("n", &r.queued_external.to_string())],
+                                ));
+                            }
+                            ctx.info(tf("compose.sent", &[("parts", &parts.join(", "))]));
+                        }
                     }
-                    if r.queued_external > 0 {
-                        parts.push(tf(
-                            "compose.queued",
-                            &[("n", &r.queued_external.to_string())],
-                        ));
-                    }
-                    ctx.info(tf("compose.sent", &[("parts", &parts.join(", "))]));
                     ctx.refresh_soon();
                 }
                 Err(e) => ctx.api_error(e),
@@ -375,6 +411,9 @@ pub fn Composer() -> impl IntoView {
             busy.set(false);
         });
     };
+    let send = move |_| do_send(None);
+    let later_open = RwSignal::new(false);
+    let later_value = RwSignal::new(String::new());
 
     let save_draft = move |_| {
         if busy.get_untracked() {
@@ -573,9 +612,40 @@ pub fn Composer() -> impl IntoView {
                     })
                 }}
                 <footer>
-                    <button type="submit" class="primary" disabled=busy on:click=send>
-                        {move || if busy.get() { t("compose.encrypting") } else { t("compose.send") }}
-                    </button>
+                    <div class="split-button">
+                        <button type="submit" class="primary" disabled=busy on:click=send>
+                            {move || if busy.get() { t("compose.encrypting") } else { t("compose.send") }}
+                        </button>
+                        <button
+                            type="button"
+                            class="primary icon-only"
+                            disabled=busy
+                            title=t("compose.send_later")
+                            aria-label=t("compose.send_later")
+                            aria-expanded=move || later_open.get().to_string()
+                            on:click=move |_| later_open.update(|o| *o = !*o)
+                        ><Icon name="clock" /></button>
+                        <Show when=move || later_open.get()>
+                            <div class="popover send-later" role="menu">
+                                <strong>{t("compose.send_later")}</strong>
+                                {crate::scheduled::presets().into_iter().map(|(label, at)| view! {
+                                    <button type="button" class="menu-item" role="menuitem" on:click=move |_| { later_open.set(false); do_send(Some(at)); }>
+                                        <span>{label}</span>
+                                        <span class="muted small">{util::long_date(at)}</span>
+                                    </button>
+                                }).collect_view()}
+                                <label class="small">{t("compose.pick_time")}
+                                    <input type="datetime-local" bind:value=later_value min=crate::scheduled::local_input(onyx_client::now_secs()) />
+                                </label>
+                                <button type="button" class="small" on:click=move |_| {
+                                    match crate::scheduled::parse_local(&later_value.get_untracked()) {
+                                        Some(at) if at > onyx_client::now_secs() => { later_open.set(false); do_send(Some(at)); }
+                                        _ => ctx.error(t("compose.bad_time")),
+                                    }
+                                }>{t("compose.schedule")}</button>
+                            </div>
+                        </Show>
+                    </div>
                     <label class="button">
                         <Icon name="attach" />
                         {t("compose.attach")}

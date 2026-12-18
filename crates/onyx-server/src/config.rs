@@ -352,6 +352,19 @@ pub struct Limits {
     /// their own. A number of bytes or a size such as "5G"; 0 is unlimited.
     #[serde(default, deserialize_with = "de_size")]
     pub default_quota: u64,
+    /// How far ahead a message can be scheduled, in days.
+    #[serde(default = "default_schedule_days")]
+    pub max_schedule_days: u32,
+    /// Messages a user may have waiting to be sent.
+    #[serde(default = "default_max_scheduled")]
+    pub max_scheduled: u32,
+}
+
+fn default_schedule_days() -> u32 {
+    365
+}
+fn default_max_scheduled() -> u32 {
+    100
 }
 
 pub use onyx_proto::parse_size;
@@ -383,6 +396,8 @@ impl Default for Limits {
             max_allowed_senders: default_allow(),
             max_masked: default_masked(),
             default_quota: 0,
+            max_schedule_days: default_schedule_days(),
+            max_scheduled: default_max_scheduled(),
         }
     }
 }

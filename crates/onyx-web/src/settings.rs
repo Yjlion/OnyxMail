@@ -234,6 +234,24 @@ fn AppearanceCard() -> impl IntoView {
                 />
                 {t("settings.compose_html")}
             </label>
+            <label class="hrow">
+                {t("settings.undo_send")}
+                <select on:change=move |ev| {
+                    if let Ok(n) = event_target_value(&ev).parse::<u32>() {
+                        crate::prefs::update(&ctx, |p| p.undo_send = Some(n));
+                    }
+                }>
+                    {move || {
+                        let cur = ctx.prefs.with(|p| p.undo_send.unwrap_or(onyx_proto::prefs::UNDO_SEND[0]));
+                        let mut opts = onyx_proto::prefs::UNDO_SEND.to_vec();
+                        opts.sort_unstable();
+                        opts.into_iter().map(|n| {
+                            let label = if n == 0 { t("settings.undo_off").to_string() } else { tf("settings.undo_seconds", &[("n", &n.to_string())]) };
+                            view! { <option value=n.to_string() selected=n == cur>{label}</option> }
+                        }).collect_view()
+                    }}
+                </select>
+            </label>
         </div>
     }
 }

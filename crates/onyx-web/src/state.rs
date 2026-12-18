@@ -43,6 +43,7 @@ pub enum Page {
     Settings,
     Admin,
     Contacts,
+    Scheduled,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +100,8 @@ pub struct Ctx {
     pub list_loading: RwSignal<bool>,
     pub compose: RwSignal<Option<Draft>>,
     pub toast: RwSignal<Option<(bool, String)>>,
+    /// A sent message held for the undo delay.
+    pub undo: RwSignal<Option<crate::scheduled::Undo>>,
     pub search: RwSignal<String>,
     /// Bumped after a background refresh so open views can reload.
     pub tick: RwSignal<u64>,
@@ -133,6 +136,7 @@ impl Ctx {
             list_loading: RwSignal::new(false),
             compose: RwSignal::new(None),
             toast: RwSignal::new(None),
+            undo: RwSignal::new(None),
             search: RwSignal::new(String::new()),
             tick: RwSignal::new(0),
             lang: RwSignal::new(Lang::default()),
@@ -156,6 +160,7 @@ impl Ctx {
             Route::Settings => Page::Settings,
             Route::Admin => Page::Admin,
             Route::Contacts => Page::Contacts,
+            Route::Scheduled => Page::Scheduled,
             Route::Mail { .. } => Page::Mail,
         }
     }

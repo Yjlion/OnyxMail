@@ -1035,10 +1035,26 @@ impl Session {
         envelope_rcpts: &[String],
         raw: &[u8],
     ) -> Result<SendResponse> {
-        let raw = mime::to_crlf(raw);
+        self.send_raw_at(from, envelope_rcpts, raw, None).await
+    }
+
+    /// [`Self::send_raw`], held by the server until `send_at` (scheduled
+    /// sending, or the undo delay). The message's `Date:` becomes that
+    /// time.
+    pub async fn send_raw_at(
+        &self,
+        from: &str,
+        envelope_rcpts: &[String],
+        raw: &[u8],
+        send_at: Option<i64>,
+    ) -> Result<SendResponse> {
+        let mut raw = mime::to_crlf(raw);
+        if let Some(t) = send_at {
+            raw = mime::set_date(&raw, t);
+        }
         let plan = self.plan_recipients(envelope_rcpts).await?;
         let public_raw = mime::strip_bcc(&raw);
-        let now = now_secs();
+        let now = send_at.unwrap_or_else(now_secs);
 
         let mut internal = Vec::new();
         for (rcpt, key) in &plan.internal {
@@ -1079,9 +1095,45 @@ impl Session {
                     internal,
                     external,
                     sent_copy,
+                    send_at,
                 },
             )
             .await
+    }
+
+    /// Messages waiting to be sent.
+    pub async fn scheduled(&self) -> Result<Vec<ScheduledItem>> {
+        self.client.get("/scheduled").await
+    }
+
+    /// Take a scheduled message back; returns the decrypted message as it
+    /// was written (with its Bcc header), to open it for editing again.
+    pub async fn cancel_scheduled(&self, id: i64) -> Result<Vec<u8>> {
+        let copy: EncryptedCopy = Client::check(
+            self.client
+                .req(reqwest::Method::DELETE, &format!("/scheduled/{id}"))
+                .send()
+                .await?,
+        )
+        .await?
+        .json()
+        .await?;
+        Ok(message::decrypt(&self.key, &copy.body.0)?)
+    }
+
+    pub async fn reschedule(&self, id: i64, send_at: i64) -> Result<ScheduledItem> {
+        self.client
+            .send_json(
+                reqwest::Method::PATCH,
+                &format!("/scheduled/{id}"),
+                &RescheduleRequest { send_at },
+            )
+            .await
+    }
+
+    /// Decrypt the summary of a scheduled message.
+    pub fn scheduled_summary(&self, item: &ScheduledItem) -> Result<Summary> {
+        Ok(Summary::decrypt(&self.key, &item.summary.0)?)
     }
 
     /// Build and send a simple text message.

@@ -192,6 +192,10 @@ pub struct Prefs {
     /// Compose rich text (HTML) instead of plain text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compose_html: Option<bool>,
+    /// Seconds a sent message is held so it can be undone, one of
+    /// [`prefs::UNDO_SEND`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_send: Option<u32>,
 }
 
 pub mod prefs {
@@ -200,6 +204,8 @@ pub mod prefs {
         "en", "nl", "de", "fr", "es", "pt", "it", "pl", "sv", "he", "yi", "zh", "ja",
     ];
     pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+    /// Undo-send delays in seconds (0: off). The first is the default.
+    pub const UNDO_SEND: [u32; 5] = [10, 0, 5, 20, 30];
     /// Accent colour presets. The first is the default.
     pub const ACCENTS: [&str; 8] = [
         "onyx", "blue", "teal", "green", "amber", "orange", "rose", "purple",
@@ -222,6 +228,11 @@ pub mod prefs {
                 && !ACCENTS.contains(&a.as_str())
             {
                 return Err(format!("unknown accent {a:?}"));
+            }
+            if let Some(u) = self.undo_send
+                && !UNDO_SEND.contains(&u)
+            {
+                return Err(format!("undo_send must be one of {UNDO_SEND:?}"));
             }
             Ok(())
         }
@@ -402,6 +413,11 @@ pub struct SendRequest {
     pub external: Option<ExternalDelivery>,
     /// Copy for the sender's Sent mailbox, encrypted to the sender.
     pub sent_copy: Option<EncryptedCopy>,
+    /// Hold the message until this time (unix seconds) instead of sending
+    /// it now: scheduled sending, or the undo-send delay. Requires
+    /// `sent_copy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -428,6 +444,25 @@ pub struct SendResponse {
     pub queued_external: usize,
     pub delivered_internal: usize,
     pub sent_message: Option<MessageMeta>,
+    /// The message was scheduled instead of sent.
+    #[serde(default)]
+    pub scheduled: Option<ScheduledItem>,
+}
+
+/// A message waiting to be sent (`GET /scheduled`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledItem {
+    pub id: i64,
+    pub send_at: i64,
+    pub created_at: i64,
+    /// The sender's copy's summary, encrypted to the sender.
+    pub summary: B64,
+}
+
+/// `PATCH /scheduled/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RescheduleRequest {
+    pub send_at: i64,
 }
 
 // ---------- aliases ----------

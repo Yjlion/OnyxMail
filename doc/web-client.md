@@ -71,6 +71,14 @@ Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are st
 
 The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.
 
+## Undo send and sending later
+
+After you press **Send**, the message is held for 10 seconds and a **Sending… Undo** bar appears. **Undo** takes the message back and opens it again, unchanged, so you can fix it. *Settings → Appearance → Undo send* sets the delay (5, 10, 20 or 30 seconds) or turns it off.
+
+The clock next to **Send** sends a message later: this evening, tomorrow morning, Monday morning, or a date and time you pick. The server holds the message and sends it at that time, even if you are not signed in. The message's date is the time it goes out. **Scheduled** in the sidebar lists the messages waiting to be sent: change the time, send one now, or **Edit** it (this takes it back and opens it in the composer). If a scheduled message can no longer be sent when it is due (for example, a recipient's account was removed), you get a notice and the message is put in Drafts.
+
+Scheduled messages are held sealed with the server's queue key, like outgoing mail in the queue (see [Security](security.md)). The copies for recipients on this server are encrypted to them before they are scheduled. Desktop clients using onyx-bridge always send at once.
+
 ## Contacts
 
 *Contacts* (in the sidebar) is the address book. Each contact has a name, email addresses, phone numbers, organisation, job title, postal address, birthday, websites, a note and, optionally, the contact's OpenPGP public key.

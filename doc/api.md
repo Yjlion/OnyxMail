@@ -21,7 +21,7 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | POST | `/auth/password` | Current auth key, new salt/auth key/sealed key. Revokes other sessions. |
 | GET | `/account` | The signed-in account (addresses, fingerprint, admin flag, preferences, 2FA state). |
 | GET | `/account/usage` | `{used, quota}`: bytes of encrypted mail stored, and the quota (`null` when unlimited). |
-| PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`. |
+| PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`, `undo_send` (seconds: 0, 5, 10, 20 or 30). |
 | GET/POST | `/aliases` | List / add an alias. |
 | DELETE | `/aliases/{address}` | Remove an alias. |
 | GET/POST | `/contacts` | List contacts / add one (`signed_card`, `signed_sig`, `encrypted_card`, `encrypted_sig`; see `onyx_crypto::contact`). The signed card must carry a `UID` and a valid detached signature by the account's key; adding a card whose `UID` already exists replaces that contact. |
@@ -45,7 +45,10 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | POST | `/messages/{id}/copy` | Copy to another mailbox. |
 | GET | `/changes?since=` | Everything changed since a `modseq` (for sync). |
 | GET | `/events` | Server-sent events: `event: change` with the new `modseq`. |
-| POST | `/send` | Deliver a message: encrypted copies for local recipients, plaintext or PGP/MIME for the outbound queue. |
+| POST | `/send` | Deliver a message: encrypted copies for local recipients, plaintext or PGP/MIME for the outbound queue. With `send_at` (unix seconds, at most `max_schedule_days` ahead) the server checks the message and holds it until then; the answer's `scheduled` describes it. A held message counts against the hourly limit when it is scheduled. |
+| GET | `/scheduled` | Messages waiting to be sent: `id`, `send_at`, `created_at` and the encrypted `summary` of the sender's copy. |
+| PATCH | `/scheduled/{id}` | `{send_at}`: send at another time (a time in the past sends it now). |
+| DELETE | `/scheduled/{id}` | Cancel (undo): returns the sender's encrypted copy (`body`, `summary`) so the client can open it again. |
 
 ## Administration (administrators only; others get 403)
 

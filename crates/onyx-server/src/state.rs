@@ -21,6 +21,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Wakes the outbound queue worker.
     pub queue_notify: tokio::sync::Notify,
+    /// Wakes the scheduled-send worker.
+    pub schedule_notify: tokio::sync::Notify,
     pub login_limiter: crate::ratelimit::Limiter,
     /// Pending ACME HTTP-01 challenges.
     pub acme_challenges: crate::acme::Challenges,

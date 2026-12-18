@@ -12,6 +12,7 @@ pub enum Route {
     Settings,
     Admin,
     Contacts,
+    Scheduled,
 }
 
 impl Route {
@@ -26,6 +27,7 @@ impl Route {
             ["login"] => Route::Login,
             ["settings"] => Route::Settings,
             ["admin"] => Route::Admin,
+            ["scheduled"] => Route::Scheduled,
             ["contacts", ..] => Route::Contacts,
             ["mail", mb, rest @ ..] => Route::Mail {
                 mailbox: mb.parse().ok(),
@@ -350,6 +352,7 @@ mod tests {
         assert_eq!(Route::parse("#/settings"), Route::Settings);
         assert_eq!(Route::parse("#/admin"), Route::Admin);
         assert_eq!(Route::parse("#/contacts"), Route::Contacts);
+        assert_eq!(Route::parse("#/scheduled"), Route::Scheduled);
         assert_eq!(
             Route::parse("#/mail/3/42"),
             Route::Mail {

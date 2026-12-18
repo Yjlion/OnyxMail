@@ -97,6 +97,59 @@ pub fn strip_bcc(raw: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Replace the `Date:` header with `ts` (unix seconds), or add one.
+pub fn set_date(raw: &[u8], ts: i64) -> Vec<u8> {
+    let header_end = find_header_end(raw);
+    let (head, body) = raw.split_at(header_end);
+    let date = format!("Date: {}\r\n", rfc2822_date(ts));
+    let mut out = Vec::with_capacity(raw.len() + date.len());
+    out.extend_from_slice(date.as_bytes());
+    let mut skipping = false;
+    for line in head.split_inclusive(|&b| b == b'\n') {
+        let continuation = matches!(line.first(), Some(b' ' | b'\t'));
+        if continuation {
+            if !skipping {
+                out.extend_from_slice(line);
+            }
+            continue;
+        }
+        skipping = line.len() >= 5 && line[..5].eq_ignore_ascii_case(b"date:");
+        if !skipping {
+            out.extend_from_slice(line);
+        }
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+/// `Tue, 1 Jul 2003 10:52:37 +0000`
+fn rfc2822_date(ts: i64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let days = ts.div_euclid(86400);
+    let secs = ts.rem_euclid(86400);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{}, {d} {} {y} {:02}:{:02}:{:02} +0000",
+        DAYS[days.rem_euclid(7) as usize],
+        MONTHS[(m - 1) as usize],
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
 /// Offset of the first byte after the header block (after the empty line),
 /// or the message length if there is no body.
 pub fn find_header_end(raw: &[u8]) -> usize {
@@ -126,6 +179,25 @@ pub fn to_crlf(raw: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_date_replaces_or_adds() {
+        assert_eq!(rfc2822_date(0), "Thu, 1 Jan 1970 00:00:00 +0000");
+        assert_eq!(
+            rfc2822_date(1_766_052_000),
+            "Thu, 18 Dec 2025 10:00:00 +0000"
+        );
+        assert_eq!(rfc2822_date(951_782_400), "Tue, 29 Feb 2000 00:00:00 +0000");
+        let raw = b"From: a@x\r\nDate: Mon, 1 Jan 2024\r\n 00:00:00 +0000\r\nSubject: s\r\n\r\nDate: body\r\n";
+        let out = String::from_utf8(set_date(raw, 0)).unwrap();
+        assert_eq!(
+            out,
+            "Date: Thu, 1 Jan 1970 00:00:00 +0000\r\nFrom: a@x\r\nSubject: s\r\n\r\nDate: body\r\n"
+        );
+        let out = String::from_utf8(set_date(b"Subject: s\r\n\r\nhi", 0)).unwrap();
+        assert!(out.starts_with("Date: Thu, 1 Jan 1970"));
+        assert!(out.ends_with("Subject: s\r\n\r\nhi"));
+    }
 
     const MSG: &[u8] = b"From: Alice <Alice@Example.com>\r\nTo: bob@x.test, Carol <c@x.test>\r\nBcc: secret@x.test,\r\n  other@x.test\r\nSubject: Hello there\r\nDate: Sat, 20 Nov 2021 14:22:01 -0800\r\nMessage-ID: <1@example.com>\r\n\r\nHi Bob,\r\n\r\n  how   are you?\r\n";
 

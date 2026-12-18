@@ -710,3 +710,28 @@ label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .pill.masked-deleted { background: var(--bad-bg); color: var(--danger); }
 .composer .field select.from-select { border: none; background: transparent; padding: 7px 0; width: auto; max-width: 100%; }
 .error-text { color: var(--danger); }
+
+/* ---------- send later / undo ---------- */
+.split-button { position: relative; display: inline-flex; }
+.split-button > button:first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.split-button > button.icon-only { border-start-start-radius: 0; border-end-start-radius: 0; padding-inline: 8px; margin-inline-start: 1px; }
+.popover {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  inset-inline-start: 0;
+  z-index: 30;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 260px;
+}
+.popover .menu-item { display: flex; justify-content: space-between; gap: 12px; text-align: start; }
+.popover label { display: flex; flex-direction: column; gap: 4px; }
+.toast.undo { display: flex; gap: 16px; align-items: center; cursor: default; }
+.toast.undo .link { color: inherit; font-weight: 600; text-decoration: underline; }
+.scheduled h2 .ic { vertical-align: -3px; }

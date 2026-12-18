@@ -102,6 +102,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         authenticator,
         http,
         queue_notify: Default::default(),
+        schedule_notify: Default::default(),
         login_limiter: crate::ratelimit::Limiter::new(10, Duration::from_secs(900)),
         acme_challenges: Default::default(),
         tls: Default::default(),
@@ -349,6 +350,11 @@ pub async fn run(st: State) -> anyhow::Result<()> {
     let st2 = st.clone();
     tasks.spawn(async move {
         smtp::outbound::worker(st2).await;
+        Ok(())
+    });
+    let st2 = st.clone();
+    tasks.spawn(async move {
+        crate::scheduled::worker(st2).await;
         Ok(())
     });
     if let Some(m) = &st.cfg.metrics {

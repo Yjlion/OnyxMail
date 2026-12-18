@@ -1,21 +1,25 @@
 use axum::Json;
-use axum::extract::State as S;
+use axum::extract::{Path, State as S};
 use onyx_proto::*;
 
 use super::mail::require_ciphertext;
 use crate::auth::AuthUser;
 use crate::error::{Error, Result};
 use crate::smtp::outbound;
-use crate::state::State;
-use crate::store;
+use crate::state::{AppState, State};
+use crate::store::{self, Resolved, User};
 use crate::util::{domain_of, normalize_address, now};
 
-pub async fn send(
-    S(st): S<State>,
-    a: AuthUser,
-    Json(req): Json<SendRequest>,
-) -> Result<Json<SendResponse>> {
-    let user = &a.user;
+/// A send request that passed every check, ready to deliver.
+pub struct Checked<'a> {
+    internal: Vec<(Resolved, &'a InternalDelivery)>,
+    /// Recipients in all (for the hourly limit).
+    pub n_total: usize,
+}
+
+/// Check a send request without delivering anything: the sender owns the
+/// From address, the recipients exist, sizes and quotas allow it.
+pub async fn validate<'a>(st: &AppState, user: &User, req: &'a SendRequest) -> Result<Checked<'a>> {
     let mut addrs = store::addresses(&st.db, user).await?;
     addrs.extend(crate::masked::sendable(&st.db, user.id).await?);
     let from = normalize_address(&req.from);
@@ -31,20 +35,6 @@ pub async fn send(
     if n_total > st.cfg.limits.max_recipients {
         return Err(Error::BadRequest("too many recipients".into()));
     }
-
-    // Rate limit (recipients per hour).
-    let sent: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(SUM(rcpts), 0) FROM send_log WHERE user_id = ? AND sent_at > ?",
-    )
-    .bind(user.id)
-    .bind(now() - 3600)
-    .fetch_one(&st.db)
-    .await?;
-    if sent + n_total as i64 > st.cfg.limits.send_per_hour as i64 {
-        return Err(Error::RateLimited);
-    }
-
-    // Validate everything before delivering anything.
     let mut internal = Vec::new();
     for d in &req.internal {
         require_ciphertext(&d.copy.body.0, &d.copy.summary.0, max)?;
@@ -52,7 +42,7 @@ pub async fn send(
             .await?
             .filter(|r| r.user.is_active())
             .ok_or_else(|| Error::BadRequest(format!("{} is not a local user", d.rcpt)))?;
-        store::check_quota(&st, &rcpt.user, d.copy.body.0.len() as u64, Some(&d.rcpt)).await?;
+        store::check_quota(st, &rcpt.user, d.copy.body.0.len() as u64, Some(&d.rcpt)).await?;
         internal.push((rcpt, d));
     }
     if let Some(ext) = &req.external {
@@ -79,11 +69,50 @@ pub async fn send(
     }
     if let Some(c) = &req.sent_copy {
         require_ciphertext(&c.body.0, &c.summary.0, max)?;
-        store::check_quota(&st, user, c.body.0.len() as u64, None).await?;
+        store::check_quota(st, user, c.body.0.len() as u64, None).await?;
     }
+    Ok(Checked { internal, n_total })
+}
 
+/// Refuse when `n` more recipients would exceed the hourly limit.
+async fn rate_limit(st: &AppState, user: &User, n: usize) -> Result<()> {
+    let sent: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(rcpts), 0) FROM send_log WHERE user_id = ? AND sent_at > ?",
+    )
+    .bind(user.id)
+    .bind(now() - 3600)
+    .fetch_one(&st.db)
+    .await?;
+    if sent + n as i64 > st.cfg.limits.send_per_hour as i64 {
+        return Err(Error::RateLimited);
+    }
+    Ok(())
+}
+
+/// Count `n` recipients against the hourly limit; returns the log row.
+async fn log_send(st: &AppState, user: &User, n: usize) -> Result<i64> {
+    Ok(
+        sqlx::query("INSERT INTO send_log (user_id, sent_at, rcpts) VALUES (?, ?, ?)")
+            .bind(user.id)
+            .bind(now())
+            .bind(n as i64)
+            .execute(&st.db)
+            .await?
+            .last_insert_rowid(),
+    )
+}
+
+/// Deliver a checked request: internal copies, the outbound queue, the
+/// sender's Sent copy.
+pub async fn dispatch(
+    st: &AppState,
+    user: &User,
+    req: &SendRequest,
+    checked: Checked<'_>,
+) -> Result<SendResponse> {
+    let from = normalize_address(&req.from);
     let mut delivered_internal = 0;
-    for (rcpt, d) in internal {
+    for (rcpt, d) in checked.internal {
         // A disabled masked address files the message in Trash.
         let folder = match crate::masked::record_delivery(&st.db, &rcpt.address)
             .await?
@@ -94,7 +123,7 @@ pub async fn send(
         };
         let inbox = store::mailbox_by_role(&st.db, rcpt.user.id, folder).await?;
         store::insert_message(
-            &st,
+            st,
             rcpt.user.id,
             inbox,
             &[],
@@ -109,14 +138,14 @@ pub async fn send(
     if let Some(ext) = &req.external {
         let rcpts: Vec<String> = ext.rcpts.iter().map(|r| normalize_address(r)).collect();
         let raw = onyx_crypto::mime::strip_bcc(&ext.raw.0);
-        queued_external = outbound::enqueue(&st, Some(user.id), &from, &rcpts, &raw).await?;
+        queued_external = outbound::enqueue(st, Some(user.id), &from, &rcpts, &raw).await?;
     }
     let sent_message = match &req.sent_copy {
         Some(c) => {
             let sent_box = store::mailbox_by_role(&st.db, user.id, role::SENT).await?;
             Some(
                 store::insert_message(
-                    &st,
+                    st,
                     user.id,
                     sent_box,
                     &[flag::SEEN.to_string()],
@@ -129,12 +158,6 @@ pub async fn send(
         }
         None => None,
     };
-    sqlx::query("INSERT INTO send_log (user_id, sent_at, rcpts) VALUES (?, ?, ?)")
-        .bind(user.id)
-        .bind(now())
-        .bind(n_total as i64)
-        .execute(&st.db)
-        .await?;
     crate::metrics::SENT.inc();
     tracing::info!(
         user = user.username,
@@ -142,9 +165,64 @@ pub async fn send(
         external = queued_external,
         "message sent"
     );
-    Ok(Json(SendResponse {
+    Ok(SendResponse {
         queued_external,
         delivered_internal,
         sent_message,
-    }))
+        scheduled: None,
+    })
+}
+
+pub async fn send(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(req): Json<SendRequest>,
+) -> Result<Json<SendResponse>> {
+    let user = &a.user;
+    let checked = validate(&st, user, &req).await?;
+    let n = checked.n_total;
+    rate_limit(&st, user, n).await?;
+    if let Some(at) = req.send_at.filter(|t| *t > now()) {
+        let log_id = log_send(&st, user, n).await?;
+        let item = match crate::scheduled::schedule(&st, user, &req, at, log_id).await {
+            Ok(i) => i,
+            Err(e) => {
+                crate::scheduled::forget_log(&st.db, log_id).await;
+                return Err(e);
+            }
+        };
+        return Ok(Json(SendResponse {
+            queued_external: 0,
+            delivered_internal: 0,
+            sent_message: None,
+            scheduled: Some(item),
+        }));
+    }
+    let resp = dispatch(&st, user, &req, checked).await?;
+    log_send(&st, user, n).await?;
+    Ok(Json(resp))
+}
+
+pub async fn list_scheduled(S(st): S<State>, a: AuthUser) -> Result<Json<Vec<ScheduledItem>>> {
+    Ok(Json(crate::scheduled::list(&st.db, a.user.id).await?))
+}
+
+/// Cancel a scheduled message; returns the sender's copy to edit it again.
+pub async fn cancel_scheduled(
+    S(st): S<State>,
+    a: AuthUser,
+    Path(id): Path<i64>,
+) -> Result<Json<EncryptedCopy>> {
+    Ok(Json(crate::scheduled::cancel(&st, a.user.id, id).await?))
+}
+
+pub async fn reschedule(
+    S(st): S<State>,
+    a: AuthUser,
+    Path(id): Path<i64>,
+    Json(req): Json<RescheduleRequest>,
+) -> Result<Json<ScheduledItem>> {
+    Ok(Json(
+        crate::scheduled::reschedule(&st, a.user.id, id, req.send_at).await?,
+    ))
 }

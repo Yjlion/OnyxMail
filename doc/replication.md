@@ -25,6 +25,7 @@ It works like Dovecot's replicator: two equal servers and no shared storage. It 
 
 - **Sessions.** After a fail-over, users sign in again on the other server. A bridge is added again with `onyx-bridge login --server` pointing at the other server.
 - **The outbound queue.** Each server delivers the mail it accepted. If a server dies with mail still queued, that mail waits until the server is back. Nothing is ever sent twice.
+- **Scheduled messages.** Like the outbound queue, each server sends the scheduled messages it accepted, at their time. While a server is down, its scheduled messages wait for it.
 - Rate-limit counters.
 - DMARC reports. Each server keeps the reports it received.
 

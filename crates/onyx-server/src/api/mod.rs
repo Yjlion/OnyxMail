@@ -15,7 +15,7 @@ pub fn wkd_hash_for_tests(local: &str) -> String {
     keys::wkd_hash(local)
 }
 mod mail;
-mod send;
+pub(crate) mod send;
 
 pub fn router(st: State) -> Router {
     let limit = st.cfg.limits.max_message_size * 4 + 1024 * 1024;
@@ -81,6 +81,11 @@ pub fn router(st: State) -> Router {
         .route("/changes", get(mail::changes))
         .route("/events", get(mail::events))
         .route("/send", post(send::send))
+        .route("/scheduled", get(send::list_scheduled))
+        .route(
+            "/scheduled/{id}",
+            delete(send::cancel_scheduled).patch(send::reschedule),
+        )
         .route("/admin/overview", get(admin::overview))
         .route("/admin/dns", get(admin::dns))
         .route(

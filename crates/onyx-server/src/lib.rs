@@ -18,6 +18,7 @@ pub mod metrics;
 pub mod ownership;
 pub mod ratelimit;
 pub mod replication;
+pub mod scheduled;
 pub mod server;
 pub mod smtp;
 pub mod state;
