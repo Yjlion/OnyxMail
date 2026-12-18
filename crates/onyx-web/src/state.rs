@@ -44,6 +44,7 @@ pub enum Page {
     Admin,
     Contacts,
     Scheduled,
+    Secure(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +156,8 @@ impl Ctx {
     pub fn page(&self) -> Page {
         match self.route.get() {
             Route::Signup(t) => Page::Signup(t),
+            // Opened by people without an account; works signed in too.
+            Route::Secure(t) => Page::Secure(t),
             _ if self.account.with(Option::is_none) => Page::Login,
             Route::Login => Page::Mail,
             Route::Settings => Page::Settings,

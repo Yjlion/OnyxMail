@@ -7,6 +7,7 @@ use crate::state::State;
 pub(crate) mod account;
 mod admin;
 mod contacts;
+mod external;
 mod keys;
 mod masked;
 mod passkeys;
@@ -110,6 +111,9 @@ pub fn router(st: State) -> Router {
         .route("/events", get(mail::events))
         .route("/send", post(send::send))
         .route("/scheduled", get(send::list_scheduled))
+        .route("/external", get(external::list).post(external::create))
+        .route("/external/{id}", delete(external::revoke))
+        .route("/secure/{token}", get(external::open))
         .route(
             "/scheduled/{id}",
             delete(send::cancel_scheduled).patch(send::reschedule),

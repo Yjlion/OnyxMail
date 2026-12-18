@@ -56,10 +56,14 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
         Op::UserState(u) => user_state(conn, u).await?,
         Op::UserDelete { guid, .. } => {
             if let Some(id) = user_id_of(conn, guid).await? {
-                fx.gc = sqlx::query_scalar("SELECT blob_hash FROM messages WHERE user_id = ?")
-                    .bind(id)
-                    .fetch_all(&mut *conn)
-                    .await?;
+                fx.gc = sqlx::query_scalar(
+                    "SELECT blob_hash FROM messages WHERE user_id = ?
+                     UNION SELECT blob_hash FROM external_messages WHERE user_id = ?",
+                )
+                .bind(id)
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
                 sqlx::query("DELETE FROM users WHERE id = ?")
                     .bind(id)
                     .execute(&mut *conn)
@@ -69,9 +73,25 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
         }
         Op::UserReset { guid, .. } => {
             if let Some(id) = user_id_of(conn, guid).await? {
-                fx.gc = sqlx::query_scalar("SELECT blob_hash FROM messages WHERE user_id = ?")
+                fx.gc = sqlx::query_scalar(
+                    "SELECT blob_hash FROM messages WHERE user_id = ?
+                     UNION SELECT blob_hash FROM external_messages WHERE user_id = ?",
+                )
+                .bind(id)
+                .bind(id)
+                .fetch_all(&mut *conn)
+                .await?;
+                // Password-protected links of the old account stop working.
+                sqlx::query(
+                    "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM external_messages WHERE user_id = ?",
+                )
+                .bind(now())
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+                sqlx::query("DELETE FROM external_messages WHERE user_id = ?")
                     .bind(id)
-                    .fetch_all(&mut *conn)
+                    .execute(&mut *conn)
                     .await?;
                 // Remember the wiped messages so a resync cannot bring them back.
                 sqlx::query(
@@ -257,6 +277,11 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                 fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
             }
             mark_deleted(conn, guid).await?;
+        }
+        Op::ExternalPut(e) => crate::external::apply_put(conn, e).await?,
+        Op::ExternalDelete { guid, .. } => {
+            fx.gc
+                .extend(crate::external::apply_delete(conn, guid).await?);
         }
     }
     Ok(fx)

@@ -27,6 +27,7 @@ It works like Dovecot's replicator: two equal servers and no shared storage. It 
 - **The outbound queue.** Each server delivers the mail it accepted. If a server dies with mail still queued, that mail waits until the server is back. Nothing is ever sent twice.
 - **Scheduled messages.** Like the outbound queue, each server sends the scheduled messages it accepted, at their time. While a server is down, its scheduled messages wait for it.
 - Rate-limit counters.
+- When a password-protected link was first opened. The links themselves (and the encrypted messages behind them) replicate, so either server can serve them.
 - DMARC reports. Each server keeps the reports it received.
 
 Folder numbering (IMAP UIDs) is per server. A client that switches servers does one full resynchronisation, which IMAP clients handle automatically.

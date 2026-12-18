@@ -494,3 +494,61 @@ async fn contacts_masked_and_allowed_senders_replicate() {
     sync_both(a, b).await;
     assert!(dana_b.contacts().await.unwrap().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn password_protected_links_replicate() {
+    let v = nodes(&["a", "b"]).await;
+    let (a, b) = (&v[0], &v[1]);
+    let token = invite(&a.st, "ann@onyx.test").await;
+    let ann = Client::new(&a.base)
+        .signup(&token, "ann password", None)
+        .await
+        .unwrap();
+    let rcpts = vec!["bob@ext.test".to_string()];
+    let raw = ann.build_message(&rcpts, &[], &[], "Plans", "secret plans", None, None, &[]);
+    let p = onyx_client::Protection {
+        password: "long enough password",
+        hint: None,
+        days: 3,
+        notice: "Open {link}",
+    };
+    ann.send_raw_with("ann@onyx.test", &rcpts, &raw, None, Some(&p))
+        .await
+        .unwrap();
+    let sealed: Vec<u8> = sqlx::query_scalar("SELECT sealed FROM outbound")
+        .fetch_one(&a.st.db)
+        .await
+        .unwrap();
+    let notice = onyx_server::smtp::outbound::unseal(&a.st.secret, &sealed).unwrap();
+    let notice = mail_parser::MessageParser::default()
+        .parse(&notice)
+        .unwrap()
+        .body_text(0)
+        .unwrap()
+        .into_owned();
+    let link = &notice[notice.find("/#/secure/").unwrap() + 10..];
+    let link: String = link
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+
+    // The link works on the other server too.
+    sync_both(a, b).await;
+    let o = Client::new(&b.base).secure_open(&link).await.unwrap();
+    let plain =
+        onyx_crypto::message::decrypt_with_password("long enough password", &o.ciphertext.0)
+            .unwrap();
+    assert!(String::from_utf8_lossy(&plain).contains("secret plans"));
+    let blob: String = sqlx::query_scalar("SELECT blob_hash FROM external_messages")
+        .fetch_one(&b.st.db)
+        .await
+        .unwrap();
+    assert!(b.st.blobs.get(&blob).await.is_ok());
+
+    // Revoked on one server, it is gone on both, blob included.
+    let id = ann.external_messages().await.unwrap()[0].id;
+    ann.revoke_external(id).await.unwrap();
+    sync_both(a, b).await;
+    assert!(Client::new(&b.base).secure_open(&link).await.is_err());
+    assert!(b.st.blobs.get(&blob).await.is_err());
+}

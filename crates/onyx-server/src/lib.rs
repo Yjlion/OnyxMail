@@ -14,6 +14,7 @@ pub mod dkim;
 pub mod dmarc_reports;
 pub mod error;
 pub mod events;
+pub mod external;
 pub mod filters;
 pub mod masked;
 pub mod metrics;

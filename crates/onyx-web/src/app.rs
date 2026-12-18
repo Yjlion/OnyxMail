@@ -39,6 +39,7 @@ pub fn App() -> impl IntoView {
             <crate::scheduled::UndoToast />
             {move || match page.get() {
                 Page::Signup(token) => view! { <Signup token /> }.into_any(),
+                Page::Secure(token) => view! { <crate::secure::SecurePage token /> }.into_any(),
                 Page::Login => view! { <Login /> }.into_any(),
                 Page::Mail => view! { <Shell><MailPage /></Shell> }.into_any(),
                 Page::Settings => view! { <Shell><SettingsPage /></Shell> }.into_any(),
@@ -75,7 +76,9 @@ fn Shell(children: Children) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let menu_open = RwSignal::new(false);
     let current = Memo::new(move |_| match ctx.route.get() {
-        Route::Settings | Route::Admin | Route::Contacts | Route::Scheduled => None,
+        Route::Settings | Route::Admin | Route::Contacts | Route::Scheduled | Route::Secure(_) => {
+            None
+        }
         _ => ctx.mailbox_id(),
     });
     let reading = Memo::new(move |_| ctx.selected_msg().is_some());

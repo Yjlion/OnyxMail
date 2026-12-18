@@ -554,6 +554,58 @@ pub struct ExternalDelivery {
     pub raw: B64,
 }
 
+// ---------- password-protected mail to outside recipients ----------
+
+/// The longest a password-protected link can live, in days.
+pub const EXTERNAL_MAX_DAYS: i64 = 28;
+
+/// `POST /external`: store a password-encrypted message for people outside
+/// OnyxMail. The server never sees the password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalUpload {
+    /// The sender address shown on the page; one of the account's.
+    pub from: String,
+    /// An OpenPGP message encrypted with the password (SKESK only).
+    pub ciphertext: B64,
+    /// A hint for the password, shown in plaintext; never the password.
+    #[serde(default)]
+    pub hint: Option<String>,
+    /// Unix time the link stops working (at most [`EXTERNAL_MAX_DAYS`]
+    /// after it is sent).
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalCreated {
+    pub id: i64,
+    /// The secret in the link; the server keeps only its hash.
+    pub token: String,
+    /// The page to open: `https://<host>/#/secure/<token>`.
+    pub url: String,
+    pub expires_at: i64,
+}
+
+/// A password-protected message, as its sender sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExternalInfo {
+    pub id: i64,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub size: i64,
+    pub hint: Option<String>,
+    /// When the link was first opened (on this server), if it was.
+    pub opened_at: Option<i64>,
+}
+
+/// `GET /secure/{token}` (no sign-in): what the recipient's page decrypts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalOpen {
+    pub ciphertext: B64,
+    pub hint: Option<String>,
+    pub sender: String,
+    pub expires_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendResponse {
     pub queued_external: usize,

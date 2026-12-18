@@ -163,6 +163,99 @@ fn rfc2822_date(ts: i64) -> String {
     )
 }
 
+/// The unfolded value of the first `name:` header, if any.
+pub fn header(raw: &[u8], name: &str) -> Option<String> {
+    let head = &raw[..find_header_end(raw)];
+    let text = String::from_utf8_lossy(head);
+    let mut found: Option<String> = None;
+    for line in text.split('\n') {
+        let line = line.trim_end_matches('\r');
+        if matches!(line.as_bytes().first(), Some(b' ' | b'\t')) {
+            if let Some(v) = found.as_mut() {
+                v.push(' ');
+                v.push_str(line.trim());
+            }
+            continue;
+        }
+        if found.is_some() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case(name)
+        {
+            found = Some(v.trim().to_string());
+        }
+    }
+    found
+}
+
+/// Put a `name: value` header first in the message (the value must be a
+/// single line).
+pub fn add_header(raw: &[u8], name: &str, value: &str) -> Vec<u8> {
+    let line = format!("{name}: {}\r\n", value.replace(['\r', '\n'], " "));
+    let mut out = Vec::with_capacity(raw.len() + line.len());
+    out.extend_from_slice(line.as_bytes());
+    out.extend_from_slice(raw);
+    out
+}
+
+/// Only the addressing and threading headers of a message (From, Sender,
+/// Reply-To, To, Cc, Subject, Date, Message-ID, In-Reply-To, References),
+/// with folding kept and the closing empty line left out.
+pub fn envelope_headers(raw: &[u8]) -> Vec<u8> {
+    select_headers(raw, |k| ENVELOPE.contains(&k))
+}
+
+/// The `MIME-Version` and `Content-*` headers of a message.
+pub fn content_headers(raw: &[u8]) -> Vec<u8> {
+    select_headers(raw, |k| k == "mime-version" || k.starts_with("content-"))
+}
+
+const ENVELOPE: [&str; 10] = [
+    "from",
+    "sender",
+    "reply-to",
+    "to",
+    "cc",
+    "subject",
+    "date",
+    "message-id",
+    "in-reply-to",
+    "references",
+];
+
+/// The header fields whose lowercase name passes `keep`, with folding kept
+/// and the closing empty line left out.
+fn select_headers(raw: &[u8], keep: impl Fn(&str) -> bool) -> Vec<u8> {
+    let head = &raw[..find_header_end(raw)];
+    let mut out = Vec::new();
+    let mut keeping = false;
+    for line in head.split_inclusive(|&b| b == b'\n') {
+        if line == b"\r\n" || line == b"\n" {
+            break;
+        }
+        if matches!(line.first(), Some(b' ' | b'\t')) {
+            if keeping {
+                out.extend_from_slice(line);
+            }
+            continue;
+        }
+        keeping = line
+            .iter()
+            .position(|&b| b == b':')
+            .map(|i| {
+                String::from_utf8_lossy(&line[..i])
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .is_some_and(|k| keep(&k));
+        if keeping {
+            out.extend_from_slice(line);
+        }
+    }
+    out
+}
+
 /// Offset of the first byte after the header block (after the empty line),
 /// or the message length if there is no body.
 pub fn find_header_end(raw: &[u8]) -> usize {
@@ -192,6 +285,27 @@ pub fn to_crlf(raw: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_helpers() {
+        let raw = b"From: Ann <ann@x.test>\r\nSubject: long\r\n subject\r\nMIME-Version: 1.0\r\n\
+                    Content-Type: text/plain\r\nTo: b@y.test,\r\n\tc@y.test\r\nX-Onyx-External: 7\r\n\r\nbody\r\n";
+        assert_eq!(header(raw, "subject").as_deref(), Some("long subject"));
+        assert_eq!(header(raw, "X-ONYX-EXTERNAL").as_deref(), Some("7"));
+        assert_eq!(header(raw, "cc"), None);
+        assert_eq!(
+            header(b"Subject: x\r\n\r\nSubject: y\r\n", "subject").as_deref(),
+            Some("x")
+        );
+        let env = envelope_headers(raw);
+        assert_eq!(
+            env,
+            b"From: Ann <ann@x.test>\r\nSubject: long\r\n subject\r\nTo: b@y.test,\r\n\tc@y.test\r\n"
+        );
+        let added = add_header(raw, "X-Test", "a\r\nb");
+        assert!(added.starts_with(b"X-Test: a  b\r\nFrom: Ann"));
+        assert_eq!(header(&added, "x-test").as_deref(), Some("a  b"));
+    }
 
     #[test]
     fn set_date_replaces_or_adds() {

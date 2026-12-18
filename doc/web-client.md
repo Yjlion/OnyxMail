@@ -67,6 +67,14 @@ As you type recipients, the composer shows how the message will travel:
 
 New messages are written as **rich text** by default: the toolbar has bold, italic, underline, strike-through, lists, quotes and links. The message is sent as HTML with a plain-text alternative made from it, and only a small set of safe tags and `http`/`https`/`mailto` links is kept. Press **Plain text** to write plain text instead (formatting is removed after a confirmation); *Settings → Appearance* chooses the default. Replies and forwards quote the original in the same format.
 
+### Password-protected mail
+
+For recipients outside OnyxMail who have no OpenPGP key, tick **Protect with a password** next to the *Not end-to-end* badge. Choose a password (at least 8 characters; a meter shows how strong it is), an optional hint that is shown on the page, and how long the link works (1 to 28 days). The message, with its attachments, is encrypted with the password in your browser. The outside recipients get an email with the same subject and a link instead of the message. Recipients with an account on this server still get the message itself, end to end.
+
+Tell the recipients the password another way: by phone, in person or in a chat app. They open the link, enter the password, and read the message in their browser. They cannot reply through the page.
+
+The Sent copy shows a bar with the link's expiry and when it was first opened, and a **Revoke link** button that makes it stop working at once. Undoing the send, or cancelling a scheduled message, also revokes the link. Password-protected messages count towards your storage until they expire.
+
 Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are stored encrypted to your own key.
 
 The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.

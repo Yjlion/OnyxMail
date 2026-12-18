@@ -59,6 +59,10 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/scheduled` | Messages waiting to be sent: `id`, `send_at`, `created_at` and the encrypted `summary` of the sender's copy. |
 | PATCH | `/scheduled/{id}` | `{send_at}`: send at another time (a time in the past sends it now). |
 | DELETE | `/scheduled/{id}` | Cancel (undo): returns the sender's encrypted copy (`body`, `summary`) so the client can open it again. |
+| POST | `/external` | Store a password-protected message for outside recipients: `{from, ciphertext, hint, expires_at}`. `ciphertext` is an OpenPGP message encrypted with a password only (the client uses SEIPDv2 with AES-256/OCB and an Argon2 S2K); `from` must be one of the account's addresses; `expires_at` is at most 28 days after sending; `hint` is one line of at most 200 characters. Counts towards the quota; at most 500 live messages per account. Returns `{id, token, url, expires_at}`. The server keeps only a hash of `token`. |
+| GET | `/external` | The account's live password-protected messages: `{id, created_at, expires_at, size, hint, opened_at}`. `opened_at` is the first time the link was opened on this server. |
+| DELETE | `/external/{id}` | Revoke: the link stops working at once and the ciphertext is deleted. |
+| GET | `/secure/{token}` | **No sign-in.** The recipient's page: `{ciphertext, hint, sender, expires_at}`, or 404 once the link has expired or been revoked. Rate-limited to 60 requests per 10 minutes per IP. |
 
 ## Administration (administrators only; others get 403)
 

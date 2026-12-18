@@ -105,6 +105,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         schedule_notify: Default::default(),
         login_limiter: crate::ratelimit::Limiter::new(10, Duration::from_secs(900)),
         webauthn_used: Default::default(),
+        external_limiter: crate::ratelimit::Limiter::new(60, Duration::from_secs(600)),
         acme_challenges: Default::default(),
         tls: Default::default(),
         started_at: crate::util::now(),
@@ -413,6 +414,11 @@ pub async fn run(st: State) -> anyhow::Result<()> {
                 Ok(n) if n > 0 => tracing::info!("deleted {n} unused pending masked addresses"),
                 Ok(_) => {}
                 Err(e) => tracing::warn!("sweeping masked addresses: {e}"),
+            }
+            match crate::external::sweep(&st2).await {
+                Ok(n) if n > 0 => tracing::info!("deleted {n} expired password-protected messages"),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("sweeping password-protected messages: {e}"),
             }
             if let Err(e) = crate::autoreply::prune(&st2.db).await {
                 tracing::warn!("pruning auto-reply records: {e}");

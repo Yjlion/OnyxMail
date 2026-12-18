@@ -25,6 +25,11 @@ fn queue_key(secret: &[u8; 32]) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// Read a queued message (the admin tools and tests).
+pub fn unseal(secret: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+    onyx_crypto::lock::open(&queue_key(secret), sealed, b"onyx-queue").ok()
+}
+
 /// Queue `raw` for delivery to external `rcpts`. Returns the number of recipients queued.
 pub async fn enqueue(
     st: &AppState,

@@ -24,6 +24,8 @@ pub struct AppState {
     /// Wakes the scheduled-send worker.
     pub schedule_notify: tokio::sync::Notify,
     pub login_limiter: crate::ratelimit::Limiter,
+    /// Fetches of password-protected messages, per IP.
+    pub external_limiter: crate::ratelimit::Limiter,
     /// Passkey challenges already answered on this node.
     pub webauthn_used: crate::webauthn::Used,
     /// Pending ACME HTTP-01 challenges.

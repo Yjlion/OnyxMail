@@ -179,6 +179,11 @@ impl Client {
         self.get("/info").await
     }
 
+    /// A password-protected message, for the recipient's page (no sign-in).
+    pub async fn secure_open(&self, token: &str) -> Result<ExternalOpen> {
+        self.get(&format!("/secure/{token}")).await
+    }
+
     pub async fn invite_info(&self, token: &str) -> Result<InviteInfo> {
         self.get(&format!("/auth/invite/{token}")).await
     }
@@ -1130,6 +1135,22 @@ impl Session {
         raw: &[u8],
         send_at: Option<i64>,
     ) -> Result<SendResponse> {
+        self.send_raw_with(from, envelope_rcpts, raw, send_at, None)
+            .await
+    }
+
+    /// [`Self::send_raw_at`], optionally with password protection for the
+    /// recipients outside OnyxMail: they get `protect.notice` with a link
+    /// instead of the message, which is uploaded encrypted with the
+    /// password. Recipients on this server are not affected.
+    pub async fn send_raw_with(
+        &self,
+        from: &str,
+        envelope_rcpts: &[String],
+        raw: &[u8],
+        send_at: Option<i64>,
+        protect: Option<&Protection<'_>>,
+    ) -> Result<SendResponse> {
         let mut raw = mime::to_crlf(raw);
         if let Some(t) = send_at {
             raw = mime::set_date(&raw, t);
@@ -1151,7 +1172,23 @@ impl Session {
         let mut external = None;
         let mut ext_rcpts: Vec<String> = plan.external_plain.clone();
         ext_rcpts.extend(plan.external_encrypted.iter().map(|(r, _)| r.clone()));
-        if !ext_rcpts.is_empty() {
+        let mut uploaded: Option<i64> = None;
+        if !ext_rcpts.is_empty()
+            && let Some(p) = protect
+        {
+            let created = self.upload_external(from, &public_raw, p, now).await?;
+            let link = format!("{}/#/secure/{}", self.client.base(), created.token);
+            uploaded = Some(created.id);
+            // Our copy remembers the link, so it can be revoked from Sent.
+            raw = mime::add_header(&raw, EXTERNAL_HEADER, &created.id.to_string());
+            external = Some(ExternalDelivery {
+                rcpts: ext_rcpts.clone(),
+                raw: B64(protected_notice(
+                    &public_raw,
+                    &p.notice.replace("{link}", &link),
+                )),
+            });
+        } else if !ext_rcpts.is_empty() {
             let body = if plan.external_plain.is_empty() {
                 let mut keys: Vec<&PublicKey> =
                     plan.external_encrypted.iter().map(|(_, k)| k).collect();
@@ -1169,7 +1206,8 @@ impl Session {
 
         // Our Sent copy keeps the Bcc header so we remember who got it.
         let sent_copy = Some(self.encrypt_copy(&raw, &[&self.public_key()], now)?);
-        self.client
+        let r = self
+            .client
             .post(
                 "/send",
                 &SendRequest {
@@ -1180,7 +1218,46 @@ impl Session {
                     send_at,
                 },
             )
+            .await;
+        if r.is_err()
+            && let Some(id) = uploaded
+        {
+            let _ = self.revoke_external(id).await;
+        }
+        r
+    }
+
+    /// Encrypt `raw` with the password and store it for the link.
+    async fn upload_external(
+        &self,
+        from: &str,
+        raw: &[u8],
+        p: &Protection<'_>,
+        sent_at: i64,
+    ) -> Result<ExternalCreated> {
+        let days = p.days.clamp(1, EXTERNAL_MAX_DAYS);
+        let ciphertext = message::encrypt_with_password(p.password, raw)?;
+        self.client
+            .post(
+                "/external",
+                &ExternalUpload {
+                    from: from.to_string(),
+                    ciphertext: B64(ciphertext),
+                    hint: p.hint.map(str::to_string).filter(|h| !h.trim().is_empty()),
+                    expires_at: sent_at + days * 86400,
+                },
+            )
             .await
+    }
+
+    /// The account's live password-protected messages.
+    pub async fn external_messages(&self) -> Result<Vec<ExternalInfo>> {
+        self.client.get("/external").await
+    }
+
+    /// Make a password-protected link stop working.
+    pub async fn revoke_external(&self, id: i64) -> Result<()> {
+        self.delete_path(&format!("/external/{id}")).await
     }
 
     /// Messages waiting to be sent.
@@ -1200,7 +1277,12 @@ impl Session {
         .await?
         .json()
         .await?;
-        Ok(message::decrypt(&self.key, &copy.body.0)?)
+        let raw = message::decrypt(&self.key, &copy.body.0)?;
+        // The link of a cancelled message is not needed any more.
+        if let Some(id) = external_id(&raw) {
+            let _ = self.revoke_external(id).await;
+        }
+        Ok(raw)
     }
 
     pub async fn reschedule(&self, id: i64, send_at: i64) -> Result<ScheduledItem> {
@@ -1372,6 +1454,40 @@ impl Session {
         }
         m.write_to_vec().unwrap_or_default()
     }
+}
+
+/// Header in the sender's copy naming the password-protected upload.
+pub const EXTERNAL_HEADER: &str = "X-Onyx-External";
+
+/// The password-protected upload a sent message refers to, if any.
+pub fn external_id(raw: &[u8]) -> Option<i64> {
+    mime::header(raw, EXTERNAL_HEADER)?.trim().parse().ok()
+}
+
+/// Password protection for outside recipients, for
+/// [`Session::send_raw_with`].
+#[derive(Debug, Clone, Copy)]
+pub struct Protection<'a> {
+    pub password: &'a str,
+    pub hint: Option<&'a str>,
+    /// How long the link works, 1 to [`EXTERNAL_MAX_DAYS`] days.
+    pub days: i64,
+    /// Plain text of the mail the recipients get; `{link}` becomes the link.
+    pub notice: &'a str,
+}
+
+/// The mail outside recipients get instead of a protected message: the same
+/// addressing and subject, and `text` as the body.
+fn protected_notice(public_raw: &[u8], text: &str) -> Vec<u8> {
+    let part = mail_builder::MessageBuilder::new()
+        .text_body(text.to_string())
+        .write_to_vec()
+        .unwrap_or_default();
+    let mut out = mime::envelope_headers(public_raw);
+    out.extend_from_slice(&mime::content_headers(&part));
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(&part[mime::find_header_end(&part)..]);
+    out
 }
 
 fn random_id() -> String {

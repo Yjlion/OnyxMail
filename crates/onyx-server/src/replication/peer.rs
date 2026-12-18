@@ -126,8 +126,13 @@ pub async fn pull_once(st: &AppState, peer: &Peer, wait: u64) -> anyhow::Result<
     let n = page.ops.len();
     for lop in page.ops {
         super::hlc_observe(lop.op.hlc());
-        if let Op::MsgInsert(m) = &lop.op
-            && !peer.ensure_blob(st, &m.blob).await?
+        let blob = match &lop.op {
+            Op::MsgInsert(m) => Some(&m.blob),
+            Op::ExternalPut(e) => Some(&e.blob),
+            _ => None,
+        };
+        if let Some(b) = blob
+            && !peer.ensure_blob(st, b).await?
         {
             // Gone on the peer already; record progress and move on.
             let mut c = st.db.acquire().await?;

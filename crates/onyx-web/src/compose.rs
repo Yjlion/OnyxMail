@@ -159,6 +159,12 @@ pub fn Composer() -> impl IntoView {
     });
     let busy = RwSignal::new(false);
     let plan = RwSignal::new(Plan::default());
+    // Password protection for recipients outside OnyxMail.
+    let protect = RwSignal::new(false);
+    let protect_pw = RwSignal::new(String::new());
+    let protect_pw2 = RwSignal::new(String::new());
+    let protect_hint = RwSignal::new(String::new());
+    let protect_days = RwSignal::new(onyx_proto::EXTERNAL_MAX_DAYS);
     let file_input = NodeRef::<leptos::html::Input>::new();
     let editor = NodeRef::<leptos::html::Div>::new();
     let mode = RwSignal::new(Mode::Normal);
@@ -368,12 +374,60 @@ pub fn Composer() -> impl IntoView {
             .with_untracked(|p| p.undo_send.unwrap_or(onyx_proto::prefs::UNDO_SEND[0]));
         let send_at =
             later.or_else(|| (undo > 0).then(|| onyx_client::now_secs() + i64::from(undo)));
+        // Password protection: checked here, applied by the client library.
+        let protection = if protect.get_untracked() {
+            let pw = protect_pw.get_untracked();
+            let hint = protect_hint.get_untracked().trim().to_string();
+            if crate::pure::password_strength(&pw) == 0 {
+                ctx.error(t("protect.too_short"));
+                return;
+            }
+            if pw != protect_pw2.get_untracked() {
+                ctx.error(t("protect.mismatch"));
+                return;
+            }
+            if !hint.is_empty() && hint.to_lowercase().contains(&pw.to_lowercase()) {
+                ctx.error(t("protect.hint_has_pw"));
+                return;
+            }
+            let days = protect_days.get_untracked();
+            let until = send_at.unwrap_or_else(onyx_client::now_secs) + days * 86400;
+            let name = s
+                .account
+                .display_name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| from.get_untracked());
+            let notice = tf(
+                "protect.notice",
+                &[("sender", &name), ("date", &util::long_date(until))],
+            );
+            Some((pw, (!hint.is_empty()).then_some(hint), days, notice))
+        } else {
+            None
+        };
         let draft = snapshot();
         busy.set(true);
         let old_draft = draft_id.get_untracked();
         spawn_local(async move {
             let from = from.get_untracked();
-            match s.send_raw_at(&from, &rcpts, &raw, send_at).await {
+            let protection =
+                protection
+                    .as_ref()
+                    .map(|(pw, hint, days, notice)| onyx_client::Protection {
+                        password: pw,
+                        hint: hint.as_deref(),
+                        days: *days,
+                        notice,
+                    });
+            if protection.is_some() {
+                // Let the button state paint before the key derivation.
+                util::sleep(50).await;
+            }
+            match s
+                .send_raw_with(&from, &rcpts, &raw, send_at, protection.as_ref())
+                .await
+            {
                 Ok(r) => {
                     if let Some(id) = old_draft {
                         let _ = s.delete_message(id).await;
@@ -568,14 +622,79 @@ pub fn Composer() -> impl IntoView {
                                     {t("compose.pgp")} {p.pgp.join(", ")}
                                 </span>
                             })}
-                            {(!p.plain.is_empty()).then(|| view! {
-                                <span class="badge warn" title=t("compose.plain_title")>
-                                    {t("compose.plain")} {p.plain.join(", ")}
-                                </span>
+                            {(!p.plain.is_empty()).then(|| {
+                                let plain = p.plain.join(", ");
+                                view! {
+                                    {move || if protect.get() {
+                                        view! {
+                                            <span class="badge ok" title=t("protect.badge_title")>
+                                                "🔒 " {t("protect.badge")} " " {plain.clone()}
+                                            </span>
+                                        }.into_any()
+                                    } else {
+                                        view! {
+                                            <span class="badge warn" title=t("compose.plain_title")>
+                                                {t("compose.plain")} {plain.clone()}
+                                            </span>
+                                        }.into_any()
+                                    }}
+                                    <label class="check small protect-toggle">
+                                        <input type="checkbox" bind:checked=protect />
+                                        {t("protect.toggle")}
+                                    </label>
+                                }
                             })}
                         </div>
                     }.into_any()
                 }}
+                <Show when=move || protect.get() && plan.with(|p| !p.plain.is_empty())>
+                    <div class="protect">
+                        <p class="muted small">{t("protect.explain")}</p>
+                        <div class="protect-grid">
+                            <label>
+                                {t("protect.password")}
+                                <input type="password" autocomplete="new-password" bind:value=protect_pw />
+                            </label>
+                            <label>
+                                {t("protect.repeat")}
+                                <input type="password" autocomplete="new-password" bind:value=protect_pw2 />
+                            </label>
+                            <label>
+                                {t("protect.expires")}
+                                <select on:change=move |ev| if let Ok(n) = util::input_value(&ev).parse() { protect_days.set(n) }>
+                                    {move || [1i64, 3, 7, 14, 28].into_iter().map(|n| view! {
+                                        <option value=n.to_string() selected=n == protect_days.get()>
+                                            {if n == 1 { t("protect.one_day").to_string() } else { tf("protect.days", &[("n", &n.to_string())]) }}
+                                        </option>
+                                    }).collect_view()}
+                                </select>
+                            </label>
+                            <label class="wide">
+                                {t("protect.hint")}
+                                <input type="text" maxlength="200" dir="auto" placeholder=t("protect.hint_placeholder") bind:value=protect_hint />
+                            </label>
+                        </div>
+                        {move || {
+                            let pw = protect_pw.get();
+                            (!pw.is_empty()).then(|| {
+                                let n = crate::pure::password_strength(&pw);
+                                let label = match n {
+                                    0 => t("protect.strength0"),
+                                    1 => t("protect.strength1"),
+                                    2 => t("protect.strength2"),
+                                    _ => t("protect.strength3"),
+                                };
+                                view! {
+                                    <div class="strength">
+                                        <span class=format!("meter s{n}") aria-hidden="true"><span></span></span>
+                                        <span class="small">{label}</span>
+                                    </div>
+                                }
+                            })
+                        }}
+                        <p class="muted small">{t("protect.share")}</p>
+                    </div>
+                </Show>
                 <div class="field">
                     <label for="c-subj">{t("compose.subject")}</label>
                     <input id="c-subj" type="text" dir="auto" bind:value=subject />

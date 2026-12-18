@@ -319,6 +319,12 @@ pub enum Op {
         guid: String,
         hlc: i64,
     },
+    /// A password-protected message for outside recipients.
+    ExternalPut(Box<crate::external::ExternalPut>),
+    ExternalDelete {
+        guid: String,
+        hlc: i64,
+    },
 }
 
 impl Op {
@@ -337,6 +343,8 @@ impl Op {
             Op::ContactPut(_) => "contact_put",
             Op::MaskedPut(_) => "masked_put",
             Op::ContactDelete { .. } => "contact_delete",
+            Op::ExternalPut(_) => "external_put",
+            Op::ExternalDelete { .. } => "external_delete",
         }
     }
 
@@ -345,6 +353,7 @@ impl Op {
             Op::UserState(u) => u.hlc,
             Op::ContactPut(c) => c.row.hlc,
             Op::MaskedPut(m) => m.row.hlc,
+            Op::ExternalPut(e) => e.hlc,
             Op::MsgInsert(m) => m
                 .hlc
                 .max(m.flags_hlc.unwrap_or(0))
@@ -357,7 +366,8 @@ impl Op {
             | Op::MsgFlags { hlc, .. }
             | Op::MsgMove { hlc, .. }
             | Op::MsgDelete { hlc, .. }
-            | Op::ContactDelete { hlc, .. } => *hlc,
+            | Op::ContactDelete { hlc, .. }
+            | Op::ExternalDelete { hlc, .. } => *hlc,
         }
     }
 }

@@ -215,12 +215,17 @@ pub async fn resolve(db: &SqlitePool, separator: &str, addr: &str) -> Result<Opt
 }
 
 /// Bytes of (encrypted) mail the user stores.
+/// Bytes stored for a user: their messages and their password-protected
+/// messages for outside recipients.
 pub async fn usage(db: &SqlitePool, user_id: i64) -> Result<u64> {
-    let n: i64 =
-        sqlx::query_scalar("SELECT COALESCE(SUM(size), 0) FROM messages WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_one(db)
-            .await?;
+    let n: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(SUM(size), 0) FROM messages WHERE user_id = ?)
+              + (SELECT COALESCE(SUM(size), 0) FROM external_messages WHERE user_id = ?)",
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
     Ok(n.max(0) as u64)
 }
 
@@ -1001,12 +1006,17 @@ pub(crate) async fn delete_message_tx(
     Ok((m, hash))
 }
 
+/// Whether a blob is still in use; bind the hash twice.
+pub(crate) const BLOB_REFERENCED: &str = "SELECT 1 FROM messages WHERE blob_hash = ?
+     UNION ALL SELECT 1 FROM external_messages WHERE blob_hash = ? LIMIT 1";
+
 pub(crate) async fn gc_blob(st: &AppState, hash: &str) -> Result<()> {
-    let refs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE blob_hash = ?")
+    let used: Option<i64> = sqlx::query_scalar(BLOB_REFERENCED)
         .bind(hash)
-        .fetch_one(&st.db)
+        .bind(hash)
+        .fetch_optional(&st.db)
         .await?;
-    if refs == 0 {
+    if used.is_none() {
         st.blobs.delete(hash).await;
     }
     Ok(())

@@ -381,6 +381,18 @@ pub async fn reset_user(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
+    // Password-protected links stop working.
+    sqlx::query(
+        "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM external_messages WHERE user_id = ?",
+    )
+    .bind(now())
+    .bind(u.id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM external_messages WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
     // Masked addresses keep working; their labels were encrypted to the old key.
     sqlx::query("UPDATE masked_addresses SET label = NULL WHERE user_id = ?")
         .bind(u.id)
@@ -476,12 +488,13 @@ pub async fn delete_user(pool: &SqlitePool, cfg: &Config, user_id: i64) -> anyho
 
 /// Remove blob files no message references any more.
 pub async fn gc_orphan_blobs(cfg: &Config, pool: &SqlitePool) -> anyhow::Result<usize> {
-    let live: std::collections::HashSet<String> =
-        sqlx::query_scalar("SELECT DISTINCT blob_hash FROM messages")
-            .fetch_all(pool)
-            .await?
-            .into_iter()
-            .collect();
+    let live: std::collections::HashSet<String> = sqlx::query_scalar(
+        "SELECT blob_hash FROM messages UNION SELECT blob_hash FROM external_messages",
+    )
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .collect();
     let mut removed = 0;
     let Ok(dirs) = std::fs::read_dir(cfg.blob_dir()) else {
         return Ok(0);
