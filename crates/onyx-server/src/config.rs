@@ -45,6 +45,26 @@ pub struct Config {
     /// Sub-addressing (`user+tag@`).
     #[serde(default)]
     pub addressing: AddressingConfig,
+    /// Prometheus metrics endpoint; off when absent.
+    #[serde(default)]
+    pub metrics: Option<MetricsConfig>,
+}
+
+/// The Prometheus endpoint (see `crate::metrics`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsConfig {
+    /// Where `/metrics` is served (plain HTTP). Keep it on localhost or a
+    /// private network.
+    #[serde(default = "default_metrics_listen")]
+    pub listen: SocketAddr,
+    /// If set, scrapers must send `Authorization: Bearer <token>`.
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+fn default_metrics_listen() -> SocketAddr {
+    "127.0.0.1:9469".parse().unwrap()
 }
 
 /// How recipient addresses are matched (see `store::resolve`).
@@ -648,6 +668,12 @@ send_per_hour = 200
 # Sub-addressing: mail for you+anything@{domain} reaches you@{domain}.
 # [addressing]
 # separator = "+"               # "" turns it off
+
+# Prometheus metrics (queue, deliveries, certificate expiry) on a
+# separate port. See doc/metrics.md.
+# [metrics]
+# listen = "127.0.0.1:9469"
+# token = "a long random string"   # optional: require a bearer token
 
 # Two servers in two places, each with its own storage, both receiving mail
 # and serving users; changes are copied both ways. See doc/replication.md.

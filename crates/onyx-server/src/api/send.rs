@@ -135,6 +135,7 @@ pub async fn send(
         .bind(n_total as i64)
         .execute(&st.db)
         .await?;
+    crate::metrics::SENT.inc();
     tracing::info!(
         user = user.username,
         internal = delivered_internal,

@@ -293,6 +293,7 @@ async fn bounce(st: &AppState, job: &Job, failures: &[(String, String)]) {
         "Undelivered Mail Returned to Sender",
         &body,
     );
+    crate::metrics::BOUNCES.inc();
     if let Err(e) = delivery::deliver_plaintext(st, &user, raw, None, false).await {
         tracing::error!("could not deliver bounce to {}: {e}", user.username);
     }
@@ -311,12 +312,17 @@ async fn process(st: &AppState, job: Job) -> Result<()> {
     let mut temp = Vec::new();
     for (r, s) in results {
         match s {
-            RcptStatus::Delivered => tracing::info!(id = job.id, to = r, "delivered"),
+            RcptStatus::Delivered => {
+                crate::metrics::OUT_DELIVERED.inc();
+                tracing::info!(id = job.id, to = r, "delivered")
+            }
             RcptStatus::PermFail(e) => {
+                crate::metrics::OUT_PERMFAIL.inc();
                 tracing::warn!(id = job.id, to = r, "permanent failure: {e}");
                 perm.push((r, e));
             }
             RcptStatus::TempFail(e) => {
+                crate::metrics::OUT_TEMPFAIL.inc();
                 tracing::info!(id = job.id, to = r, "deferred: {e}");
                 temp.push((r, e));
             }
@@ -324,6 +330,8 @@ async fn process(st: &AppState, job: Job) -> Result<()> {
     }
     let expired = now() - job.created_at > st.cfg.limits.retry_days as i64 * 86400;
     if expired {
+        // Recipients given up on count as permanent failures too.
+        crate::metrics::OUT_PERMFAIL.add(temp.len() as u64);
         perm.extend(temp.drain(..).map(|(r, e)| {
             (
                 r,

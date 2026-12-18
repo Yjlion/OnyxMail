@@ -351,6 +351,21 @@ pub async fn run(st: State) -> anyhow::Result<()> {
         smtp::outbound::worker(st2).await;
         Ok(())
     });
+    if let Some(m) = &st.cfg.metrics {
+        let l = TcpListener::bind(m.listen)
+            .await
+            .with_context(|| format!("binding metrics {}", m.listen))?;
+        tracing::info!(
+            "Prometheus metrics on http://{}/metrics{}",
+            m.listen,
+            if m.token.is_some() {
+                " (bearer token)"
+            } else {
+                ""
+            }
+        );
+        tasks.spawn(crate::metrics::serve(st.clone(), l));
+    }
     if let Some(r) = &st.repl {
         let l = TcpListener::bind(r.cfg.listen)
             .await

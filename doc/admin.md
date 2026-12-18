@@ -64,4 +64,5 @@ Mail is encrypted with a key that only the user's password unlocks. Nobody can r
 ## Monitoring
 
 - `journalctl -u onyxmail` shows deliveries, rejections, queue retries and certificate renewals. Log lines never contain message content.
+- With `[metrics]` set, Prometheus can scrape queue length and age, delivery results, inbound rejections and certificate expiry. See [Monitoring with Prometheus](metrics.md) for the metrics and example alerts.
 - The overview tab, or `onyx-server queue list`, shows mail stuck on its way out. Repeated `Connection refused` / `timed out` to port 25 usually means your provider blocks outbound SMTP; configure a `[relay]`.

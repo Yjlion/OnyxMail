@@ -14,6 +14,7 @@ pub mod dmarc_reports;
 pub mod error;
 pub mod events;
 pub mod masked;
+pub mod metrics;
 pub mod ownership;
 pub mod ratelimit;
 pub mod replication;

@@ -88,10 +88,14 @@ impl Handler for LmtpHandler {
         if self.mx.st.cfg.is_dmarc_report_address(rcpt) {
             return Ok(());
         }
-        match self.mx.resolve_rcpt(rcpt).await {
+        let r = match self.mx.resolve_rcpt(rcpt).await {
             Some(r) => self.mx.quota_ok(&r, 0).await,
             None => Err(Reply::new(550, "5.1.1 No such user here")),
+        };
+        if r.is_err() {
+            crate::metrics::IN_REJECTED.inc();
         }
+        r
     }
 
     async fn data(&self, s: &Session, e: &Envelope, data: Vec<u8>) -> Result<(), Reply> {
@@ -147,6 +151,7 @@ impl Handler for LmtpHandler {
                 continue;
             }
             if let Err(r) = self.mx.quota_ok(&resolved, raw.len() as u64).await {
+                crate::metrics::IN_REJECTED.inc();
                 done.insert(user.id, r.clone());
                 replies.push(r);
                 continue;
@@ -164,6 +169,7 @@ impl Handler for LmtpHandler {
                             "refused via LMTP: DMARC"
                         );
                         let r = policy::refusal(d, from.as_deref());
+                        crate::metrics::IN_REJECTED.inc();
                         done.insert(user.id, r.clone());
                         replies.push(r);
                         continue;

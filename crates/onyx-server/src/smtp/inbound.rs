@@ -171,13 +171,27 @@ impl Handler for MxHandler {
         if self.st.cfg.is_dmarc_report_address(rcpt) {
             return Ok(());
         }
-        match self.resolve_rcpt(rcpt).await {
+        let r = match self.resolve_rcpt(rcpt).await {
             Some(r) => self.quota_ok(&r, 0).await,
             None => Err(Reply::new(550, "5.1.1 No such user here")),
+        };
+        if r.is_err() {
+            crate::metrics::IN_REJECTED.inc();
         }
+        r
     }
 
     async fn data(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> Result<(), Reply> {
+        let r = self.receive(session, env, data).await;
+        if r.is_err() {
+            crate::metrics::IN_REJECTED.inc();
+        }
+        r
+    }
+}
+
+impl MxHandler {
+    async fn receive(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> Result<(), Reply> {
         let st = &self.st;
         let received_count = data
             .split(|&b| b == b'\n')

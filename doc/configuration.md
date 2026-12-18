@@ -133,6 +133,15 @@ Catch-all addresses are set per domain by an administrator: in **Administration 
 
 When a user's quota is used up, the MX and LMTP listeners answer `452 4.2.2 Mailbox full` at `RCPT`, so senders retry for a while (`retry_days` on their side). A message larger than the space left is refused after `DATA` with `552 5.2.2`; over SMTP that refuses it for every recipient of that message, over LMTP only for the full mailbox. The API answers `507 quota_exceeded` to uploads, copies, and sends whose copy would not fit (yours in Sent, or an internal recipient's). Bounces and other notices from the server itself are always delivered.
 
+## `[metrics]`: Prometheus
+
+Leave the section out to serve no metrics. See [Monitoring with Prometheus](metrics.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `127.0.0.1:9469` | Where `/metrics` is served, over plain HTTP. |
+| `token` | none | If set, scrapers must send `Authorization: Bearer <token>`. |
+
 ## `[replication]`
 
 Two servers that copy every change to each other. Leave the section out for a single server. See [replication](replication.md) for the set-up.

@@ -74,7 +74,14 @@ pub async fn deliver_for_address(
     };
     let enc = encrypt_for(user, raw, auth_results).await?;
     let mailbox = store::mailbox_by_role(&st.db, user.id, role).await?;
-    store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
+    let m =
+        store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await?;
+    if role == role::SPAM {
+        crate::metrics::IN_SPAM.inc();
+    } else {
+        crate::metrics::IN_DELIVERED.inc();
+    }
+    Ok(m)
 }
 
 /// Build a simple plaintext notification e-mail from the mail system.
