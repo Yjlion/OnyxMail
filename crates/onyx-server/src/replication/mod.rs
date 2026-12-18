@@ -7,7 +7,8 @@
 //! logical clock (last writer wins), and a delete always wins.
 //!
 //! What replicates: accounts (keys, password hash, aliases, 2FA, recovery
-//! codes, preferences, pending signup links, allowed senders), contacts,
+//! codes, preferences, pending signup links, allowed senders, catch-all
+//! domains), contacts,
 //! masked addresses,
 //! mailboxes and messages (the
 //! encrypted blobs are fetched by hash). What does not: sessions (sign in
@@ -194,6 +195,9 @@ pub struct UserState {
     /// Always-accepted sender patterns.
     #[serde(default)]
     pub allow_senders: Vec<String>,
+    /// Domains whose catch-all this account is.
+    #[serde(default)]
+    pub catchall: Vec<String>,
 }
 
 /// A masked address, sent whole on every change.
@@ -413,6 +417,11 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
             .bind(user_id)
             .fetch_all(&mut *conn)
             .await?;
+    let catchall: Vec<String> =
+        sqlx::query_scalar("SELECT domain FROM catchall WHERE user_id = ? ORDER BY domain")
+            .bind(user_id)
+            .fetch_all(&mut *conn)
+            .await?;
     Ok(Some(UserState {
         guid: r.guid,
         hlc: r.state_hlc,
@@ -437,6 +446,7 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         recovery_codes,
         invites,
         allow_senders,
+        catchall,
     }))
 }
 

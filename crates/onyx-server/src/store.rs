@@ -62,27 +62,139 @@ pub async fn user_by_name(db: &SqlitePool, username: &str) -> Result<Option<User
     .await?)
 }
 
-/// Resolve a primary address or alias to its user.
+/// Resolve a primary address, alias or masked address (exactly) to its user.
 pub async fn user_by_address(db: &SqlitePool, addr: &str) -> Result<Option<User>> {
+    Ok(lookup_exact(db, &crate::util::normalize_address(addr))
+        .await?
+        .map(|(u, _)| u))
+}
+
+/// How a recipient address reached its user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Primary,
+    Alias,
+    Masked,
+    CatchAll,
+    /// postmaster@ or abuse@ without a mailbox of their own.
+    Postmaster,
+}
+
+/// A recipient address resolved to a local user.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub user: User,
+    /// The address that matched, without its tag (for a catch-all: the
+    /// address as sent).
+    pub address: String,
+    /// The `+tag` part, if the address had one.
+    pub tag: Option<String>,
+    pub via: Via,
+}
+
+async fn lookup_exact(db: &SqlitePool, addr: &str) -> Result<Option<(User, Via)>> {
+    if let Some(u) = user_by_name(db, addr).await? {
+        return Ok(Some((u, Via::Primary)));
+    }
+    let alias: Option<i64> = sqlx::query_scalar("SELECT user_id FROM aliases WHERE address = ?")
+        .bind(addr)
+        .fetch_optional(db)
+        .await?;
+    if let Some(id) = alias {
+        return Ok(user_by_id(db, id).await?.map(|u| (u, Via::Alias)));
+    }
+    // A masked address, unless it was deleted.
+    let masked: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM masked_addresses WHERE address = ? AND state != 'deleted'",
+    )
+    .bind(addr)
+    .fetch_optional(db)
+    .await?;
+    match masked {
+        Some(id) => Ok(user_by_id(db, id).await?.map(|u| (u, Via::Masked))),
+        None => Ok(None),
+    }
+}
+
+async fn masked_deleted(db: &SqlitePool, addr: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM masked_addresses WHERE address = ? AND state = 'deleted'",
+    )
+    .bind(addr)
+    .fetch_optional(db)
+    .await?
+    .is_some())
+}
+
+/// Split `local+tag@domain` into (`local@domain`, `tag`). None when the
+/// address has no tag (or `separator` is empty).
+pub fn split_tag(addr: &str, separator: &str) -> Option<(String, String)> {
+    if separator.is_empty() {
+        return None;
+    }
+    let (local, domain) = addr.rsplit_once('@')?;
+    let (base, tag) = local.split_once(separator)?;
+    if base.is_empty() {
+        return None;
+    }
+    Some((format!("{base}@{domain}"), tag.to_string()))
+}
+
+/// Find the user that receives mail for `addr`, in this order: the exact
+/// address (a user, alias or masked address); the address without its
+/// `+tag`; postmaster@ and abuse@ (the first admin); the domain's
+/// catch-all. A deleted masked address (with or without a tag) is never
+/// caught by anything. The user may be inactive: callers check.
+pub async fn resolve(db: &SqlitePool, separator: &str, addr: &str) -> Result<Option<Resolved>> {
     let addr = crate::util::normalize_address(addr);
-    if let Some(u) = user_by_name(db, &addr).await? {
-        return Ok(Some(u));
+    let found = |(user, via): (User, Via), address: String, tag: Option<String>| Resolved {
+        user,
+        address,
+        tag,
+        via,
+    };
+    if let Some(hit) = lookup_exact(db, &addr).await? {
+        return Ok(Some(found(hit, addr, None)));
     }
-    let mut id: Option<i64> = sqlx::query_scalar("SELECT user_id FROM aliases WHERE address = ?")
-        .bind(&addr)
-        .fetch_optional(db)
-        .await?;
-    if id.is_none() {
-        // A masked address, unless it was deleted.
-        id = sqlx::query_scalar(
-            "SELECT user_id FROM masked_addresses WHERE address = ? AND state != 'deleted'",
+    if masked_deleted(db, &addr).await? {
+        return Ok(None);
+    }
+    let mut base = addr.clone();
+    let mut tag = None;
+    if let Some((b, t)) = split_tag(&addr, separator) {
+        if let Some(hit) = lookup_exact(db, &b).await? {
+            return Ok(Some(found(hit, b, Some(t))));
+        }
+        if masked_deleted(db, &b).await? {
+            return Ok(None);
+        }
+        base = b;
+        tag = Some(t);
+    }
+    let Some((local, domain)) = base.rsplit_once('@') else {
+        return Ok(None);
+    };
+    if local == "postmaster" || local == "abuse" {
+        let id: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE is_admin = 1 AND public_key IS NOT NULL AND disabled = 0 ORDER BY id LIMIT 1",
         )
-        .bind(&addr)
         .fetch_optional(db)
         .await?;
+        if let Some(u) = match id {
+            Some(id) => user_by_id(db, id).await?,
+            None => None,
+        } {
+            return Ok(Some(found((u, Via::Postmaster), base, tag)));
+        }
     }
-    match id {
-        Some(id) => user_by_id(db, id).await,
+    let catch: Option<i64> = sqlx::query_scalar("SELECT user_id FROM catchall WHERE domain = ?")
+        .bind(domain)
+        .fetch_optional(db)
+        .await?;
+    match catch {
+        Some(id) => Ok(user_by_id(db, id)
+            .await?
+            .map(|u| found((u, Via::CatchAll), addr, None))),
         None => Ok(None),
     }
 }

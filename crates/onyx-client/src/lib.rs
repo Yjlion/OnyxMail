@@ -865,6 +865,27 @@ impl Session {
         self.delete_path(&format!("/admin/users/{id}")).await
     }
 
+    pub async fn admin_catchall(&self) -> Result<Vec<CatchAll>> {
+        self.client.get("/admin/catchall").await
+    }
+
+    pub async fn admin_set_catchall(&self, domain: &str, user: &str) -> Result<CatchAll> {
+        self.client
+            .send_json(
+                reqwest::Method::PUT,
+                "/admin/catchall",
+                &CatchAll {
+                    domain: domain.into(),
+                    user: user.into(),
+                },
+            )
+            .await
+    }
+
+    pub async fn admin_clear_catchall(&self, domain: &str) -> Result<()> {
+        self.delete_path(&format!("/admin/catchall/{domain}")).await
+    }
+
     pub async fn admin_queue(&self) -> Result<Vec<QueueItem>> {
         self.client.get("/admin/queue").await
     }

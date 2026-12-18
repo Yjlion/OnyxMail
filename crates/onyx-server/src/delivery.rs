@@ -6,7 +6,7 @@ use onyx_proto::{MessageMeta, role};
 
 use crate::error::{Error, Result};
 use crate::state::AppState;
-use crate::store::{self, User};
+use crate::store::{self, Resolved, User};
 use crate::util::now;
 
 pub struct Encrypted {
@@ -53,18 +53,18 @@ pub async fn deliver_plaintext(
     store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
 }
 
-/// Deliver mail that arrived for `rcpt` (one of `user`'s addresses): the
-/// folder follows the verdict and, for a masked address, its state (a
-/// disabled masked address files mail in Trash).
+/// Deliver mail that arrived for `rcpt`: the folder follows the verdict
+/// and, for a masked address, its state (a disabled masked address files
+/// mail in Trash).
 pub async fn deliver_for_address(
     st: &AppState,
-    user: &User,
-    rcpt: &str,
+    rcpt: &Resolved,
     raw: Vec<u8>,
     auth_results: Option<String>,
     spam: bool,
 ) -> Result<MessageMeta> {
-    let role = match crate::masked::record_delivery(&st.db, rcpt)
+    let user = &rcpt.user;
+    let role = match crate::masked::record_delivery(&st.db, &rcpt.address)
         .await?
         .as_deref()
     {

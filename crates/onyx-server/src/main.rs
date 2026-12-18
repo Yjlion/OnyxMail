@@ -45,6 +45,9 @@ enum Cmd {
     /// Manage users.
     #[command(subcommand)]
     User(UserCmd),
+    /// Catch-all addresses: mail for unknown addresses on a domain.
+    #[command(subcommand)]
+    Catchall(CatchallCmd),
     /// Inspect the outbound queue.
     #[command(subcommand)]
     Queue(QueueCmd),
@@ -112,6 +115,16 @@ enum UserCmd {
 }
 
 #[derive(Subcommand)]
+enum CatchallCmd {
+    /// List catch-all addresses.
+    List,
+    /// Deliver mail for unknown addresses on DOMAIN to USER.
+    Set { domain: String, user: String },
+    /// Stop catching mail for unknown addresses on DOMAIN.
+    Clear { domain: String },
+}
+
+#[derive(Subcommand)]
 enum QueueCmd {
     /// List queued outbound messages.
     List,
@@ -152,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
             print_dns(&cfg)
         }
         Cmd::User(c) => user_cmd(&checked_config(&cli.config)?, c).await,
+        Cmd::Catchall(c) => catchall_cmd(&checked_config(&cli.config)?, c).await,
         Cmd::Queue(c) => queue_cmd(&checked_config(&cli.config)?, c).await,
         Cmd::Replication(c) => {
             checked_config(&cli.config)?;
@@ -239,6 +253,34 @@ fn print_invite(inv: &onyx_proto::InviteResponse) {
     println!(
         "The user chooses their password in the browser; their encryption keys are generated there."
     );
+}
+
+async fn catchall_cmd(cfg: &Config, c: CatchallCmd) -> anyhow::Result<()> {
+    if let Some(r) = &cfg.replication {
+        onyx_server::replication::set_node(&r.node_id);
+    }
+    let pool = db::open(&cfg.db_path()).await?;
+    match c {
+        CatchallCmd::List => {
+            for c in admin::list_catchall(&pool).await? {
+                println!("*@{:<38} -> {}", c.domain, c.user);
+            }
+        }
+        CatchallCmd::Set { domain, user } => {
+            let c = admin::set_catchall(&pool, cfg, &domain, &user).await?;
+            println!(
+                "mail for unknown addresses on {} now goes to {}",
+                c.domain, c.user
+            );
+        }
+        CatchallCmd::Clear { domain } => {
+            if !admin::clear_catchall(&pool, &domain).await? {
+                bail!("{domain} has no catch-all");
+            }
+            println!("removed the catch-all of {domain}");
+        }
+    }
+    Ok(())
 }
 
 async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {

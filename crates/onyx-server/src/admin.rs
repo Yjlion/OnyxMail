@@ -2,7 +2,7 @@
 //! admin API. Nothing here can read mail: it manages accounts and the queue.
 
 use anyhow::{Context, bail};
-use onyx_proto::{AdminUser, DnsRecord, InviteResponse, QueueItem};
+use onyx_proto::{AdminUser, CatchAll, DnsRecord, InviteResponse, QueueItem};
 use sqlx::SqlitePool;
 
 use crate::config::Config;
@@ -147,6 +147,72 @@ pub async fn add_user(
     }
     let id = store::create_user(pool, &address, is_admin).await?;
     issue_invite(pool, cfg, id, &address, days).await
+}
+
+/// Catch-all addresses, by domain.
+pub async fn list_catchall(pool: &SqlitePool) -> anyhow::Result<Vec<CatchAll>> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT c.domain, u.username FROM catchall c JOIN users u ON u.id = c.user_id ORDER BY c.domain",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(domain, user)| CatchAll { domain, user })
+        .collect())
+}
+
+/// Send mail for unknown addresses on `domain` to `user` (replacing any
+/// earlier catch-all of the domain).
+pub async fn set_catchall(
+    pool: &SqlitePool,
+    cfg: &Config,
+    domain: &str,
+    user: &str,
+) -> anyhow::Result<CatchAll> {
+    let domain = domain.trim().trim_start_matches('@').to_lowercase();
+    if !cfg.is_local_domain(&domain) {
+        bail!(
+            "{domain} is not one of the configured domains ({})",
+            cfg.domains.join(", ")
+        );
+    }
+    let u = find_user(pool, user).await?;
+    let mut tx = pool.begin().await?;
+    let old: Option<i64> = sqlx::query_scalar("SELECT user_id FROM catchall WHERE domain = ?")
+        .bind(&domain)
+        .fetch_optional(&mut *tx)
+        .await?;
+    sqlx::query("INSERT OR REPLACE INTO catchall (domain, user_id) VALUES (?, ?)")
+        .bind(&domain)
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
+    if let Some(old) = old.filter(|o| *o != u.id) {
+        repl::log_user(&mut tx, old).await?;
+    }
+    repl::log_user(&mut tx, u.id).await?;
+    tx.commit().await?;
+    Ok(CatchAll {
+        domain,
+        user: u.username,
+    })
+}
+
+/// Remove a domain's catch-all. False if it had none.
+pub async fn clear_catchall(pool: &SqlitePool, domain: &str) -> anyhow::Result<bool> {
+    let domain = domain.trim().trim_start_matches('@').to_lowercase();
+    let mut tx = pool.begin().await?;
+    let old: Option<i64> =
+        sqlx::query_scalar("DELETE FROM catchall WHERE domain = ? RETURNING user_id")
+            .bind(&domain)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if let Some(id) = old {
+        repl::log_user(&mut tx, id).await?;
+    }
+    tx.commit().await?;
+    Ok(old.is_some())
 }
 
 pub async fn find_user(pool: &SqlitePool, address: &str) -> anyhow::Result<store::User> {

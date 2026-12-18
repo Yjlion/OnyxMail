@@ -15,7 +15,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::delivery;
 use crate::smtp::policy::{self, Decision};
 use crate::state::State;
-use crate::store::{self, User};
+use crate::store::{self, Resolved};
 use crate::util::{domain_of, now};
 
 pub struct MxHandler {
@@ -25,26 +25,17 @@ pub struct MxHandler {
 const MAX_RECEIVED: usize = 50;
 
 impl MxHandler {
-    pub(crate) async fn resolve_rcpt(&self, rcpt: &str) -> Option<User> {
+    /// The active local user that receives mail for `rcpt`.
+    pub(crate) async fn resolve_rcpt(&self, rcpt: &str) -> Option<Resolved> {
         let st = &self.st;
-        if let Ok(Some(u)) = store::user_by_address(&st.db, rcpt).await
-            && u.is_active()
-        {
-            return Some(u);
-        }
-        // RFC 5321 / 2142: postmaster@ and abuse@ must exist; route them to the first admin.
-        let local = rcpt.rsplit_once('@').map(|(l, _)| l.to_lowercase())?;
-        if local == "postmaster" || local == "abuse" {
-            let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE is_admin = 1 AND public_key IS NOT NULL AND disabled = 0 ORDER BY id LIMIT 1")
-                .fetch_optional(&st.db)
-                .await
-                .ok()
-                .flatten();
-            if let Some(id) = id {
-                return store::user_by_id(&st.db, id).await.ok().flatten();
+        match store::resolve(&st.db, &st.cfg.addressing.separator, rcpt).await {
+            Ok(Some(r)) if r.user.is_active() => Some(r),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("recipient lookup failed: {e}");
+                None
             }
         }
-        None
     }
 
     async fn dnsbl_listed(&self, ip: IpAddr) -> Option<String> {
@@ -208,14 +199,15 @@ impl Handler for MxHandler {
                 }
                 continue;
             }
-            let Some(user) = self.resolve_rcpt(rcpt).await else {
+            let Some(r) = self.resolve_rcpt(rcpt).await else {
                 continue;
             };
-            if !seen.insert(user.id) {
+            if !seen.insert(r.user.id) {
                 continue;
             }
+            let user = &r.user;
             match policy::check(st, user.id, rcpt, from.as_deref(), short.as_deref(), spam).await {
-                Decision::Deliver { spam } => plan.push((rcpt, user, spam)),
+                Decision::Deliver { spam } => plan.push((r, spam)),
                 d => {
                     tracing::info!(
                         from = from.as_deref().unwrap_or(""),
@@ -231,10 +223,10 @@ impl Handler for MxHandler {
         if report {
             crate::dmarc_reports::receive(&st.db, &st.cfg, &data).await;
         }
-        for (rcpt, user, spam) in plan {
+        for (r, spam) in plan {
+            let user = &r.user;
             if let Err(e) =
-                delivery::deliver_for_address(st, &user, rcpt, raw.clone(), short.clone(), spam)
-                    .await
+                delivery::deliver_for_address(st, &r, raw.clone(), short.clone(), spam).await
             {
                 tracing::error!(user = user.username, "delivery failed: {e}");
                 return Err(Reply::temp_fail("4.3.0 Temporary failure storing message"));

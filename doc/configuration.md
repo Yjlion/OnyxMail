@@ -108,6 +108,18 @@ Mail providers that receive mail claiming to be from your domains send DMARC rep
 - Report mail must pass DMARC itself, like any other mail under `dmarc_fail = "reject"` or `"spam"`. A report that does not is refused, since there is no Spam folder to put it in.
 - Reports are stored **unencrypted**: they are about your domains, not your users' mail (see [Security](security.md)). Each node of a [replicated](replication.md) pair keeps the reports it received.
 
+## `[addressing]`: sub-addresses
+
+| Key | Default | Meaning |
+|---|---|---|
+| `separator` | `"+"` | Mail for `alice+news@example.com` reaches `alice@example.com` (or the alias or masked address before the `+`). One of `"+"`, `"-"`, `"_"`, `"."`, or `""` to turn sub-addressing off. |
+
+- An address that exists exactly as written always wins, so an alias such as `a-team@` still works with `separator = "-"`.
+- The tag can be matched by server-side filters (*recipient tag*), for example to file `alice+lists@` in a folder.
+- You can only send from your own addresses, not from tagged ones.
+
+Catch-all addresses are set per domain by an administrator: in **Administration → DNS records → Catch-all addresses**, or with `onyx-server catchall set example.com alice@example.com`. Mail for an address that does not exist on the domain then goes to that user instead of being refused. Addresses are matched in this order: the exact address (user, alias or masked address), the address without its tag, `postmaster@`/`abuse@` (the first administrator), and then the catch-all. **A deleted masked address is always refused**, even on a catch-all domain, so deleting one still stops its mail. Expect more spam on a catch-all domain, since spammers guess addresses.
+
 ## `[limits]`
 
 | Key | Default | Meaning |

@@ -527,7 +527,13 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
     .bind(id)
     .execute(&mut *conn)
     .await?;
-    for table in ["aliases", "recovery_codes", "invites", "sender_allow"] {
+    for table in [
+        "aliases",
+        "recovery_codes",
+        "invites",
+        "sender_allow",
+        "catchall",
+    ] {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "DELETE FROM {table} WHERE user_id = ?"
         )))
@@ -551,6 +557,14 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
         sqlx::query("INSERT OR IGNORE INTO sender_allow (user_id, pattern) VALUES (?, ?)")
             .bind(id)
             .bind(p)
+            .execute(&mut *conn)
+            .await?;
+    }
+    for d in &u.catchall {
+        // The newer state wins a domain claimed on both nodes.
+        sqlx::query("INSERT OR REPLACE INTO catchall (domain, user_id) VALUES (?, ?)")
+            .bind(d)
+            .bind(id)
             .execute(&mut *conn)
             .await?;
     }

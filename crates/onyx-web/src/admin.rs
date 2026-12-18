@@ -4,7 +4,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use onyx_proto::{AdminOverview, AdminUser, DnsRecord, InviteResponse, QueueItem};
+use onyx_proto::{AdminOverview, AdminUser, CatchAll, DnsRecord, InviteResponse, QueueItem};
 
 use crate::i18n::{t, tf};
 use crate::state::{Ctx, session};
@@ -418,7 +418,18 @@ fn Dns() -> impl IntoView {
             }
         });
     }
+    // The configured domains are the names of the MX records.
+    let domains = Signal::derive(move || {
+        recs.with(|r| {
+            r.iter()
+                .flatten()
+                .filter(|r| r.rtype == "MX")
+                .map(|r| r.name.clone())
+                .collect::<Vec<_>>()
+        })
+    });
     view! {
+        <CatchAllCard domains />
         <div class="card">
             <h3>{t("admin.tab.dns")}</h3>
             <p class="muted small">{t("admin.dns_hint")}</p>
@@ -448,6 +459,108 @@ fn Dns() -> impl IntoView {
                     </div>
                 }.into_any(),
             }}
+        </div>
+    }
+}
+
+#[component]
+fn CatchAllCard(domains: Signal<Vec<String>>) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let list = RwSignal::new(None::<Vec<CatchAll>>);
+    let users = RwSignal::new(Vec::<String>::new());
+    let domain = RwSignal::new(String::new());
+    let user = RwSignal::new(String::new());
+    let reload = move || {
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            match s.admin_catchall().await {
+                Ok(c) => list.set(Some(c)),
+                Err(e) => ctx.api_error(e),
+            }
+            if let Ok(u) = s.admin_users().await {
+                users.set(
+                    u.into_iter()
+                        .filter(|u| u.state == "active")
+                        .map(|u| u.address)
+                        .collect(),
+                );
+            }
+        });
+    };
+    reload();
+    let set = move |ev: leptos::ev::SubmitEvent| {
+        ev.prevent_default();
+        let d = domain.get_untracked();
+        let d = if d.is_empty() {
+            domains.get_untracked().first().cloned().unwrap_or_default()
+        } else {
+            d
+        };
+        let u = user.get_untracked();
+        let u = if u.is_empty() {
+            users.get_untracked().first().cloned().unwrap_or_default()
+        } else {
+            u
+        };
+        if d.is_empty() || u.is_empty() {
+            return;
+        }
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            if let Err(e) = s.admin_set_catchall(&d, &u).await {
+                ctx.api_error(e);
+            }
+            reload();
+        });
+    };
+    let remove = move |d: String| {
+        if !util::confirm(&tf("admin.catchall_confirm", &[("domain", &d)])) {
+            return;
+        }
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            if let Err(e) = s.admin_clear_catchall(&d).await {
+                ctx.api_error(e);
+            }
+            reload();
+        });
+    };
+    view! {
+        <div class="card">
+            <h3>{t("admin.catchall")}</h3>
+            <p class="muted small">{t("admin.catchall_hint")}</p>
+            {move || match list.get() {
+                None => view! { <p class="muted">{t("app.loading_short")}</p> }.into_any(),
+                Some(l) if l.is_empty() => view! { <p class="empty-note">{t("admin.catchall_none")}</p> }.into_any(),
+                Some(l) => view! {
+                    <div class="table-wrap">
+                    <table class="table">
+                        <thead><tr><th>{t("admin.col.domain")}</th><th>{t("admin.col.delivers_to")}</th><th></th></tr></thead>
+                        <tbody>
+                            {l.into_iter().map(|c| {
+                                let d = c.domain.clone();
+                                view! {
+                                    <tr>
+                                        <td class="mono" dir="ltr">{format!("*@{}", c.domain)}</td>
+                                        <td dir="ltr">{c.user}</td>
+                                        <td class="actions"><button class="small danger" on:click=move |_| remove(d.clone())>{t("admin.catchall_remove")}</button></td>
+                                    </tr>
+                                }
+                            }).collect_view()}
+                        </tbody>
+                    </table>
+                    </div>
+                }.into_any(),
+            }}
+            <form class="hrow" on:submit=set>
+                <select aria-label=t("admin.col.domain") on:change=move |ev| domain.set(event_target_value(&ev))>
+                    {move || domains.get().into_iter().map(|d| view! { <option value=d.clone()>{format!("*@{d}")}</option> }).collect_view()}
+                </select>
+                <select aria-label=t("admin.col.delivers_to") on:change=move |ev| user.set(event_target_value(&ev))>
+                    {move || users.get().into_iter().map(|u| view! { <option value=u.clone()>{u.clone()}</option> }).collect_view()}
+                </select>
+                <button type="submit" class="primary small">{t("admin.catchall_set")}</button>
+            </form>
         </div>
     }
 }

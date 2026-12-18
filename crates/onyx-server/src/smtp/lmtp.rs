@@ -137,10 +137,11 @@ impl Handler for LmtpHandler {
                 replies.extend(report.clone());
                 continue;
             }
-            let Some(user) = self.mx.resolve_rcpt(rcpt).await else {
+            let Some(resolved) = self.mx.resolve_rcpt(rcpt).await else {
                 replies.push(Reply::new(550, "5.1.1 No such user here"));
                 continue;
             };
+            let user = &resolved.user;
             if let Some(r) = done.get(&user.id) {
                 replies.push(r.clone());
                 continue;
@@ -165,8 +166,7 @@ impl Handler for LmtpHandler {
                 };
             let r = match delivery::deliver_for_address(
                 st,
-                &user,
-                rcpt,
+                &resolved,
                 raw.clone(),
                 short.clone(),
                 spam,

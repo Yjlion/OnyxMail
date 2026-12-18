@@ -53,8 +53,10 @@ pub async fn lookup(
         return Err(Error::BadRequest("invalid address".into()));
     };
     if st.cfg.is_local_domain(domain) {
-        let user = store::user_by_address(&st.db, &email)
+        // Tagged and catch-all addresses are local too.
+        let user = store::resolve(&st.db, &st.cfg.addressing.separator, &email)
             .await?
+            .map(|r| r.user)
             .filter(|u| u.is_active());
         return Ok(Json(KeyLookupResponse {
             email,

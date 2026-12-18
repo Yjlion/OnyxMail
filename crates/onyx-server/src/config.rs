@@ -42,6 +42,31 @@ pub struct Config {
     /// Receive DMARC aggregate (RUA) and failure (RUF) reports.
     #[serde(default)]
     pub dmarc_reports: DmarcReportsConfig,
+    /// Sub-addressing (`user+tag@`).
+    #[serde(default)]
+    pub addressing: AddressingConfig,
+}
+
+/// How recipient addresses are matched (see `store::resolve`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddressingConfig {
+    /// Separator between an address and its tag: mail for `ann+news@x` goes
+    /// to `ann@x`. Empty turns sub-addressing off.
+    #[serde(default = "default_separator")]
+    pub separator: String,
+}
+
+impl Default for AddressingConfig {
+    fn default() -> Self {
+        Self {
+            separator: default_separator(),
+        }
+    }
+}
+
+fn default_separator() -> String {
+    "+".into()
 }
 
 /// DMARC reports about our own domains (see `crate::dmarc_reports`).
@@ -409,6 +434,12 @@ impl Config {
                 bail!("dmarc_reports address {a} is not on one of the configured domains");
             }
         }
+        if !matches!(
+            self.addressing.separator.as_str(),
+            "" | "+" | "-" | "_" | "."
+        ) {
+            bail!("addressing.separator must be one of \"+\", \"-\", \"_\", \".\" or \"\" (off)");
+        }
         if self.tls.is_some() && self.acme.is_some() {
             bail!("use either [tls] (certificate files) or [acme] (automatic), not both");
         }
@@ -590,6 +621,10 @@ send_per_hour = 200
 # Masked email: one address per website, created from the web client.
 # [masked]
 # domain = "{domain}"           # default: the first domain
+
+# Sub-addressing: mail for you+anything@{domain} reaches you@{domain}.
+# [addressing]
+# separator = "+"               # "" turns it off
 
 # Two servers in two places, each with its own storage, both receiving mail
 # and serving users; changes are copied both ways. See doc/replication.md.

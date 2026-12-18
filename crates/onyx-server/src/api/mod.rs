@@ -82,6 +82,11 @@ pub fn router(st: State) -> Router {
         .route("/send", post(send::send))
         .route("/admin/overview", get(admin::overview))
         .route("/admin/dns", get(admin::dns))
+        .route(
+            "/admin/catchall",
+            get(admin::catchall).put(admin::set_catchall),
+        )
+        .route("/admin/catchall/{domain}", delete(admin::clear_catchall))
         .route("/admin/users", get(admin::users).post(admin::add_user))
         .route("/admin/users/{id}", delete(admin::delete_user))
         .route("/admin/users/{id}/{action}", post(admin::user_action))

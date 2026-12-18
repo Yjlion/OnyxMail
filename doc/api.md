@@ -55,6 +55,8 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET/POST | `/admin/users` | List users / create one (`{address, is_admin, days}` → signup link). |
 | POST | `/admin/users/{id}/{action}` | `disable`, `enable`, `reset-2fa`, `reset` (returns a new link) or `invite` (new link for a pending user). |
 | DELETE | `/admin/users/{id}` | Delete a user and their mail. |
+| GET/PUT | `/admin/catchall` | Catch-all addresses / set one (`{domain, user}`). |
+| DELETE | `/admin/catchall/{domain}` | Remove a domain's catch-all. |
 | GET | `/admin/queue` | Outbound queue. |
 | POST | `/admin/queue/retry` | Retry everything now. |
 | DELETE | `/admin/queue/{id}` | Drop a queued message. |

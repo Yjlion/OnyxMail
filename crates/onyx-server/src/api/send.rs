@@ -48,11 +48,11 @@ pub async fn send(
     let mut internal = Vec::new();
     for d in &req.internal {
         require_ciphertext(&d.copy.body.0, &d.copy.summary.0, max)?;
-        let rcpt = store::user_by_address(&st.db, &d.rcpt)
+        let rcpt = store::resolve(&st.db, &st.cfg.addressing.separator, &d.rcpt)
             .await?
-            .filter(|u| u.is_active())
+            .filter(|r| r.user.is_active())
             .ok_or_else(|| Error::BadRequest(format!("{} is not a local user", d.rcpt)))?;
-        internal.push((rcpt, normalize_address(&d.rcpt), d));
+        internal.push((rcpt, d));
     }
     if let Some(ext) = &req.external {
         if ext.raw.0.len() > max {
@@ -81,19 +81,19 @@ pub async fn send(
     }
 
     let mut delivered_internal = 0;
-    for (rcpt, addr, d) in internal {
+    for (rcpt, d) in internal {
         // A disabled masked address files the message in Trash.
-        let folder = match crate::masked::record_delivery(&st.db, &addr)
+        let folder = match crate::masked::record_delivery(&st.db, &rcpt.address)
             .await?
             .as_deref()
         {
             Some(masked_state::DISABLED) => role::TRASH,
             _ => role::INBOX,
         };
-        let inbox = store::mailbox_by_role(&st.db, rcpt.id, folder).await?;
+        let inbox = store::mailbox_by_role(&st.db, rcpt.user.id, folder).await?;
         store::insert_message(
             &st,
-            rcpt.id,
+            rcpt.user.id,
             inbox,
             &[],
             now(),

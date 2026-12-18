@@ -633,6 +633,14 @@ pub struct AdminUser {
     pub totp: bool,
 }
 
+/// A domain's catch-all: mail for unknown addresses on `domain` goes to `user`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatchAll {
+    pub domain: String,
+    /// The receiving user's address.
+    pub user: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewUserRequest {
     pub address: String,
