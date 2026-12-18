@@ -34,3 +34,5 @@ Stop the service, put `data_dir` and the config back, fix ownership (`chown -R o
 - **Docker**: pull or rebuild the image and recreate the container. Data lives in the volumes.
 
 Database migrations run automatically at startup. Users of the web client get the new version on their next page load. Bridge users should update `onyx-bridge` too.
+
+With [replication](replication.md), upgrade both servers soon after each other. An older server cannot read changes that only a newer version makes (for example, password-protected links from 0.4), so it stops pulling from the upgraded one and logs an error. Nothing is lost: once it is upgraded, it catches up by itself. Run `replication resync` only when both servers run the same version.

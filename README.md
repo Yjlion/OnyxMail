@@ -15,8 +15,15 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 - **End-to-end encryption** between users on the server, and automatic PGP/MIME to anyone who publishes a key (WKD).
 - **Address book** with Proton-style hybrid encryption: names and addresses are signed, everything else is encrypted in the browser. vCard import/export and recipient suggestions.
 - **Masked email**: a separate address for each website, which you can turn off (mail goes to Trash) or delete (mail is refused) on its own.
+- **Password-protected mail to anyone**: people outside OnyxMail get a link instead of the message, and open it in their browser with a password you give them separately. The message is encrypted before it leaves your device, the link expires, and you can revoke it.
+- **Filters and rules**: rules on the sender, recipient or `+tag` run on the server; rules on the subject, From or mailing list run in your browser or the bridge, and the server only stores them encrypted. Move, label, star, mark read or trash.
+- **Vacation reply** with a date range and at most one reply per sender every few days, which never answers lists, bulk mail or bounces.
+- **Scheduled send and undo send**: send later, or take a message back within a few seconds.
+- **Two-factor sign-in** with an authenticator app or **passkeys** (WebAuthn), plus single-use recovery codes.
+- **Plus addressing and catch-all**: `you+shop@example.com` reaches you (and can be filtered), and a catch-all user can take mail for unknown addresses of a domain.
 - **Desktop mail clients** (Thunderbird, Apple Mail, mutt...) through `onyx-bridge`, a local IMAP/SMTP bridge that decrypts on your machine.
-- **Admin portal**: users and signup links, the outbound queue, TLS status, and DNS records with copy buttons.
+- **Admin portal**: users and signup links, storage quotas, the outbound queue, TLS status, and DNS records with copy buttons.
+- **Prometheus metrics**: queue size and age, delivery results, bounces, inbound mail and certificate expiry.
 - **Built-in Let's Encrypt**: certificates are obtained and renewed automatically and applied without a restart.
 - **A real MTA**: SPF/DKIM/DMARC verification, DKIM signing, direct MX delivery or a relay, a retry queue, bounces, DNSBL, rate limits.
 - **Strict sender checks**: only mail that passes DMARC is accepted, unless the recipient trusts the sender (a contact or an always-accepted address or domain). DMARC aggregate and failure reports about your domains are received and shown in the admin portal.
