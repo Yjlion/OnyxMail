@@ -150,6 +150,7 @@ async fn account_of(st: &State, u: &User) -> Result<Account> {
         is_admin: u.is_admin,
         prefs: u.prefs(),
         totp_enabled: u.totp_secret.is_some(),
+        passkeys: super::passkeys::count(&st.db, u.id).await?,
     })
 }
 
@@ -161,13 +162,15 @@ async fn login_response(st: &State, u: &User, token: String) -> Result<LoginResp
     })
 }
 
-pub async fn login(
-    S(st): S<State>,
-    headers: HeaderMap,
-    super::Peer(peer): super::Peer,
-    Json(req): Json<LoginRequest>,
-) -> Result<Json<LoginResponse>> {
-    let ip = super::client_ip(&st, &headers, peer);
+/// Check username and password, counting failures against the rate limit.
+/// Returns the user and the limiter keys.
+async fn check_password(
+    st: &State,
+    headers: &HeaderMap,
+    peer: Option<std::net::SocketAddr>,
+    req: &LoginRequest,
+) -> Result<(User, String, String)> {
+    let ip = super::client_ip(st, headers, peer);
     let name = normalize_address(&req.username);
     let ip_key = format!("ip:{ip}");
     let user_key = format!("user:{name}");
@@ -191,21 +194,44 @@ pub async fn login(
         tracing::info!(user = name, ip, "login failed");
         return Err(Error::InvalidCredentials);
     }
-    let user = user.unwrap();
-    if user.totp_secret.is_some() {
-        match second_factor(
-            &st,
-            &user,
-            req.totp.as_deref(),
-            req.recovery_code.as_deref(),
-        )
-        .await
-        {
+    Ok((user.unwrap(), ip_key, user_key))
+}
+
+/// The second factors an account accepts, after its password checks out;
+/// with a passkey challenge when it has passkeys.
+pub async fn second_factor_options(
+    S(st): S<State>,
+    headers: HeaderMap,
+    super::Peer(peer): super::Peer,
+    Json(req): Json<LoginRequest>,
+) -> Result<Json<SecondFactorOptions>> {
+    let (user, _, _) = check_password(&st, &headers, peer, &req).await?;
+    Ok(Json(SecondFactorOptions {
+        totp: user.totp_secret.is_some(),
+        passkey: super::passkeys::request(&st, &user).await?,
+    }))
+}
+
+pub async fn login(
+    S(st): S<State>,
+    headers: HeaderMap,
+    super::Peer(peer): super::Peer,
+    Json(req): Json<LoginRequest>,
+) -> Result<Json<LoginResponse>> {
+    let (user, ip_key, user_key) = check_password(&st, &headers, peer, &req).await?;
+    let name = &user.username;
+    if super::passkeys::second_factor_required(&st, &user).await? {
+        let factor = Factor {
+            totp: req.totp.as_deref(),
+            recovery: req.recovery_code.as_deref(),
+            passkey: req.passkey.as_ref(),
+        };
+        match second_factor(&st, &user, factor).await {
             Ok(()) => {}
             Err(Error::TotpInvalid) => {
                 st.login_limiter.hit(&ip_key);
                 st.login_limiter.hit(&user_key);
-                tracing::info!(user = name, ip, "login failed: wrong second factor");
+                tracing::info!(user = name, "login failed: wrong second factor");
                 return Err(Error::TotpInvalid);
             }
             Err(e) => return Err(e),
@@ -378,21 +404,29 @@ pub async fn delete_alias(
     list_aliases(S(st), a).await
 }
 
-/// Check a TOTP code or a recovery code for a user with 2FA enabled. A code
-/// is consumed: the same TOTP step or recovery code never works twice.
-async fn second_factor(
-    st: &State,
-    user: &User,
-    totp: Option<&str>,
-    recovery: Option<&str>,
-) -> Result<()> {
+/// A second factor as given by the client; at most one is used.
+#[derive(Default, Clone, Copy)]
+struct Factor<'a> {
+    totp: Option<&'a str>,
+    recovery: Option<&'a str>,
+    passkey: Option<&'a PasskeyAssertion>,
+}
+
+/// Check a TOTP code, a recovery code or a passkey for a user with 2FA
+/// enabled. A code is consumed: the same TOTP step, recovery code or passkey
+/// challenge never works twice.
+async fn second_factor(st: &State, user: &User, f: Factor<'_>) -> Result<()> {
+    let (totp, recovery) = (f.totp, f.recovery);
     let totp_given = totp.is_some_and(|c| !c.trim().is_empty());
     let recovery_given = recovery.is_some_and(|c| !c.trim().is_empty());
+    if let Some(a) = f.passkey {
+        return super::passkeys::verify(st, user, a).await;
+    }
     if totp_given {
-        let secret = user
-            .totp_secret
-            .as_deref()
-            .and_then(|s| crate::totp::open(&st.secret, s))
+        let Some(sealed) = user.totp_secret.as_deref() else {
+            return Err(Error::TotpInvalid);
+        };
+        let secret = crate::totp::open(&st.secret, sealed)
             .ok_or_else(|| Error::Internal(anyhow::anyhow!("cannot unseal TOTP secret")))?;
         let step = crate::totp::verify(&secret, totp.unwrap(), now(), user.totp_last_step)
             .ok_or(Error::TotpInvalid)?;
@@ -427,6 +461,22 @@ async fn second_factor(
         return Ok(());
     }
     Err(Error::TotpRequired)
+}
+
+/// Confirm a sensitive change with a second factor: `code` is a TOTP code
+/// (six digits) or a recovery code, or `passkey` is an assertion.
+pub(super) async fn confirm(st: &State, user: &User, req: &TotpCodeRequest) -> Result<()> {
+    let code = req.code.trim();
+    let is_totp = code.chars().filter(|c| !c.is_whitespace()).count() == 6
+        && code
+            .chars()
+            .all(|c| c.is_ascii_digit() || c.is_whitespace());
+    let f = Factor {
+        totp: is_totp.then_some(code),
+        recovery: (!is_totp).then_some(code),
+        passkey: req.passkey.as_ref(),
+    };
+    second_factor(st, user, f).await
 }
 
 pub async fn set_prefs(
@@ -467,7 +517,7 @@ pub async fn totp_setup(S(st): S<State>, a: AuthUser) -> Result<Json<TotpSetupRe
     }))
 }
 
-async fn store_recovery_codes(st: &State, user_id: i64) -> Result<Vec<String>> {
+pub(super) async fn store_recovery_codes(st: &State, user_id: i64) -> Result<Vec<String>> {
     let codes = crate::totp::new_recovery_codes();
     let mut tx = st.db.begin().await?;
     sqlx::query("DELETE FROM recovery_codes WHERE user_id = ?")
@@ -506,6 +556,7 @@ pub async fn totp_enable(
     let secret = crate::totp::open(&st.secret, &sealed)
         .ok_or_else(|| Error::Internal(anyhow::anyhow!("cannot unseal TOTP secret")))?;
     let step = crate::totp::verify(&secret, &req.code, now(), 0).ok_or(Error::TotpInvalid)?;
+    let first = !super::passkeys::second_factor_required(&st, &a.user).await?;
     sqlx::query(
         "UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = ? WHERE id = ?",
     )
@@ -514,9 +565,14 @@ pub async fn totp_enable(
     .execute(&st.db)
     .await?;
     tracing::info!(user = a.user.username, "two-factor authentication enabled");
-    Ok(Json(RecoveryCodes {
-        codes: store_recovery_codes(&st, a.user.id).await?,
-    }))
+    // Users with passkeys already have recovery codes: keep them.
+    let codes = if first {
+        store_recovery_codes(&st, a.user.id).await?
+    } else {
+        crate::replication::log_user_now(&st.db, a.user.id).await?;
+        Vec::new()
+    };
+    Ok(Json(RecoveryCodes { codes }))
 }
 
 /// Turn 2FA off. Needs a current code (or a recovery code).
@@ -528,18 +584,8 @@ pub async fn totp_disable(
     if a.user.totp_secret.is_none() {
         return Ok(Json(account_of(&st, &a.user).await?));
     }
-    let code = req.code.trim();
-    let is_totp = code.chars().filter(|c| !c.is_whitespace()).count() == 6
-        && code
-            .chars()
-            .all(|c| c.is_ascii_digit() || c.is_whitespace());
-    let (t, r) = if is_totp {
-        (Some(code), None)
-    } else {
-        (None, Some(code))
-    };
-    second_factor(&st, &a.user, t, r).await?;
-    crate::admin::reset_2fa(&st.db, a.user.id).await?;
+    confirm(&st, &a.user, &req).await?;
+    crate::admin::disable_totp(&st.db, a.user.id).await?;
     tracing::info!(user = a.user.username, "two-factor authentication disabled");
     let user = store::user_by_id(&st.db, a.user.id)
         .await?
@@ -547,18 +593,23 @@ pub async fn totp_disable(
     Ok(Json(account_of(&st, &user).await?))
 }
 
-/// Replace the recovery codes. Needs a current TOTP code.
+/// Replace the recovery codes. Needs a current TOTP code or a passkey.
 pub async fn regenerate_recovery_codes(
     S(st): S<State>,
     a: AuthUser,
     Json(req): Json<TotpCodeRequest>,
 ) -> Result<Json<RecoveryCodes>> {
-    if a.user.totp_secret.is_none() {
+    if !super::passkeys::second_factor_required(&st, &a.user).await? {
         return Err(Error::BadRequest(
             "two-factor authentication is not enabled".into(),
         ));
     }
-    second_factor(&st, &a.user, Some(&req.code), None).await?;
+    let f = Factor {
+        totp: Some(&req.code),
+        passkey: req.passkey.as_ref(),
+        ..Default::default()
+    };
+    second_factor(&st, &a.user, f).await?;
     Ok(Json(RecoveryCodes {
         codes: store_recovery_codes(&st, a.user.id).await?,
     }))

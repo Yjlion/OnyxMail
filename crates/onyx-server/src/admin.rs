@@ -240,10 +240,12 @@ pub async fn list_users(pool: &SqlitePool, cfg: &Config) -> anyhow::Result<Vec<A
         i64,
         bool,
         Option<i64>,
+        i64,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.public_key IS NOT NULL,
-                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL, u.quota_bytes
+                COUNT(m.id), COALESCE(SUM(m.size), 0), u.created_at, u.totp_secret IS NOT NULL, u.quota_bytes,
+                (SELECT COUNT(*) FROM webauthn_credentials w WHERE w.user_id = u.id)
          FROM users u LEFT JOIN messages m ON m.user_id = u.id
          GROUP BY u.id ORDER BY u.username",
     )
@@ -268,6 +270,7 @@ pub async fn list_users(pool: &SqlitePool, cfg: &Config) -> anyhow::Result<Vec<A
                 created,
                 totp,
                 quota_bytes,
+                passkeys,
             )| {
                 let quota = match quota_bytes {
                     Some(q) => q.max(0) as u64,
@@ -295,6 +298,7 @@ pub async fn list_users(pool: &SqlitePool, cfg: &Config) -> anyhow::Result<Vec<A
                         .collect(),
                     created_at: created,
                     totp,
+                    passkeys: passkeys as u32,
                     quota: (quota > 0).then_some(quota),
                     quota_custom: quota_bytes.is_some(),
                 }
@@ -390,6 +394,10 @@ pub async fn reset_user(
         .bind(u.id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ?")
+        .bind(u.id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("UPDATE users SET salt = NULL, auth_hash = NULL, public_key = NULL, fingerprint = NULL, locked_key = NULL, totp_secret = NULL, totp_pending = NULL, totp_last_step = 0, tombstone_floor = modseq + 1, modseq = modseq + 1 WHERE id = ?")
         .bind(u.id)
         .execute(&mut *tx)
@@ -399,7 +407,8 @@ pub async fn reset_user(
     issue_invite(pool, cfg, u.id, &u.username, DEFAULT_INVITE_DAYS).await
 }
 
-/// Turn off two-factor authentication (lost authenticator and recovery codes).
+/// Turn off two-factor authentication: TOTP, passkeys and recovery codes
+/// (lost authenticator and recovery codes).
 pub async fn reset_2fa(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -412,6 +421,33 @@ pub async fn reset_2fa(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
         .bind(user_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    repl::log_user(&mut tx, user_id).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Turn TOTP off for a user; passkeys stay, and so do the recovery codes
+/// while there are passkeys.
+pub async fn disable_totp(pool: &SqlitePool, user_id: i64) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = 0 WHERE id = ?",
+    )
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM recovery_codes WHERE user_id = ?
+         AND NOT EXISTS (SELECT 1 FROM webauthn_credentials WHERE user_id = ?)",
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await?;
     repl::log_user(&mut tx, user_id).await?;
     tx.commit().await?;
     Ok(())

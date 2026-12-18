@@ -1,6 +1,6 @@
 # Two servers: replication
 
-OnyxMail can run on **two servers in two places**, each with its own disk. Both receive mail as MX hosts and both serve the web client, the bridge and the admin portal. Every change made on one server is copied to the other: accounts, passwords, 2FA, aliases, quotas, catch-all addresses, vacation replies, filter rules, folders, messages and flags. If one server or its site goes down, the other carries on alone. When it comes back, it catches up by itself.
+OnyxMail can run on **two servers in two places**, each with its own disk. Both receive mail as MX hosts and both serve the web client, the bridge and the admin portal. Every change made on one server is copied to the other: accounts, passwords, 2FA (including passkeys), aliases, quotas, catch-all addresses, vacation replies, filter rules, folders, messages and flags. If one server or its site goes down, the other carries on alone. When it comes back, it catches up by itself.
 
 It works like Dovecot's replicator: two equal servers and no shared storage. It is built for slow or unreliable links between sites and needs little care.
 
@@ -42,7 +42,7 @@ Both servers accept changes at the same time, so occasionally the same item chan
 | A message moved into a folder that the other server deleted | The message is deleted with the folder. |
 | A folder renamed on both | The later name wins. |
 | Two folders with the same name created on both | Both stay; one is named `Name (2)`. |
-| Account settings, password, 2FA changed on both | The later change wins. A password change signs the user out on both servers. |
+| Account settings, password, 2FA changed on both | The later change wins. A password change signs the user out on both servers. A passkey's signature counter keeps the higher value. |
 | The same new address created on both | One keeps the address. The other becomes disabled `address.conflict-…` for an administrator to look at. |
 | The same alias added for two users | The user who had it first on each server keeps it. |
 
@@ -50,7 +50,7 @@ Both servers accept changes at the same time, so occasionally the same item chan
 
 ## Setting it up
 
-Both servers need the same `domains`, the same `server.secret` and the same DKIM keys. Each has its own `hostname` and certificate.
+Both servers need the same `domains`, the same `server.secret` and the same DKIM keys. Each has its own `hostname` and certificate. For passkeys to work on both, give both the same [`[webauthn]`](configuration.md#webauthn-passkeys) `rp_id` and list both origins.
 
 **1. On the first server** (it can already be in use):
 

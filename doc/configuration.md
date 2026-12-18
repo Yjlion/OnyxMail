@@ -144,6 +144,19 @@ Leave the section out to serve no metrics. See [Monitoring with Prometheus](metr
 | `listen` | `127.0.0.1:9469` | Where `/metrics` is served, over plain HTTP. |
 | `token` | none | If set, scrapers must send `Authorization: Bearer <token>`. |
 
+## `[webauthn]`: passkeys
+
+Passkeys are bound to a domain, the *relying party ID*. Users can add them in Settings as a second sign-in factor.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `rp_id` | `hostname` | The domain passkeys belong to. The web client must be served from it or from a subdomain of it. If you change it later, existing passkeys stop working, and their users sign in with a recovery code. |
+| `origins` | `["https://<rp_id>"]` | The exact origins the web client is served from, for example `["https://mail.example.com:8443"]` behind a non-standard port. |
+
+With `rp_id = "localhost"`, any `http://localhost:<port>` also works, for development. Browsers offer passkeys only on HTTPS addresses and on `localhost`.
+
+With [replication](replication.md), the two servers have different hostnames. Set the same `rp_id` on both, a domain both are under (for example `example.com` for `mx1.example.com` and `mx2.example.com`), and list both origins. Otherwise a passkey made on one server does not work on the other.
+
 ## `[replication]`
 
 Two servers that copy every change to each other. Leave the section out for a single server. See [replication](replication.md) for the set-up.

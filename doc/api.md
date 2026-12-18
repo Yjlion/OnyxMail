@@ -12,14 +12,21 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | POST | `/auth/prelogin` | `{username}` → salt and KDF parameters. Unknown users get a deterministic fake salt. |
 | GET | `/auth/invite/{token}` | Address and parameters for a signup link. |
 | POST | `/auth/signup` | Invite token, auth key, public key, sealed private key → session. |
-| POST | `/auth/login` | Username and auth key → session token, sealed private key, account. With two-factor authentication on, also `totp` or `recovery_code`; without one the answer is `401 {"error":"totp_required"}`, and a wrong one gives `totp_invalid`. |
+| POST | `/auth/login` | Username and auth key → session token, sealed private key, account. With two-factor authentication on (TOTP or passkeys), also `totp`, `recovery_code` or `passkey` (an assertion: `{credential_id, client_data_json, authenticator_data, signature}`); without one the answer is `401 {"error":"totp_required"}`, and a wrong one gives `totp_invalid`. |
+| POST | `/auth/second-factor` | Same body as login (the password is checked and counts towards the rate limit) → `{totp, passkey}`: whether TOTP is on, and a passkey challenge `{challenge, rp_id, allow}` if the account has passkeys. Each challenge is valid for five minutes and works once. |
 | POST | `/auth/totp/setup` | Start enrolment: `{secret, uri}` (base32 secret and `otpauth://` URI). |
 | POST | `/auth/totp/enable` | `{code}` from the app → turns 2FA on and returns 10 recovery codes. |
-| POST | `/auth/totp/disable` | `{code}` (TOTP or recovery code) → turns 2FA off. |
-| POST | `/auth/recovery-codes` | `{code}` → replaces the recovery codes. |
+| POST | `/auth/totp/disable` | `{code}` (TOTP or recovery code) or `{passkey}` → turns TOTP off. Passkeys, and the recovery codes while there are passkeys, stay. |
+| POST | `/auth/recovery-codes` | `{code}` (TOTP) or `{passkey}` → replaces the recovery codes. |
+| GET | `/auth/webauthn` | The account's passkeys: `{id, name, alg, created_at, last_used}`. |
+| POST | `/auth/webauthn/register/start` | Options for `navigator.credentials.create`: `{challenge, rp_id, rp_name, user_id, user_name, display_name, algs, exclude}`. Attestation is "none"; ES256, EdDSA and RS256 keys are accepted. At most 10 passkeys per account. |
+| POST | `/auth/webauthn/register/finish` | `{name, client_data_json, attestation_object}` → `{passkey, recovery_codes}`. Recovery codes come back only when this is the account's first second factor. |
+| PATCH | `/auth/webauthn/{id}` | `{name}` → renames a passkey. |
+| DELETE | `/auth/webauthn/{id}` | Body `{code}` (TOTP or recovery code) or `{passkey}` → removes a passkey. Removing the last second factor also removes the recovery codes. |
+| POST | `/auth/webauthn/challenge` | A passkey challenge for the signed-in user, to confirm the changes above with a passkey. |
 | POST | `/auth/logout` | Revoke the current session. |
 | POST | `/auth/password` | Current auth key, new salt/auth key/sealed key. Revokes other sessions. |
-| GET | `/account` | The signed-in account (addresses, fingerprint, admin flag, preferences, 2FA state). |
+| GET | `/account` | The signed-in account (addresses, fingerprint, admin flag, preferences, TOTP state, number of passkeys). |
 | GET/PUT | `/filters` | Server filter rules: a list of `{id, name, enabled, match_all, conditions: [{field, op, value}], actions: [{type, ...}], stop}`. Only envelope fields (`sender`, `recipient`, `tag`) are accepted here; ops are `contains`, `not_contains`, `is`, `starts_with`, `ends_with`; actions are `move {folder}`, `mark_read`, `flag`, `label {label}`, `trash`. Applied to Inbox mail on delivery. |
 | GET/PUT | `/account/client-rules` | `{data}`: the header rules, as one OpenPGP message encrypted to the user (`onyx_proto::ClientRuleSet` as JSON). Clients apply them; see `onyx_client::rules`. |
 | GET/PUT | `/account/autoreply` | Vacation reply: `{enabled, start_at, end_at, subject, body, interval_days}` (times in unix seconds or null; interval 1-30 days; the text is stored in plaintext). |
@@ -60,7 +67,7 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/admin/overview` | Counts, storage, queue length, TLS status, listeners. |
 | GET | `/admin/dns` | DNS records to publish. |
 | GET/POST | `/admin/users` | List users / create one (`{address, is_admin, days}` → signup link). |
-| POST | `/admin/users/{id}/{action}` | `disable`, `enable`, `reset-2fa`, `reset` (returns a new link) or `invite` (new link for a pending user). |
+| POST | `/admin/users/{id}/{action}` | `disable`, `enable`, `reset-2fa` (TOTP, passkeys and recovery codes), `reset` (returns a new link) or `invite` (new link for a pending user). |
 | PUT | `/admin/users/{id}/quota` | `{quota}`: bytes, `0` for unlimited, `null` for the server's `default_quota`. Returns the user list. |
 | DELETE | `/admin/users/{id}` | Delete a user and their mail. |
 | GET/PUT | `/admin/catchall` | Catch-all addresses / set one (`{domain, user}`). |

@@ -46,7 +46,7 @@ The commands refuse to run as a user other than the owner of `data_dir`: run as 
 | `onyx-server user disable ADDR` / `enable ADDR` | Block or allow login and mail delivery. Disabling signs the user out everywhere. Mail to a disabled user is rejected. |
 | `onyx-server user quota ADDR SIZE` | Set the storage quota: a size such as `5G`, `default` (the `[limits] default_quota`) or `unlimited`. `user list` shows storage and quota. |
 | `onyx-server user reset ADDR --yes` | Forgotten password: delete the user's keys **and all their mail**, then print a new signup link. |
-| `onyx-server user reset-2fa ADDR` | Turn off two-factor authentication for a user who lost their phone and recovery codes. Mail and password are unchanged. Verify who is asking first. |
+| `onyx-server user reset-2fa ADDR` | Turn off two-factor authentication (TOTP and passkeys) for a user who lost their phone or security key and their recovery codes. Mail and password are unchanged. Verify who is asking first. |
 | `onyx-server user delete ADDR --yes` | Delete the user and all their mail. |
 | `onyx-server catchall list` | Domains with a catch-all, and who receives the mail. |
 | `onyx-server catchall set DOMAIN ADDR` / `clear DOMAIN` | Deliver mail for unknown addresses on DOMAIN to the user ADDR, or stop doing so. |

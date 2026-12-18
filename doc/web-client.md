@@ -14,7 +14,7 @@ Open the signup link your administrator sent you, pick a display name and a pass
 
 Enter your address (or just the name before `@`) and password. Deriving your keys takes a second or two by design: it makes password guessing expensive. The unlocked key is kept in memory only, so **reloading the page signs you out**.
 
-Users with two-factor authentication then enter the 6-digit code from their authenticator app, or one of their recovery codes.
+Users with two-factor authentication then enter the 6-digit code from their authenticator app, or one of their recovery codes. Users with a passkey click **Use passkey** and confirm on their phone, computer or security key.
 
 ![Two-factor sign-in](../screenshot/login-2fa.png)
 
@@ -122,6 +122,8 @@ Replying to a message that came in on a masked address sends from that address, 
 - **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
 ![Two-factor setup](../screenshot/settings-2fa.png)
+
+- **Passkeys**: add a passkey on this device, your phone or a security key as a second sign-in step, instead of or next to the authenticator app. Your password is still needed. Your first second factor comes with 10 recovery codes. Removing a passkey asks you to confirm with a passkey or a code. Passkeys need an HTTPS address. The bridge cannot use them, so sign in there with a recovery code.
 
 - **Vacation reply**: answer mail automatically while you are away, optionally only between two dates. Each sender gets at most one reply every few days (4 by default). Mailing lists, newsletters, bulk and automatic mail, bounces, spam, mail that failed DMARC, and messages where you were only Bcc'd are never answered. The reply comes from the address the message was sent to: a masked address answers as itself, without your name. The server writes the replies, so their subject and text are stored unencrypted (see [Security](security.md)).
 - **Change password**: re-encrypts your private key with the new password on your device and signs out other sessions.

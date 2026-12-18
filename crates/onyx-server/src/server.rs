@@ -104,6 +104,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         queue_notify: Default::default(),
         schedule_notify: Default::default(),
         login_limiter: crate::ratelimit::Limiter::new(10, Duration::from_secs(900)),
+        webauthn_used: Default::default(),
         acme_challenges: Default::default(),
         tls: Default::default(),
         started_at: crate::util::now(),

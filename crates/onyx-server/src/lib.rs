@@ -29,3 +29,4 @@ pub mod tls;
 pub mod totp;
 pub mod util;
 pub mod web;
+pub mod webauthn;

@@ -9,6 +9,7 @@ mod admin;
 mod contacts;
 mod keys;
 mod masked;
+mod passkeys;
 
 /// WKD hash of a local part (exposed for tests and tooling).
 pub fn wkd_hash_for_tests(local: &str) -> String {
@@ -25,6 +26,7 @@ pub fn router(st: State) -> Router {
         .route("/auth/invite/{token}", get(account::invite_info))
         .route("/auth/signup", post(account::signup))
         .route("/auth/login", post(account::login))
+        .route("/auth/second-factor", post(account::second_factor_options))
         .route("/auth/logout", post(account::logout))
         .route("/auth/password", post(account::change_password))
         .route("/account", get(account::account))
@@ -48,6 +50,20 @@ pub fn router(st: State) -> Router {
         .route(
             "/auth/recovery-codes",
             post(account::regenerate_recovery_codes),
+        )
+        .route("/auth/webauthn", get(passkeys::list))
+        .route("/auth/webauthn/challenge", post(passkeys::challenge))
+        .route(
+            "/auth/webauthn/register/start",
+            post(passkeys::register_start),
+        )
+        .route(
+            "/auth/webauthn/register/finish",
+            post(passkeys::register_finish),
+        )
+        .route(
+            "/auth/webauthn/{id}",
+            axum::routing::patch(passkeys::rename).delete(passkeys::remove),
         )
         .route(
             "/aliases",

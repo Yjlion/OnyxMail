@@ -269,6 +269,8 @@ impl Client {
 pub enum SecondFactor<'a> {
     Totp(&'a str),
     RecoveryCode(&'a str),
+    /// An answer to the challenge from [`PendingLogin::second_factor_options`].
+    Passkey(&'a PasskeyAssertion),
 }
 
 /// Keys derived from the password, waiting for the server to accept them
@@ -286,29 +288,39 @@ impl PendingLogin {
         &self.username
     }
 
+    fn request(&self, client_name: &str) -> LoginRequest {
+        LoginRequest {
+            username: self.username.clone(),
+            auth_key: B64(self.auth_key.clone()),
+            client: Some(client_name.to_string()),
+            totp: None,
+            recovery_code: None,
+            passkey: None,
+        }
+    }
+
+    /// The second factors the account accepts (after [`Error::needs_totp`]),
+    /// with a fresh passkey challenge if it has passkeys.
+    pub async fn second_factor_options(&self) -> Result<SecondFactorOptions> {
+        self.client
+            .post("/auth/second-factor", &self.request("second-factor"))
+            .await
+    }
+
     pub async fn finish(
         &self,
         client_name: &str,
         second: Option<SecondFactor<'_>>,
     ) -> Result<Session> {
         let mut client = self.client.clone();
-        let (totp, recovery_code) = match second {
-            Some(SecondFactor::Totp(c)) => (Some(c.trim().to_string()), None),
-            Some(SecondFactor::RecoveryCode(c)) => (None, Some(c.trim().to_string())),
-            None => (None, None),
-        };
-        let resp: LoginResponse = client
-            .post(
-                "/auth/login",
-                &LoginRequest {
-                    username: self.username.clone(),
-                    auth_key: B64(self.auth_key.clone()),
-                    client: Some(client_name.to_string()),
-                    totp,
-                    recovery_code,
-                },
-            )
-            .await?;
+        let mut req = self.request(client_name);
+        match second {
+            Some(SecondFactor::Totp(c)) => req.totp = Some(c.trim().to_string()),
+            Some(SecondFactor::RecoveryCode(c)) => req.recovery_code = Some(c.trim().to_string()),
+            Some(SecondFactor::Passkey(a)) => req.passkey = Some(a.clone()),
+            None => {}
+        }
+        let resp: LoginResponse = client.post("/auth/login", &req).await?;
         let key = PrivateKey::unlock(&resp.locked_private_key.0, &self.kek, &self.username)?;
         // Make sure the server handed us the key that matches our account.
         if key.fingerprint() != resp.account.fingerprint {
@@ -477,30 +489,89 @@ impl Session {
     pub async fn totp_enable(&mut self, code: &str) -> Result<Vec<String>> {
         let r: RecoveryCodes = self
             .client
-            .post("/auth/totp/enable", &TotpCodeRequest { code: code.into() })
+            .post("/auth/totp/enable", &TotpCodeRequest::from(code))
             .await?;
         self.refresh_account().await?;
         Ok(r.codes)
     }
 
-    /// Turn 2FA off with a current code or a recovery code.
-    pub async fn totp_disable(&mut self, code: &str) -> Result<()> {
+    /// Turn TOTP off with a current code, a recovery code or a passkey.
+    pub async fn totp_disable(&mut self, confirm: impl Into<TotpCodeRequest>) -> Result<()> {
         self.account = self
             .client
-            .post("/auth/totp/disable", &TotpCodeRequest { code: code.into() })
+            .post("/auth/totp/disable", &confirm.into())
             .await?;
         Ok(())
     }
 
-    pub async fn regenerate_recovery_codes(&self, code: &str) -> Result<Vec<String>> {
+    /// New recovery codes; confirm with a TOTP code or a passkey.
+    pub async fn regenerate_recovery_codes(
+        &self,
+        confirm: impl Into<TotpCodeRequest>,
+    ) -> Result<Vec<String>> {
         let r: RecoveryCodes = self
             .client
-            .post(
-                "/auth/recovery-codes",
-                &TotpCodeRequest { code: code.into() },
-            )
+            .post("/auth/recovery-codes", &confirm.into())
             .await?;
         Ok(r.codes)
+    }
+
+    // ----- passkeys -----
+
+    pub async fn passkeys(&self) -> Result<Vec<Passkey>> {
+        self.client.get("/auth/webauthn").await
+    }
+
+    /// Options for `navigator.credentials.create`.
+    pub async fn passkey_register_start(&self) -> Result<PasskeyCreation> {
+        self.client.post("/auth/webauthn/register/start", &()).await
+    }
+
+    /// Store the authenticator's answer. Returns recovery codes when this is
+    /// the account's first second factor.
+    pub async fn passkey_register_finish(
+        &mut self,
+        req: &PasskeyRegistration,
+    ) -> Result<PasskeyRegistered> {
+        let r = self
+            .client
+            .post("/auth/webauthn/register/finish", req)
+            .await?;
+        self.refresh_account().await?;
+        Ok(r)
+    }
+
+    pub async fn rename_passkey(&self, id: i64, name: &str) -> Result<Vec<Passkey>> {
+        self.client
+            .send_json(
+                reqwest::Method::PATCH,
+                &format!("/auth/webauthn/{id}"),
+                &RenamePasskey { name: name.into() },
+            )
+            .await
+    }
+
+    /// Remove a passkey; confirm with a code or a passkey.
+    pub async fn remove_passkey(
+        &mut self,
+        id: i64,
+        confirm: impl Into<TotpCodeRequest>,
+    ) -> Result<Vec<Passkey>> {
+        let r = self
+            .client
+            .send_json(
+                reqwest::Method::DELETE,
+                &format!("/auth/webauthn/{id}"),
+                &confirm.into(),
+            )
+            .await?;
+        self.refresh_account().await?;
+        Ok(r)
+    }
+
+    /// A challenge for confirming a change with a passkey.
+    pub async fn passkey_challenge(&self) -> Result<PasskeyRequest> {
+        self.client.post("/auth/webauthn/challenge", &()).await
     }
 
     // ----- mailboxes -----

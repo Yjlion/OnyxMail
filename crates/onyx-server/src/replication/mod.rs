@@ -6,7 +6,7 @@
 //! got. Rows are identified by guids; conflicts are settled by a hybrid
 //! logical clock (last writer wins), and a delete always wins.
 //!
-//! What replicates: accounts (keys, password hash, aliases, 2FA, recovery
+//! What replicates: accounts (keys, password hash, aliases, 2FA, passkeys, recovery
 //! codes, preferences, pending signup links, allowed senders, catch-all
 //! domains), contacts,
 //! masked addresses,
@@ -210,6 +210,22 @@ pub struct UserState {
     /// Client filter rules, encrypted to the user.
     #[serde(default)]
     pub client_rules: Option<B64>,
+    /// Passkeys (second factor).
+    #[serde(default)]
+    pub passkeys: Vec<PasskeyState>,
+}
+
+/// A registered passkey. On apply the higher sign count wins, so a used
+/// counter never goes back.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, sqlx::FromRow)]
+pub struct PasskeyState {
+    pub cred_id: Vec<u8>,
+    pub public_key: Vec<u8>,
+    pub alg: i64,
+    pub sign_count: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
 }
 
 fn empty_list() -> String {
@@ -443,6 +459,13 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
             .bind(user_id)
             .fetch_all(&mut *conn)
             .await?;
+    let passkeys: Vec<PasskeyState> = sqlx::query_as(
+        "SELECT cred_id, public_key, alg, sign_count, name, created_at, last_used
+         FROM webauthn_credentials WHERE user_id = ? ORDER BY cred_id",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *conn)
+    .await?;
     Ok(Some(UserState {
         guid: r.guid,
         hlc: r.state_hlc,
@@ -472,6 +495,7 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         autoreply,
         filter_rules: r.filter_rules,
         client_rules: r.client_rules.map(B64),
+        passkeys,
     }))
 }
 

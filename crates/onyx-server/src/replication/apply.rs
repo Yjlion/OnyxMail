@@ -573,6 +573,43 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
             .execute(&mut *conn)
             .await?;
     }
+    // Passkeys: drop the ones the state no longer has, upsert the rest.
+    let have: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT cred_id FROM webauthn_credentials WHERE user_id = ?")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    for c in have {
+        if !u.passkeys.iter().any(|p| p.cred_id == c) {
+            sqlx::query("DELETE FROM webauthn_credentials WHERE user_id = ? AND cred_id = ?")
+                .bind(id)
+                .bind(&c)
+                .execute(&mut *conn)
+                .await?;
+        }
+    }
+    for p in &u.passkeys {
+        sqlx::query(
+            "INSERT INTO webauthn_credentials
+             (user_id, cred_id, public_key, alg, sign_count, name, created_at, last_used)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(cred_id) DO UPDATE SET
+               name = excluded.name,
+               sign_count = MAX(sign_count, excluded.sign_count),
+               last_used = MAX(COALESCE(last_used, 0), COALESCE(excluded.last_used, 0))
+             WHERE user_id = excluded.user_id",
+        )
+        .bind(id)
+        .bind(&p.cred_id)
+        .bind(&p.public_key)
+        .bind(p.alg)
+        .bind(p.sign_count)
+        .bind(&p.name)
+        .bind(p.created_at)
+        .bind(p.last_used)
+        .execute(&mut *conn)
+        .await?;
+    }
     for c in &u.recovery_codes {
         sqlx::query("INSERT OR IGNORE INTO recovery_codes (user_id, code_hash) VALUES (?, ?)")
             .bind(id)

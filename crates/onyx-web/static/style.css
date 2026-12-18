@@ -514,6 +514,14 @@ button.small { padding: 3px 9px; font-size: 12px; }
 .qr svg { width: 180px; height: 180px; }
 .secret { font-size: 14px; letter-spacing: .5px; margin: 0; }
 .codes { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 16px; font-size: 14px; }
+.passkey-list { list-style: none; padding: 0; margin: 0 0 8px; }
+.passkey-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.passkey-list li:last-child { border-bottom: none; }
+.passkey-list .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.passkey-list .grow strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link.danger-text { color: var(--danger); }
+.confirm-box { padding: 10px 12px; margin: 4px 0 10px; border: 1px solid var(--border); border-radius: 8px; }
+.confirm-box .code-input { width: 12em; }
 .code-input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: 2px; max-width: 220px; }
 .auth .code-input { max-width: none; font-size: 18px; text-align: center; }
 .center-text { text-align: center; margin: 0; }

@@ -48,6 +48,47 @@ pub struct Config {
     /// Prometheus metrics endpoint; off when absent.
     #[serde(default)]
     pub metrics: Option<MetricsConfig>,
+    /// Passkeys (WebAuthn).
+    #[serde(default)]
+    pub webauthn: WebauthnConfig,
+}
+
+/// Passkeys (see `crate::webauthn`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebauthnConfig {
+    /// Relying-party ID: the domain passkeys are bound to. Defaults to
+    /// `hostname`. Changing it later makes existing passkeys stop working.
+    #[serde(default)]
+    pub rp_id: Option<String>,
+    /// Origins the web client is served from. Defaults to
+    /// `https://<rp_id>`; with `rp_id = "localhost"`, any
+    /// `http://localhost:<port>` is accepted too (development).
+    #[serde(default)]
+    pub origins: Vec<String>,
+}
+
+impl Config {
+    pub fn rp_id(&self) -> &str {
+        self.webauthn.rp_id.as_deref().unwrap_or(&self.hostname)
+    }
+
+    /// Whether a browser origin may use passkeys for this server.
+    pub fn origin_allowed(&self, origin: &str) -> bool {
+        let rp = self.rp_id();
+        if self.webauthn.origins.is_empty() {
+            if origin == format!("https://{rp}") {
+                return true;
+            }
+        } else if self.webauthn.origins.iter().any(|o| o == origin) {
+            return true;
+        }
+        rp == "localhost"
+            && (origin == "http://localhost"
+                || origin
+                    .strip_prefix("http://localhost:")
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+    }
 }
 
 /// The Prometheus endpoint (see `crate::metrics`).

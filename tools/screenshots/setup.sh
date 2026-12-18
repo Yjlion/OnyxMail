@@ -16,6 +16,8 @@ listen = "127.0.0.1:12525"
 verify_auth = false
 [lmtp]
 listen = "127.0.0.1:12424"
+[webauthn]
+rp_id = "localhost"
 [relay]
 host = "127.0.0.1"
 port = 1

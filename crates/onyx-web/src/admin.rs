@@ -341,7 +341,7 @@ fn Users() -> impl IntoView {
                                 view! {
                                     <tr>
                                         <td>
-                                            <div><span dir="ltr">{u.address.clone()}</span> {u.is_admin.then(|| view! { <span class="badge">{t("admin.badge_admin")}</span> })} {u.totp.then(|| view! { <span class="badge">"2FA"</span> })} {me.then(|| view! { <span class="muted small">{t("admin.you")}</span> })}</div>
+                                            <div><span dir="ltr">{u.address.clone()}</span> {u.is_admin.then(|| view! { <span class="badge">{t("admin.badge_admin")}</span> })} {u.totp.then(|| view! { <span class="badge">"2FA"</span> })} {(u.passkeys > 0).then(|| view! { <span class="badge" title=t("passkey.title")>{format!("🔑 {}", u.passkeys)}</span> })} {me.then(|| view! { <span class="muted small">{t("admin.you")}</span> })}</div>
                                             {(!u.aliases.is_empty()).then(|| view! { <div class="muted small" dir="auto">{tf("admin.aliases", &[("list", &u.aliases.join(", "))])}</div> })}
                                         </td>
                                         <td><span class=format!("pill state-{state}")>{state_label}</span></td>
@@ -355,7 +355,7 @@ fn Users() -> impl IntoView {
                                             {(!me && state == "disabled").then(|| view! { <button class="small" on:click=move |_| act(u2.clone(), "enable")>{t("admin.enable")}</button> })}
                                             {(!me && state != "disabled").then(|| view! { <button class="small" on:click=move |_| act(u5.clone(), "disable")>{t("admin.disable")}</button> })}
                                             {(!me && state == "active").then(|| view! { <button class="small danger" on:click=move |_| act(u3.clone(), "reset")>{t("admin.reset")}</button> })}
-                                            {(!me && u.totp).then(|| view! { <button class="small" on:click=move |_| act(u6.clone(), "reset-2fa")>{t("admin.reset_2fa")}</button> })}
+                                            {(!me && (u.totp || u.passkeys > 0)).then(|| view! { <button class="small" on:click=move |_| act(u6.clone(), "reset-2fa")>{t("admin.reset_2fa")}</button> })}
                                             {(!me).then(|| view! { <button class="small danger" on:click=move |_| act(u4.clone(), "delete")>{t("admin.delete")}</button> })}
                                         </td>
                                     </tr>

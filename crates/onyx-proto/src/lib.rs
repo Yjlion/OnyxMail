@@ -141,6 +141,10 @@ pub struct LoginRequest {
     /// A single-use recovery code instead of `totp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_code: Option<String>,
+    /// A passkey assertion instead of `totp`, answering the challenge from
+    /// `POST /auth/second-factor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey: Option<PasskeyAssertion>,
 }
 
 /// Machine-readable `ApiError::error` codes clients act on.
@@ -174,6 +178,9 @@ pub struct Account {
     /// Two-factor authentication is enabled.
     #[serde(default)]
     pub totp_enabled: bool,
+    /// Number of passkeys registered as a second factor.
+    #[serde(default)]
+    pub passkeys: u32,
 }
 
 /// Web client preferences, stored on the server so they follow the user.
@@ -250,15 +257,123 @@ pub struct TotpSetupResponse {
     pub uri: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A second factor confirming a sensitive change: a TOTP code or a
+/// recovery code in `code`, or a passkey assertion (then `code` may be
+/// empty).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TotpCodeRequest {
+    #[serde(default)]
     pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey: Option<PasskeyAssertion>,
+}
+
+impl From<&str> for TotpCodeRequest {
+    fn from(code: &str) -> Self {
+        Self {
+            code: code.into(),
+            passkey: None,
+        }
+    }
+}
+
+impl From<&String> for TotpCodeRequest {
+    fn from(code: &String) -> Self {
+        code.as_str().into()
+    }
+}
+
+impl From<PasskeyAssertion> for TotpCodeRequest {
+    fn from(a: PasskeyAssertion) -> Self {
+        Self {
+            code: String::new(),
+            passkey: Some(a),
+        }
+    }
 }
 
 /// Fresh single-use recovery codes (shown once).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecoveryCodes {
     pub codes: Vec<String>,
+}
+
+// ---------- passkeys (WebAuthn) ----------
+
+/// `POST /auth/webauthn/register/start`: what `navigator.credentials.create`
+/// needs. Attestation "none", user verification "discouraged".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyCreation {
+    pub challenge: B64,
+    pub rp_id: String,
+    pub rp_name: String,
+    /// Opaque user handle.
+    pub user_id: B64,
+    pub user_name: String,
+    pub display_name: String,
+    /// COSE algorithms, preferred first.
+    pub algs: Vec<i64>,
+    /// Credentials already registered (`excludeCredentials`).
+    pub exclude: Vec<B64>,
+}
+
+/// `POST /auth/webauthn/register/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyRegistration {
+    pub name: String,
+    pub client_data_json: B64,
+    pub attestation_object: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyRegistered {
+    pub passkey: Passkey,
+    /// New recovery codes, when this is the account's first second factor.
+    #[serde(default)]
+    pub recovery_codes: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: i64,
+    pub name: String,
+    /// COSE algorithm.
+    pub alg: i64,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenamePasskey {
+    pub name: String,
+}
+
+/// What `navigator.credentials.get` needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyRequest {
+    pub challenge: B64,
+    pub rp_id: String,
+    /// The user's credentials (`allowCredentials`).
+    pub allow: Vec<B64>,
+}
+
+/// A `navigator.credentials.get` response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyAssertion {
+    pub credential_id: B64,
+    pub client_data_json: B64,
+    pub authenticator_data: B64,
+    pub signature: B64,
+}
+
+/// `POST /auth/second-factor` (same body as login, password checked): the
+/// second factors the account accepts, with a passkey challenge if it has
+/// passkeys.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SecondFactorOptions {
+    pub totp: bool,
+    #[serde(default)]
+    pub passkey: Option<PasskeyRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -666,6 +781,9 @@ pub struct AdminUser {
     /// Two-factor authentication is enabled.
     #[serde(default)]
     pub totp: bool,
+    /// Passkeys registered.
+    #[serde(default)]
+    pub passkeys: u32,
     /// Storage quota that applies, in bytes; None when unlimited.
     #[serde(default)]
     pub quota: Option<u64>,
