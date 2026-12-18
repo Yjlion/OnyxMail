@@ -26,6 +26,8 @@ mod contacts;
 #[cfg(target_arch = "wasm32")]
 mod dmarc;
 #[cfg(target_arch = "wasm32")]
+mod filters;
+#[cfg(target_arch = "wasm32")]
 mod icons;
 #[cfg(target_arch = "wasm32")]
 mod mail;

@@ -741,3 +741,19 @@ label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .card label.field input, .card label.field textarea, .card label.field select { color: var(--text); font-size: 14px; }
 .hrow.wrap { flex-wrap: wrap; align-items: flex-end; }
 .hrow.wrap label.field { margin: 0; }
+
+/* ---------- filters ---------- */
+.rule-list { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.rule { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.rule.disabled { opacity: .55; }
+.rule-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rule .actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
+.rule-editor { border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.rule-editor .cond { flex-wrap: wrap; }
+.rule-editor .cond input[type=text] { flex: 1; min-width: 160px; }
+.label-chip { font-size: 11px; padding: 0 6px; margin-inline-end: 6px; border-radius: 999px; background: var(--accent-soft, var(--panel-2)); border: 1px solid var(--border); vertical-align: 1px; }
+.rule-editor .hrow { flex-wrap: nowrap; }
+.rule-editor .hrow > select, .rule-editor .hrow > button { width: auto; flex: 0 0 auto; }
+.rule-editor .hrow > input[type=text] { width: auto; flex: 1 1 160px; min-width: 120px; }
+.hrow.wrap label.field select, .hrow.wrap label.field input { width: auto; }
+@media (max-width: 700px) { .rule-editor .hrow { flex-wrap: wrap; } }

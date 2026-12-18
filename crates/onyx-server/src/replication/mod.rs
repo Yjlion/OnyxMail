@@ -204,6 +204,16 @@ pub struct UserState {
     /// Vacation auto-reply settings, once saved.
     #[serde(default)]
     pub autoreply: Option<onyx_proto::AutoReply>,
+    /// Server filter rules (JSON).
+    #[serde(default = "empty_list")]
+    pub filter_rules: String,
+    /// Client filter rules, encrypted to the user.
+    #[serde(default)]
+    pub client_rules: Option<B64>,
+}
+
+fn empty_list() -> String {
+    "[]".into()
 }
 
 /// A masked address, sent whole on every change.
@@ -390,11 +400,13 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         totp_last_step: i64,
         created_at: i64,
         quota_bytes: Option<i64>,
+        filter_rules: String,
+        client_rules: Option<Vec<u8>>,
     }
     let Some(r): Option<Row> = sqlx::query_as(
         "SELECT guid, state_hlc, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key,
                 fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_pending, totp_last_step, created_at,
-                quota_bytes
+                quota_bytes, filter_rules, client_rules
          FROM users WHERE id = ?",
     )
     .bind(user_id)
@@ -458,6 +470,8 @@ pub async fn user_state(conn: &mut SqliteConnection, user_id: i64) -> Result<Opt
         catchall,
         quota_bytes: r.quota_bytes,
         autoreply,
+        filter_rules: r.filter_rules,
+        client_rules: r.client_rules.map(B64),
     }))
 }
 

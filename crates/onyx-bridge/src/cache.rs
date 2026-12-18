@@ -330,6 +330,24 @@ impl Account {
         Ok(raw)
     }
 
+    /// Run the user's header filter rules on new Inbox mail (the server
+    /// cannot read headers, so a client has to).
+    async fn apply_rules(&self) {
+        match self.session.apply_client_rules(None).await {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!(
+                    account = self.address(),
+                    "filter rules moved or marked {n} messages"
+                );
+                if let Err(e) = self.sync().await {
+                    tracing::warn!(account = self.address(), "sync failed: {e}");
+                }
+            }
+            Err(e) => tracing::warn!(account = self.address(), "filter rules: {e}"),
+        }
+    }
+
     /// Background task: follow the server's event stream, syncing on change.
     pub async fn run_sync_loop(self: Arc<Self>) {
         let me = self.clone();
@@ -339,6 +357,7 @@ impl Account {
                 if let Err(e) = me.sync().await {
                     tracing::warn!(account = me.address(), "periodic sync failed: {e}");
                 }
+                me.apply_rules().await;
                 me.save_snapshot().await;
             }
         });
@@ -366,8 +385,13 @@ impl Account {
                                 let ev: Vec<u8> = buf.drain(..pos + 2).collect();
                                 saw_event |= ev.windows(5).any(|w| w == b"data:");
                             }
-                            if saw_event && let Err(e) = self.sync().await {
-                                tracing::warn!(account = self.address(), "sync failed: {e}");
+                            if saw_event {
+                                match self.sync().await {
+                                    Ok(()) => self.apply_rules().await,
+                                    Err(e) => {
+                                        tracing::warn!(account = self.address(), "sync failed: {e}")
+                                    }
+                                }
                             }
                         }
                     }

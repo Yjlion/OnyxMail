@@ -100,6 +100,14 @@ pub async fn get_body(S(st): S<State>, a: AuthUser, Path(id): Path<i64>) -> Resu
 
 /// Reject anything that is not OpenPGP ciphertext: the server must never
 /// store client-supplied plaintext.
+/// Refuse anything but an OpenPGP message.
+pub(crate) fn require_pgp(data: &[u8]) -> Result<()> {
+    if !is_pgp_message(data) {
+        return Err(Error::BadRequest("expected an OpenPGP message".into()));
+    }
+    Ok(())
+}
+
 pub(crate) fn require_ciphertext(body: &[u8], summary: &[u8], max: usize) -> Result<()> {
     if body.len() > max * 2 {
         return Err(Error::TooLarge);

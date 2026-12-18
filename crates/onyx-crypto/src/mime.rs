@@ -57,6 +57,10 @@ pub fn summarize(raw: &[u8], received_at: i64) -> Summary {
             .in_reply_to()
             .and_then(|l| l.first().map(str::to_string)),
         auth_results: None,
+        list_id: msg
+            .headers()
+            .get("list-id")
+            .map(|h| list_id(&String::from_utf8_lossy(h.raw_value()))),
     }
 }
 
@@ -95,6 +99,15 @@ pub fn strip_bcc(raw: &[u8]) -> Vec<u8> {
     }
     out.extend_from_slice(body);
     out
+}
+
+/// The identifier of a `List-Id` value: `Name <id.example>` -> `id.example`.
+fn list_id(v: &str) -> String {
+    let v = v.trim();
+    match (v.rfind('<'), v.rfind('>')) {
+        (Some(a), Some(b)) if a < b => v[a + 1..b].trim().to_string(),
+        _ => v.to_string(),
+    }
 }
 
 /// Replace the `Date:` header with `ts` (unix seconds), or add one.

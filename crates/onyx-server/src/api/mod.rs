@@ -14,7 +14,7 @@ mod masked;
 pub fn wkd_hash_for_tests(local: &str) -> String {
     keys::wkd_hash(local)
 }
-mod mail;
+pub(crate) mod mail;
 pub(crate) mod send;
 
 pub fn router(st: State) -> Router {
@@ -30,6 +30,14 @@ pub fn router(st: State) -> Router {
         .route("/account", get(account::account))
         .route("/account/prefs", axum::routing::put(account::set_prefs))
         .route("/account/usage", get(account::usage))
+        .route(
+            "/filters",
+            get(account::get_filters).put(account::set_filters),
+        )
+        .route(
+            "/account/client-rules",
+            get(account::get_client_rules).put(account::set_client_rules),
+        )
         .route(
             "/account/autoreply",
             get(account::get_autoreply).put(account::set_autoreply),

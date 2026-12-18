@@ -19,6 +19,7 @@ pub fn SettingsPage() -> impl IntoView {
             <PasswordCard />
             <TwoFactorCard />
             <VacationCard />
+            <crate::filters::FiltersCard />
             <AliasCard />
             <crate::masked::MaskedCard />
             <FolderCard />

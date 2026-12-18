@@ -225,6 +225,32 @@ pub async fn account(S(st): S<State>, a: AuthUser) -> Result<Json<Account>> {
     Ok(Json(account_of(&st, &a.user).await?))
 }
 
+pub async fn get_filters(S(st): S<State>, a: AuthUser) -> Result<Json<Vec<Rule>>> {
+    Ok(Json(crate::filters::server_rules(&st.db, a.user.id).await?))
+}
+
+pub async fn set_filters(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(rules): Json<Vec<Rule>>,
+) -> Result<Json<Vec<Rule>>> {
+    crate::filters::set_server_rules(&st.db, a.user.id, &rules).await?;
+    Ok(Json(crate::filters::server_rules(&st.db, a.user.id).await?))
+}
+
+pub async fn get_client_rules(S(st): S<State>, a: AuthUser) -> Result<Json<ClientRules>> {
+    Ok(Json(crate::filters::client_rules(&st.db, a.user.id).await?))
+}
+
+pub async fn set_client_rules(
+    S(st): S<State>,
+    a: AuthUser,
+    Json(r): Json<ClientRules>,
+) -> Result<Json<serde_json::Value>> {
+    crate::filters::set_client_rules(&st.db, a.user.id, &r).await?;
+    Ok(Json(serde_json::json!({})))
+}
+
 pub async fn get_autoreply(S(st): S<State>, a: AuthUser) -> Result<Json<AutoReply>> {
     Ok(Json(crate::autoreply::get(&st.db, a.user.id).await?))
 }

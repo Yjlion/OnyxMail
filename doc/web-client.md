@@ -71,6 +71,17 @@ Attachments, Cc/Bcc and drafts are supported. Drafts and your Sent copies are st
 
 The composer window can be **resized** from its top corner handle (double-click the handle to go back to the default size; the size is remembered on this device), **maximized** to fill the window (or double-click its title bar), or **minimized** to its title bar so you can read other mail while writing. Click the minimized title to bring it back.
 
+## Filters and rules
+
+*Settings → Filters and rules* sorts new mail as it lands in the Inbox. Each rule has conditions (all or any of them must match) and actions: move to a folder, mark as read, star, add a label, or move to Trash. A rule can also stop later rules from running on the messages it matched. Rules run in the order shown, and the arrows change it.
+
+The server cannot read your mail, so where a rule runs depends on what it looks at. The editor shows a badge for each rule:
+
+- **On the server**: rules that only look at the envelope, meaning the sender's address, the address the mail was sent to, and its `+tag` (`you+receipts@...`, see [sub-addresses](configuration.md#addressing-sub-addresses)). They run as mail arrives, even when no app is open, and also apply to mail from other users of the server. These rules are stored on the server in plaintext.
+- **In your browser**: rules on the From header, the subject, To/Cc, the mailing list (`List-Id`) or attachments. They need the decrypted message, so the web client applies them to new Inbox mail whenever it is open, and [onyx-bridge](bridge.md) does the same in the background. Mail that arrives while neither is running is sorted the next time one is. These rules are stored encrypted to your key, so the server cannot see what you filter on.
+
+New rules act on mail that arrives after you save them. **Apply to the Inbox now** runs the browser rules over everything already in the Inbox. A message a rule has handled is marked so it is not handled again, so if you move it back by hand it stays put. Labels are shown as small tags before the subject. A rule that moves mail to a folder you later renamed or deleted leaves the mail in the Inbox: edit the rule.
+
 ## Undo send and sending later
 
 After you press **Send**, the message is held for 10 seconds and a **Sending… Undo** bar appears. **Undo** takes the message back and opens it again, unchanged, so you can fix it. *Settings → Appearance → Undo send* sets the delay (5, 10, 20 or 30 seconds) or turns it off.

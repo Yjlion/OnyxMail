@@ -505,7 +505,8 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
     sqlx::query(
         "UPDATE users SET username = ?, display_name = ?, salt = ?, kdf_m = ?, kdf_t = ?, kdf_p = ?, auth_hash = ?,
             public_key = ?, fingerprint = ?, locked_key = ?, is_admin = ?, disabled = ?, prefs = ?, totp_secret = ?,
-            totp_pending = ?, totp_last_step = MAX(totp_last_step, ?), quota_bytes = ?, state_hlc = ? WHERE id = ?",
+            totp_pending = ?, totp_last_step = MAX(totp_last_step, ?), quota_bytes = ?, filter_rules = ?,
+            client_rules = ?, state_hlc = ? WHERE id = ?",
     )
     .bind(&u.username)
     .bind(&u.display_name)
@@ -524,6 +525,8 @@ async fn user_state(conn: &mut SqliteConnection, u: &UserState) -> Result<()> {
     .bind(u.totp_pending.as_ref().map(|b| &b.0))
     .bind(u.totp_last_step)
     .bind(u.quota_bytes)
+    .bind(&u.filter_rules)
+    .bind(u.client_rules.as_ref().map(|b| &b.0))
     .bind(u.hlc)
     .bind(id)
     .execute(&mut *conn)

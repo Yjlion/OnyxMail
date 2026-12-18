@@ -121,12 +121,20 @@ pub async fn dispatch(
             Some(masked_state::DISABLED) => role::TRASH,
             _ => role::INBOX,
         };
-        let inbox = store::mailbox_by_role(&st.db, rcpt.user.id, folder).await?;
+        let (place, folder, flags) = if folder == role::INBOX {
+            crate::filters::place(&st.db, Some(&from), &rcpt).await?
+        } else {
+            (None, folder, Vec::new())
+        };
+        let inbox = match place {
+            Some(id) => id,
+            None => store::mailbox_by_role(&st.db, rcpt.user.id, folder).await?,
+        };
         store::insert_message(
             st,
             rcpt.user.id,
             inbox,
-            &[],
+            &flags,
             now(),
             &d.copy.body.0,
             &d.copy.summary.0,
@@ -139,7 +147,7 @@ pub async fn dispatch(
                 mail_from: Some(&from),
                 raw: None,
                 verdict: None,
-                junk: folder != role::INBOX,
+                junk: folder == role::TRASH,
                 rcpt: &rcpt,
             },
         )

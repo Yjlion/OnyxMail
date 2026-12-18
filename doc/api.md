@@ -20,6 +20,8 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | POST | `/auth/logout` | Revoke the current session. |
 | POST | `/auth/password` | Current auth key, new salt/auth key/sealed key. Revokes other sessions. |
 | GET | `/account` | The signed-in account (addresses, fingerprint, admin flag, preferences, 2FA state). |
+| GET/PUT | `/filters` | Server filter rules: a list of `{id, name, enabled, match_all, conditions: [{field, op, value}], actions: [{type, ...}], stop}`. Only envelope fields (`sender`, `recipient`, `tag`) are accepted here; ops are `contains`, `not_contains`, `is`, `starts_with`, `ends_with`; actions are `move {folder}`, `mark_read`, `flag`, `label {label}`, `trash`. Applied to Inbox mail on delivery. |
+| GET/PUT | `/account/client-rules` | `{data}`: the header rules, as one OpenPGP message encrypted to the user (`onyx_proto::ClientRuleSet` as JSON). Clients apply them; see `onyx_client::rules`. |
 | GET/PUT | `/account/autoreply` | Vacation reply: `{enabled, start_at, end_at, subject, body, interval_days}` (times in unix seconds or null; interval 1-30 days; the text is stored in plaintext). |
 | GET | `/account/usage` | `{used, quota}`: bytes of encrypted mail stored, and the quota (`null` when unlimited). |
 | PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`, `undo_send` (seconds: 0, 5, 10, 20 or 30). |

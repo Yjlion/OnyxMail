@@ -97,6 +97,9 @@ pub struct Summary {
     /// Set by the server for inbound mail: e.g. "pass", "fail".
     #[serde(default)]
     pub auth_results: Option<String>,
+    /// The `List-Id` header (without angle brackets), for filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_id: Option<String>,
 }
 
 impl Summary {

@@ -73,11 +73,20 @@ pub async fn deliver_for_address(
         _ if spam => role::SPAM,
         _ => role::INBOX,
     };
+    // Server filter rules decide where Inbox mail goes.
+    let (folder, role, flags) = if role == role::INBOX {
+        crate::filters::place(&st.db, mail_from, rcpt).await?
+    } else {
+        (None, role, Vec::new())
+    };
     let verdict = auth_results.clone();
     let enc = encrypt_for(user, raw.clone(), auth_results).await?;
-    let mailbox = store::mailbox_by_role(&st.db, user.id, role).await?;
+    let mailbox = match folder {
+        Some(id) => id,
+        None => store::mailbox_by_role(&st.db, user.id, role).await?,
+    };
     let m =
-        store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await?;
+        store::insert_message(st, user.id, mailbox, &flags, now(), &enc.body, &enc.summary).await?;
     if role == role::SPAM {
         crate::metrics::IN_SPAM.inc();
     } else {
@@ -89,7 +98,7 @@ pub async fn deliver_for_address(
             mail_from,
             raw: Some(&raw),
             verdict: verdict.as_deref(),
-            junk: role != role::INBOX,
+            junk: role == role::SPAM || role == role::TRASH,
             rcpt,
         },
     )

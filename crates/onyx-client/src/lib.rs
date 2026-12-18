@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod html;
 pub mod pgpmime;
+pub mod rules;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

@@ -236,6 +236,7 @@ impl Ctx {
         crate::contacts::reload(*self);
         crate::masked::reload(*self);
         crate::search::start(*self);
+        crate::filters::run_soon(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -356,6 +357,7 @@ impl Ctx {
             }
             ctx.reload_mailboxes();
             crate::search::sync_soon(ctx);
+            crate::filters::run_soon(ctx);
             if matches!(ctx.route.get_untracked(), Route::Contacts) {
                 crate::contacts::reload(ctx);
             } else if let Some(mb) = ctx.mailbox_id_untracked() {

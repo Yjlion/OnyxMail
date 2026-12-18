@@ -286,7 +286,7 @@ pub struct KeyLookupResponse {
 
 // ---------- mailboxes ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Mailbox {
     pub id: i64,
     pub name: String,
@@ -702,6 +702,283 @@ pub fn parse_size(s: &str) -> Option<u64> {
     }
     let f: f64 = num.parse().ok()?;
     (f.is_finite() && f >= 0.0).then_some((f * mult as f64) as u64)
+}
+
+// ---------- filters ----------
+
+/// A filter rule. Rules whose conditions only look at the envelope run on
+/// the server as mail arrives; the others need the decrypted headers and
+/// run in the user's client (web client or bridge).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    /// Random identifier, kept across edits.
+    pub id: String,
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// All conditions must match (true) or any one (false).
+    #[serde(default = "yes")]
+    pub match_all: bool,
+    pub conditions: Vec<Condition>,
+    pub actions: Vec<Action>,
+    /// Do not run later rules on a message this rule matched.
+    #[serde(default)]
+    pub stop: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Condition {
+    /// One of [`filter::FIELDS`].
+    pub field: String,
+    /// One of [`filter::OPS`].
+    pub op: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    /// File in the folder with this name.
+    Move {
+        folder: String,
+    },
+    MarkRead,
+    /// Star it.
+    Flag,
+    /// Add a label (an IMAP keyword).
+    Label {
+        label: String,
+    },
+    /// Move to Trash.
+    Trash,
+}
+
+/// `GET/PUT /account/client-rules`: the rules that run in the client,
+/// encrypted to the user's key (the server cannot read them).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientRules {
+    pub data: Option<B64>,
+}
+
+/// What the client stores (encrypted) in [`ClientRules`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientRuleSet {
+    pub rules: Vec<Rule>,
+    /// Rules run on Inbox messages received from this time on.
+    pub since: i64,
+}
+
+pub mod filter {
+    use super::{Action, Condition, Rule};
+
+    /// The envelope sender (`MAIL FROM`; for mail between users, the
+    /// sender's address). Known to the server.
+    pub const SENDER: &str = "sender";
+    /// The address the message was delivered to, as written.
+    pub const RECIPIENT: &str = "recipient";
+    /// The `+tag` of that address.
+    pub const TAG: &str = "tag";
+    /// Header fields: only the client can read them.
+    pub const FROM: &str = "from";
+    pub const TO_CC: &str = "to_cc";
+    pub const SUBJECT: &str = "subject";
+    pub const LIST_ID: &str = "list_id";
+    /// "yes" or "no".
+    pub const HAS_ATTACHMENT: &str = "has_attachment";
+    pub const FIELDS: [&str; 8] = [
+        SENDER,
+        RECIPIENT,
+        TAG,
+        FROM,
+        TO_CC,
+        SUBJECT,
+        LIST_ID,
+        HAS_ATTACHMENT,
+    ];
+    pub const SERVER_FIELDS: [&str; 3] = [SENDER, RECIPIENT, TAG];
+
+    pub const OPS: [&str; 5] = ["contains", "not_contains", "is", "starts_with", "ends_with"];
+
+    /// Keyword set on a message that a rule with "stop" already handled,
+    /// and on messages the client rules have acted on.
+    pub const FILTERED: &str = "$Filtered";
+
+    pub const MAX_RULES: usize = 200;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RunsOn {
+        Server,
+        Client,
+    }
+
+    /// What a rule can look at. `None`: not known where the rule runs.
+    #[derive(Debug, Clone, Default)]
+    pub struct Facts<'a> {
+        pub sender: Option<&'a str>,
+        pub recipient: Option<&'a str>,
+        pub tag: Option<&'a str>,
+        pub from: Option<&'a str>,
+        pub to_cc: Option<Vec<&'a str>>,
+        pub subject: Option<&'a str>,
+        pub list_id: Option<&'a str>,
+        pub has_attachment: Option<bool>,
+    }
+
+    /// What matching rules want done to a message.
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub struct Outcome {
+        pub folder: Option<String>,
+        pub trash: bool,
+        pub add_flags: Vec<String>,
+        /// A matching rule had "stop".
+        pub stopped: bool,
+        pub matched: bool,
+    }
+
+    fn test(op: &str, have: &str, want: &str) -> bool {
+        let have = have.to_lowercase();
+        let want = want.trim().to_lowercase();
+        match op {
+            "is" => have.trim() == want,
+            "starts_with" => have.trim_start().starts_with(&want),
+            "ends_with" => have.trim_end().ends_with(&want),
+            "not_contains" => !have.contains(&want),
+            _ => have.contains(&want),
+        }
+    }
+
+    impl Condition {
+        pub fn matches(&self, f: &Facts) -> bool {
+            let one = |v: Option<&str>| v.is_some_and(|v| test(&self.op, v, &self.value));
+            match self.field.as_str() {
+                SENDER => one(f.sender),
+                RECIPIENT => one(f.recipient),
+                // No tag is the empty tag.
+                TAG => f.recipient.is_some() && test(&self.op, f.tag.unwrap_or(""), &self.value),
+                FROM => one(f.from),
+                SUBJECT => one(f.subject),
+                LIST_ID => one(f.list_id),
+                TO_CC => match &f.to_cc {
+                    // "not_contains" means: none of them contains it.
+                    Some(l) if self.op == "not_contains" => {
+                        l.iter().all(|v| test(&self.op, v, &self.value))
+                    }
+                    Some(l) => l.iter().any(|v| test(&self.op, v, &self.value)),
+                    None => false,
+                },
+                HAS_ATTACHMENT => f.has_attachment.is_some_and(|h| {
+                    let want = matches!(self.value.trim(), "yes" | "true" | "1");
+                    h == want
+                }),
+                _ => false,
+            }
+        }
+    }
+
+    impl Rule {
+        pub fn runs_on(&self) -> RunsOn {
+            if !self.conditions.is_empty()
+                && self
+                    .conditions
+                    .iter()
+                    .all(|c| SERVER_FIELDS.contains(&c.field.as_str()))
+            {
+                RunsOn::Server
+            } else {
+                RunsOn::Client
+            }
+        }
+
+        pub fn matches(&self, f: &Facts) -> bool {
+            if !self.enabled || self.conditions.is_empty() {
+                return false;
+            }
+            if self.match_all {
+                self.conditions.iter().all(|c| c.matches(f))
+            } else {
+                self.conditions.iter().any(|c| c.matches(f))
+            }
+        }
+
+        pub fn validate(&self) -> Result<(), String> {
+            if self.name.chars().count() > 100 {
+                return Err("rule name too long".into());
+            }
+            if self.conditions.is_empty() || self.conditions.len() > 20 {
+                return Err(format!("{:?}: 1 to 20 conditions", self.name));
+            }
+            if self.actions.is_empty() || self.actions.len() > 10 {
+                return Err(format!("{:?}: 1 to 10 actions", self.name));
+            }
+            for c in &self.conditions {
+                if !FIELDS.contains(&c.field.as_str()) {
+                    return Err(format!("unknown field {:?}", c.field));
+                }
+                if !OPS.contains(&c.op.as_str()) {
+                    return Err(format!("unknown comparison {:?}", c.op));
+                }
+                if c.value.len() > 500 {
+                    return Err("condition value too long".into());
+                }
+                if c.value.trim().is_empty() && c.field != TAG {
+                    return Err(format!("{:?}: a condition has no value", self.name));
+                }
+            }
+            for a in &self.actions {
+                match a {
+                    Action::Move { folder } if folder.trim().is_empty() || folder.len() > 200 => {
+                        return Err("choose a folder".into());
+                    }
+                    Action::Label { label } if !valid_label(label) => {
+                        return Err(format!("invalid label {label:?}"));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Labels are IMAP keywords: printable ASCII without spaces or
+    /// special characters, not starting with `\` or `$`.
+    pub fn valid_label(l: &str) -> bool {
+        !l.is_empty()
+            && l.len() <= 64
+            && !l.starts_with('$')
+            && l.bytes()
+                .all(|b| b.is_ascii_graphic() && !b"(){%*\"\\]".contains(&b))
+    }
+
+    /// Apply `rules` in order to a message described by `f`.
+    pub fn evaluate<'r>(rules: impl IntoIterator<Item = &'r Rule>, f: &Facts) -> Outcome {
+        let mut out = Outcome::default();
+        for r in rules {
+            if !r.matches(f) {
+                continue;
+            }
+            out.matched = true;
+            for a in &r.actions {
+                match a {
+                    Action::Move { folder } => out.folder = Some(folder.clone()),
+                    Action::Trash => out.trash = true,
+                    Action::MarkRead => out.add_flags.push(super::flag::SEEN.into()),
+                    Action::Flag => out.add_flags.push(super::flag::FLAGGED.into()),
+                    Action::Label { label } => out.add_flags.push(label.clone()),
+                }
+            }
+            if r.stop {
+                out.stopped = true;
+                break;
+            }
+        }
+        out.add_flags.sort();
+        out.add_flags.dedup();
+        out
+    }
 }
 
 /// Vacation auto-reply (`GET/PUT /account/autoreply`). Stored on the
