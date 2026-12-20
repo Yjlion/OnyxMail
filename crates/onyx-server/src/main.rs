@@ -45,6 +45,9 @@ enum Cmd {
     /// Manage users.
     #[command(subcommand)]
     User(UserCmd),
+    /// Catch-all addresses: mail for unknown addresses on a domain.
+    #[command(subcommand)]
+    Catchall(CatchallCmd),
     /// Inspect the outbound queue.
     #[command(subcommand)]
     Queue(QueueCmd),
@@ -103,12 +106,25 @@ enum UserCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Set a user's storage quota: a size such as 5G, "default" (the
+    /// server's [limits] default_quota) or "unlimited".
+    Quota { address: String, size: String },
     /// Permanently delete a user and all their mail.
     Delete {
         address: String,
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum CatchallCmd {
+    /// List catch-all addresses.
+    List,
+    /// Deliver mail for unknown addresses on DOMAIN to USER.
+    Set { domain: String, user: String },
+    /// Stop catching mail for unknown addresses on DOMAIN.
+    Clear { domain: String },
 }
 
 #[derive(Subcommand)]
@@ -152,6 +168,7 @@ async fn main() -> anyhow::Result<()> {
             print_dns(&cfg)
         }
         Cmd::User(c) => user_cmd(&checked_config(&cli.config)?, c).await,
+        Cmd::Catchall(c) => catchall_cmd(&checked_config(&cli.config)?, c).await,
         Cmd::Queue(c) => queue_cmd(&checked_config(&cli.config)?, c).await,
         Cmd::Replication(c) => {
             checked_config(&cli.config)?;
@@ -241,6 +258,50 @@ fn print_invite(inv: &onyx_proto::InviteResponse) {
     );
 }
 
+async fn catchall_cmd(cfg: &Config, c: CatchallCmd) -> anyhow::Result<()> {
+    if let Some(r) = &cfg.replication {
+        onyx_server::replication::set_node(&r.node_id);
+    }
+    let pool = db::open(&cfg.db_path()).await?;
+    match c {
+        CatchallCmd::List => {
+            for c in admin::list_catchall(&pool).await? {
+                println!("*@{:<38} -> {}", c.domain, c.user);
+            }
+        }
+        CatchallCmd::Set { domain, user } => {
+            let c = admin::set_catchall(&pool, cfg, &domain, &user).await?;
+            println!(
+                "mail for unknown addresses on {} now goes to {}",
+                c.domain, c.user
+            );
+        }
+        CatchallCmd::Clear { domain } => {
+            if !admin::clear_catchall(&pool, &domain).await? {
+                bail!("{domain} has no catch-all");
+            }
+            println!("removed the catch-all of {domain}");
+        }
+    }
+    Ok(())
+}
+
+/// A size for people: 1.5 GiB, 200 MiB, 12 KiB.
+fn size(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = n as f64;
+    let mut u = 0;
+    while v >= 1024.0 && u < UNITS.len() - 1 {
+        v /= 1024.0;
+        u += 1;
+    }
+    if u == 0 || v >= 100.0 || v.fract() < 0.05 {
+        format!("{v:.0} {}", UNITS[u])
+    } else {
+        format!("{v:.1} {}", UNITS[u])
+    }
+}
+
 async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {
     if let Some(r) = &cfg.replication {
         onyx_server::replication::set_node(&r.node_id);
@@ -253,13 +314,18 @@ async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {
             days,
         } => print_invite(&admin::add_user(&pool, cfg, &address, is_admin, days).await?),
         UserCmd::List => {
-            println!("{:<40} {:<10} {:>8}", "ADDRESS", "STATE", "MESSAGES");
-            for u in admin::list_users(&pool).await? {
+            println!(
+                "{:<40} {:<10} {:>8} {:>21}",
+                "ADDRESS", "STATE", "MESSAGES", "STORAGE / QUOTA"
+            );
+            for u in admin::list_users(&pool, cfg).await? {
+                let quota = u.quota.map_or("unlimited".into(), size);
                 println!(
-                    "{:<40} {:<10} {:>8}{}{}",
+                    "{:<40} {:<10} {:>8} {:>21}{}{}",
                     u.address,
                     u.state,
                     u.messages,
+                    format!("{} / {quota}", size(u.storage_bytes.max(0) as u64)),
                     if u.is_admin { "  (admin)" } else { "" },
                     if u.totp { "  (2fa)" } else { "" }
                 );
@@ -274,6 +340,24 @@ async fn user_cmd(cfg: &Config, c: UserCmd) -> anyhow::Result<()> {
             let u = admin::find_user(&pool, &address).await?;
             admin::set_disabled(&pool, u.id, false).await?;
             println!("enabled {}", u.username);
+        }
+        UserCmd::Quota { address, size: s } => {
+            let quota = match s.to_ascii_lowercase().as_str() {
+                "default" => None,
+                "unlimited" | "none" | "0" => Some(0),
+                other => Some(onyx_server::config::parse_size(other).with_context(|| {
+                    format!("invalid size {other:?} (try 5G, default or unlimited)")
+                })?),
+            };
+            let u = admin::find_user(&pool, &address).await?;
+            admin::set_quota(&pool, u.id, quota).await?;
+            let shown = match quota {
+                None if cfg.limits.default_quota == 0 => "the server default (unlimited)".into(),
+                None => format!("the server default ({})", size(cfg.limits.default_quota)),
+                Some(0) => "unlimited".into(),
+                Some(q) => size(q),
+            };
+            println!("quota of {} is now {shown}", u.username);
         }
         UserCmd::Reset2fa { address } => {
             let u = admin::find_user(&pool, &address).await?;

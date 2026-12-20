@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod html;
 pub mod pgpmime;
+pub mod rules;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -178,6 +179,11 @@ impl Client {
         self.get("/info").await
     }
 
+    /// A password-protected message, for the recipient's page (no sign-in).
+    pub async fn secure_open(&self, token: &str) -> Result<ExternalOpen> {
+        self.get(&format!("/secure/{token}")).await
+    }
+
     pub async fn invite_info(&self, token: &str) -> Result<InviteInfo> {
         self.get(&format!("/auth/invite/{token}")).await
     }
@@ -268,6 +274,8 @@ impl Client {
 pub enum SecondFactor<'a> {
     Totp(&'a str),
     RecoveryCode(&'a str),
+    /// An answer to the challenge from [`PendingLogin::second_factor_options`].
+    Passkey(&'a PasskeyAssertion),
 }
 
 /// Keys derived from the password, waiting for the server to accept them
@@ -285,29 +293,39 @@ impl PendingLogin {
         &self.username
     }
 
+    fn request(&self, client_name: &str) -> LoginRequest {
+        LoginRequest {
+            username: self.username.clone(),
+            auth_key: B64(self.auth_key.clone()),
+            client: Some(client_name.to_string()),
+            totp: None,
+            recovery_code: None,
+            passkey: None,
+        }
+    }
+
+    /// The second factors the account accepts (after [`Error::needs_totp`]),
+    /// with a fresh passkey challenge if it has passkeys.
+    pub async fn second_factor_options(&self) -> Result<SecondFactorOptions> {
+        self.client
+            .post("/auth/second-factor", &self.request("second-factor"))
+            .await
+    }
+
     pub async fn finish(
         &self,
         client_name: &str,
         second: Option<SecondFactor<'_>>,
     ) -> Result<Session> {
         let mut client = self.client.clone();
-        let (totp, recovery_code) = match second {
-            Some(SecondFactor::Totp(c)) => (Some(c.trim().to_string()), None),
-            Some(SecondFactor::RecoveryCode(c)) => (None, Some(c.trim().to_string())),
-            None => (None, None),
-        };
-        let resp: LoginResponse = client
-            .post(
-                "/auth/login",
-                &LoginRequest {
-                    username: self.username.clone(),
-                    auth_key: B64(self.auth_key.clone()),
-                    client: Some(client_name.to_string()),
-                    totp,
-                    recovery_code,
-                },
-            )
-            .await?;
+        let mut req = self.request(client_name);
+        match second {
+            Some(SecondFactor::Totp(c)) => req.totp = Some(c.trim().to_string()),
+            Some(SecondFactor::RecoveryCode(c)) => req.recovery_code = Some(c.trim().to_string()),
+            Some(SecondFactor::Passkey(a)) => req.passkey = Some(a.clone()),
+            None => {}
+        }
+        let resp: LoginResponse = client.post("/auth/login", &req).await?;
         let key = PrivateKey::unlock(&resp.locked_private_key.0, &self.kek, &self.username)?;
         // Make sure the server handed us the key that matches our account.
         if key.fingerprint() != resp.account.fingerprint {
@@ -453,6 +471,21 @@ impl Session {
     // ----- two-factor authentication -----
 
     /// Start enrolment: returns the secret to show as a QR code.
+    pub async fn autoreply(&self) -> Result<AutoReply> {
+        self.client.get("/account/autoreply").await
+    }
+
+    pub async fn set_autoreply(&self, a: &AutoReply) -> Result<AutoReply> {
+        self.client
+            .send_json(reqwest::Method::PUT, "/account/autoreply", a)
+            .await
+    }
+
+    /// Storage used and the quota.
+    pub async fn usage(&self) -> Result<Usage> {
+        self.client.get("/account/usage").await
+    }
+
     pub async fn totp_setup(&self) -> Result<TotpSetupResponse> {
         self.client.post("/auth/totp/setup", &()).await
     }
@@ -461,30 +494,89 @@ impl Session {
     pub async fn totp_enable(&mut self, code: &str) -> Result<Vec<String>> {
         let r: RecoveryCodes = self
             .client
-            .post("/auth/totp/enable", &TotpCodeRequest { code: code.into() })
+            .post("/auth/totp/enable", &TotpCodeRequest::from(code))
             .await?;
         self.refresh_account().await?;
         Ok(r.codes)
     }
 
-    /// Turn 2FA off with a current code or a recovery code.
-    pub async fn totp_disable(&mut self, code: &str) -> Result<()> {
+    /// Turn TOTP off with a current code, a recovery code or a passkey.
+    pub async fn totp_disable(&mut self, confirm: impl Into<TotpCodeRequest>) -> Result<()> {
         self.account = self
             .client
-            .post("/auth/totp/disable", &TotpCodeRequest { code: code.into() })
+            .post("/auth/totp/disable", &confirm.into())
             .await?;
         Ok(())
     }
 
-    pub async fn regenerate_recovery_codes(&self, code: &str) -> Result<Vec<String>> {
+    /// New recovery codes; confirm with a TOTP code or a passkey.
+    pub async fn regenerate_recovery_codes(
+        &self,
+        confirm: impl Into<TotpCodeRequest>,
+    ) -> Result<Vec<String>> {
         let r: RecoveryCodes = self
             .client
-            .post(
-                "/auth/recovery-codes",
-                &TotpCodeRequest { code: code.into() },
-            )
+            .post("/auth/recovery-codes", &confirm.into())
             .await?;
         Ok(r.codes)
+    }
+
+    // ----- passkeys -----
+
+    pub async fn passkeys(&self) -> Result<Vec<Passkey>> {
+        self.client.get("/auth/webauthn").await
+    }
+
+    /// Options for `navigator.credentials.create`.
+    pub async fn passkey_register_start(&self) -> Result<PasskeyCreation> {
+        self.client.post("/auth/webauthn/register/start", &()).await
+    }
+
+    /// Store the authenticator's answer. Returns recovery codes when this is
+    /// the account's first second factor.
+    pub async fn passkey_register_finish(
+        &mut self,
+        req: &PasskeyRegistration,
+    ) -> Result<PasskeyRegistered> {
+        let r = self
+            .client
+            .post("/auth/webauthn/register/finish", req)
+            .await?;
+        self.refresh_account().await?;
+        Ok(r)
+    }
+
+    pub async fn rename_passkey(&self, id: i64, name: &str) -> Result<Vec<Passkey>> {
+        self.client
+            .send_json(
+                reqwest::Method::PATCH,
+                &format!("/auth/webauthn/{id}"),
+                &RenamePasskey { name: name.into() },
+            )
+            .await
+    }
+
+    /// Remove a passkey; confirm with a code or a passkey.
+    pub async fn remove_passkey(
+        &mut self,
+        id: i64,
+        confirm: impl Into<TotpCodeRequest>,
+    ) -> Result<Vec<Passkey>> {
+        let r = self
+            .client
+            .send_json(
+                reqwest::Method::DELETE,
+                &format!("/auth/webauthn/{id}"),
+                &confirm.into(),
+            )
+            .await?;
+        self.refresh_account().await?;
+        Ok(r)
+    }
+
+    /// A challenge for confirming a change with a passkey.
+    pub async fn passkey_challenge(&self) -> Result<PasskeyRequest> {
+        self.client.post("/auth/webauthn/challenge", &()).await
     }
 
     // ----- mailboxes -----
@@ -865,6 +957,38 @@ impl Session {
         self.delete_path(&format!("/admin/users/{id}")).await
     }
 
+    /// Set a user's quota: bytes, 0 for unlimited, None for the default.
+    pub async fn admin_set_quota(&self, id: i64, quota: Option<u64>) -> Result<Vec<AdminUser>> {
+        self.client
+            .send_json(
+                reqwest::Method::PUT,
+                &format!("/admin/users/{id}/quota"),
+                &QuotaRequest { quota },
+            )
+            .await
+    }
+
+    pub async fn admin_catchall(&self) -> Result<Vec<CatchAll>> {
+        self.client.get("/admin/catchall").await
+    }
+
+    pub async fn admin_set_catchall(&self, domain: &str, user: &str) -> Result<CatchAll> {
+        self.client
+            .send_json(
+                reqwest::Method::PUT,
+                "/admin/catchall",
+                &CatchAll {
+                    domain: domain.into(),
+                    user: user.into(),
+                },
+            )
+            .await
+    }
+
+    pub async fn admin_clear_catchall(&self, domain: &str) -> Result<()> {
+        self.delete_path(&format!("/admin/catchall/{domain}")).await
+    }
+
     pub async fn admin_queue(&self) -> Result<Vec<QueueItem>> {
         self.client.get("/admin/queue").await
     }
@@ -998,10 +1122,42 @@ impl Session {
         envelope_rcpts: &[String],
         raw: &[u8],
     ) -> Result<SendResponse> {
-        let raw = mime::to_crlf(raw);
+        self.send_raw_at(from, envelope_rcpts, raw, None).await
+    }
+
+    /// [`Self::send_raw`], held by the server until `send_at` (scheduled
+    /// sending, or the undo delay). The message's `Date:` becomes that
+    /// time.
+    pub async fn send_raw_at(
+        &self,
+        from: &str,
+        envelope_rcpts: &[String],
+        raw: &[u8],
+        send_at: Option<i64>,
+    ) -> Result<SendResponse> {
+        self.send_raw_with(from, envelope_rcpts, raw, send_at, None)
+            .await
+    }
+
+    /// [`Self::send_raw_at`], optionally with password protection for the
+    /// recipients outside OnyxMail: they get `protect.notice` with a link
+    /// instead of the message, which is uploaded encrypted with the
+    /// password. Recipients on this server are not affected.
+    pub async fn send_raw_with(
+        &self,
+        from: &str,
+        envelope_rcpts: &[String],
+        raw: &[u8],
+        send_at: Option<i64>,
+        protect: Option<&Protection<'_>>,
+    ) -> Result<SendResponse> {
+        let mut raw = mime::to_crlf(raw);
+        if let Some(t) = send_at {
+            raw = mime::set_date(&raw, t);
+        }
         let plan = self.plan_recipients(envelope_rcpts).await?;
         let public_raw = mime::strip_bcc(&raw);
-        let now = now_secs();
+        let now = send_at.unwrap_or_else(now_secs);
 
         let mut internal = Vec::new();
         for (rcpt, key) in &plan.internal {
@@ -1016,7 +1172,23 @@ impl Session {
         let mut external = None;
         let mut ext_rcpts: Vec<String> = plan.external_plain.clone();
         ext_rcpts.extend(plan.external_encrypted.iter().map(|(r, _)| r.clone()));
-        if !ext_rcpts.is_empty() {
+        let mut uploaded: Option<i64> = None;
+        if !ext_rcpts.is_empty()
+            && let Some(p) = protect
+        {
+            let created = self.upload_external(from, &public_raw, p, now).await?;
+            let link = format!("{}/#/secure/{}", self.client.base(), created.token);
+            uploaded = Some(created.id);
+            // Our copy remembers the link, so it can be revoked from Sent.
+            raw = mime::add_header(&raw, EXTERNAL_HEADER, &created.id.to_string());
+            external = Some(ExternalDelivery {
+                rcpts: ext_rcpts.clone(),
+                raw: B64(protected_notice(
+                    &public_raw,
+                    &p.notice.replace("{link}", &link),
+                )),
+            });
+        } else if !ext_rcpts.is_empty() {
             let body = if plan.external_plain.is_empty() {
                 let mut keys: Vec<&PublicKey> =
                     plan.external_encrypted.iter().map(|(_, k)| k).collect();
@@ -1034,7 +1206,8 @@ impl Session {
 
         // Our Sent copy keeps the Bcc header so we remember who got it.
         let sent_copy = Some(self.encrypt_copy(&raw, &[&self.public_key()], now)?);
-        self.client
+        let r = self
+            .client
             .post(
                 "/send",
                 &SendRequest {
@@ -1042,9 +1215,89 @@ impl Session {
                     internal,
                     external,
                     sent_copy,
+                    send_at,
+                },
+            )
+            .await;
+        if r.is_err()
+            && let Some(id) = uploaded
+        {
+            let _ = self.revoke_external(id).await;
+        }
+        r
+    }
+
+    /// Encrypt `raw` with the password and store it for the link.
+    async fn upload_external(
+        &self,
+        from: &str,
+        raw: &[u8],
+        p: &Protection<'_>,
+        sent_at: i64,
+    ) -> Result<ExternalCreated> {
+        let days = p.days.clamp(1, EXTERNAL_MAX_DAYS);
+        let ciphertext = message::encrypt_with_password(p.password, raw)?;
+        self.client
+            .post(
+                "/external",
+                &ExternalUpload {
+                    from: from.to_string(),
+                    ciphertext: B64(ciphertext),
+                    hint: p.hint.map(str::to_string).filter(|h| !h.trim().is_empty()),
+                    expires_at: sent_at + days * 86400,
                 },
             )
             .await
+    }
+
+    /// The account's live password-protected messages.
+    pub async fn external_messages(&self) -> Result<Vec<ExternalInfo>> {
+        self.client.get("/external").await
+    }
+
+    /// Make a password-protected link stop working.
+    pub async fn revoke_external(&self, id: i64) -> Result<()> {
+        self.delete_path(&format!("/external/{id}")).await
+    }
+
+    /// Messages waiting to be sent.
+    pub async fn scheduled(&self) -> Result<Vec<ScheduledItem>> {
+        self.client.get("/scheduled").await
+    }
+
+    /// Take a scheduled message back; returns the decrypted message as it
+    /// was written (with its Bcc header), to open it for editing again.
+    pub async fn cancel_scheduled(&self, id: i64) -> Result<Vec<u8>> {
+        let copy: EncryptedCopy = Client::check(
+            self.client
+                .req(reqwest::Method::DELETE, &format!("/scheduled/{id}"))
+                .send()
+                .await?,
+        )
+        .await?
+        .json()
+        .await?;
+        let raw = message::decrypt(&self.key, &copy.body.0)?;
+        // The link of a cancelled message is not needed any more.
+        if let Some(id) = external_id(&raw) {
+            let _ = self.revoke_external(id).await;
+        }
+        Ok(raw)
+    }
+
+    pub async fn reschedule(&self, id: i64, send_at: i64) -> Result<ScheduledItem> {
+        self.client
+            .send_json(
+                reqwest::Method::PATCH,
+                &format!("/scheduled/{id}"),
+                &RescheduleRequest { send_at },
+            )
+            .await
+    }
+
+    /// Decrypt the summary of a scheduled message.
+    pub fn scheduled_summary(&self, item: &ScheduledItem) -> Result<Summary> {
+        Ok(Summary::decrypt(&self.key, &item.summary.0)?)
     }
 
     /// Build and send a simple text message.
@@ -1201,6 +1454,40 @@ impl Session {
         }
         m.write_to_vec().unwrap_or_default()
     }
+}
+
+/// Header in the sender's copy naming the password-protected upload.
+pub const EXTERNAL_HEADER: &str = "X-Onyx-External";
+
+/// The password-protected upload a sent message refers to, if any.
+pub fn external_id(raw: &[u8]) -> Option<i64> {
+    mime::header(raw, EXTERNAL_HEADER)?.trim().parse().ok()
+}
+
+/// Password protection for outside recipients, for
+/// [`Session::send_raw_with`].
+#[derive(Debug, Clone, Copy)]
+pub struct Protection<'a> {
+    pub password: &'a str,
+    pub hint: Option<&'a str>,
+    /// How long the link works, 1 to [`EXTERNAL_MAX_DAYS`] days.
+    pub days: i64,
+    /// Plain text of the mail the recipients get; `{link}` becomes the link.
+    pub notice: &'a str,
+}
+
+/// The mail outside recipients get instead of a protected message: the same
+/// addressing and subject, and `text` as the body.
+fn protected_notice(public_raw: &[u8], text: &str) -> Vec<u8> {
+    let part = mail_builder::MessageBuilder::new()
+        .text_body(text.to_string())
+        .write_to_vec()
+        .unwrap_or_default();
+    let mut out = mime::envelope_headers(public_raw);
+    out.extend_from_slice(&mime::content_headers(&part));
+    out.extend_from_slice(b"\r\n");
+    out.extend_from_slice(&part[mime::find_header_end(&part)..]);
+    out
 }
 
 fn random_id() -> String {

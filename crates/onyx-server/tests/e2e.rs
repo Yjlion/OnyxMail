@@ -640,8 +640,14 @@ async fn two_factor_and_prefs() {
         theme: Some("dark".into()),
         accent: Some("teal".into()),
         compose_html: Some(false),
+        undo_send: Some(20),
     };
     s.set_prefs(&p).await.unwrap();
+    let bad = Prefs {
+        undo_send: Some(7),
+        ..Default::default()
+    };
+    assert!(s.set_prefs(&bad).await.is_err());
     let bad = Prefs {
         lang: Some("xx".into()),
         ..Default::default()

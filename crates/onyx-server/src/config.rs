@@ -42,6 +42,92 @@ pub struct Config {
     /// Receive DMARC aggregate (RUA) and failure (RUF) reports.
     #[serde(default)]
     pub dmarc_reports: DmarcReportsConfig,
+    /// Sub-addressing (`user+tag@`).
+    #[serde(default)]
+    pub addressing: AddressingConfig,
+    /// Prometheus metrics endpoint; off when absent.
+    #[serde(default)]
+    pub metrics: Option<MetricsConfig>,
+    /// Passkeys (WebAuthn).
+    #[serde(default)]
+    pub webauthn: WebauthnConfig,
+}
+
+/// Passkeys (see `crate::webauthn`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebauthnConfig {
+    /// Relying-party ID: the domain passkeys are bound to. Defaults to
+    /// `hostname`. Changing it later makes existing passkeys stop working.
+    #[serde(default)]
+    pub rp_id: Option<String>,
+    /// Origins the web client is served from. Defaults to
+    /// `https://<rp_id>`; with `rp_id = "localhost"`, any
+    /// `http://localhost:<port>` is accepted too (development).
+    #[serde(default)]
+    pub origins: Vec<String>,
+}
+
+impl Config {
+    pub fn rp_id(&self) -> &str {
+        self.webauthn.rp_id.as_deref().unwrap_or(&self.hostname)
+    }
+
+    /// Whether a browser origin may use passkeys for this server.
+    pub fn origin_allowed(&self, origin: &str) -> bool {
+        let rp = self.rp_id();
+        if self.webauthn.origins.is_empty() {
+            if origin == format!("https://{rp}") {
+                return true;
+            }
+        } else if self.webauthn.origins.iter().any(|o| o == origin) {
+            return true;
+        }
+        rp == "localhost"
+            && (origin == "http://localhost"
+                || origin
+                    .strip_prefix("http://localhost:")
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+    }
+}
+
+/// The Prometheus endpoint (see `crate::metrics`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsConfig {
+    /// Where `/metrics` is served (plain HTTP). Keep it on localhost or a
+    /// private network.
+    #[serde(default = "default_metrics_listen")]
+    pub listen: SocketAddr,
+    /// If set, scrapers must send `Authorization: Bearer <token>`.
+    #[serde(default)]
+    pub token: Option<String>,
+}
+
+fn default_metrics_listen() -> SocketAddr {
+    "127.0.0.1:9469".parse().unwrap()
+}
+
+/// How recipient addresses are matched (see `store::resolve`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddressingConfig {
+    /// Separator between an address and its tag: mail for `ann+news@x` goes
+    /// to `ann@x`. Empty turns sub-addressing off.
+    #[serde(default = "default_separator")]
+    pub separator: String,
+}
+
+impl Default for AddressingConfig {
+    fn default() -> Self {
+        Self {
+            separator: default_separator(),
+        }
+    }
+}
+
+fn default_separator() -> String {
+    "+".into()
 }
 
 /// DMARC reports about our own domains (see `crate::dmarc_reports`).
@@ -303,6 +389,40 @@ pub struct Limits {
     /// Masked addresses a user may create (deleted ones count too).
     #[serde(default = "default_masked")]
     pub max_masked: u32,
+    /// Storage per user (encrypted mail), for users without a quota of
+    /// their own. A number of bytes or a size such as "5G"; 0 is unlimited.
+    #[serde(default, deserialize_with = "de_size")]
+    pub default_quota: u64,
+    /// How far ahead a message can be scheduled, in days.
+    #[serde(default = "default_schedule_days")]
+    pub max_schedule_days: u32,
+    /// Messages a user may have waiting to be sent.
+    #[serde(default = "default_max_scheduled")]
+    pub max_scheduled: u32,
+}
+
+fn default_schedule_days() -> u32 {
+    365
+}
+fn default_max_scheduled() -> u32 {
+    100
+}
+
+pub use onyx_proto::parse_size;
+
+fn de_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Size {
+        N(u64),
+        S(String),
+    }
+    match Size::deserialize(d)? {
+        Size::N(n) => Ok(n),
+        Size::S(s) => {
+            parse_size(&s).ok_or_else(|| serde::de::Error::custom(format!("invalid size {s:?}")))
+        }
+    }
 }
 
 impl Default for Limits {
@@ -316,6 +436,9 @@ impl Default for Limits {
             max_contacts: default_contacts(),
             max_allowed_senders: default_allow(),
             max_masked: default_masked(),
+            default_quota: 0,
+            max_schedule_days: default_schedule_days(),
+            max_scheduled: default_max_scheduled(),
         }
     }
 }
@@ -408,6 +531,12 @@ impl Config {
             if !crate::util::domain_of(a).is_some_and(|d| self.is_local_domain(d)) {
                 bail!("dmarc_reports address {a} is not on one of the configured domains");
             }
+        }
+        if !matches!(
+            self.addressing.separator.as_str(),
+            "" | "+" | "-" | "_" | "."
+        ) {
+            bail!("addressing.separator must be one of \"+\", \"-\", \"_\", \".\" or \"\" (off)");
         }
         if self.tls.is_some() && self.acme.is_some() {
             bail!("use either [tls] (certificate files) or [acme] (automatic), not both");
@@ -586,10 +715,21 @@ send_per_hour = 200
 # max_contacts = 10000          # address-book entries per user
 # max_allowed_senders = 1000    # always-accepted sender patterns per user
 # max_masked = 5000             # masked addresses per user
+# default_quota = "5G"          # storage per user; 0 = unlimited (default)
 
 # Masked email: one address per website, created from the web client.
 # [masked]
 # domain = "{domain}"           # default: the first domain
+
+# Sub-addressing: mail for you+anything@{domain} reaches you@{domain}.
+# [addressing]
+# separator = "+"               # "" turns it off
+
+# Prometheus metrics (queue, deliveries, certificate expiry) on a
+# separate port. See doc/metrics.md.
+# [metrics]
+# listen = "127.0.0.1:9469"
+# token = "a long random string"   # optional: require a bearer token
 
 # Two servers in two places, each with its own storage, both receiving mail
 # and serving users; changes are copied both ways. See doc/replication.md.
@@ -606,6 +746,21 @@ send_per_hour = 200
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes() {
+        assert_eq!(parse_size("1024"), Some(1024));
+        assert_eq!(parse_size("5G"), Some(5 << 30));
+        assert_eq!(parse_size("5 GiB"), Some(5 << 30));
+        assert_eq!(parse_size("1.5m"), Some(3 << 19));
+        assert_eq!(parse_size("200MB"), Some(200 << 20));
+        assert_eq!(parse_size("lots"), None);
+        assert_eq!(parse_size(""), None);
+        let l: Limits = toml::from_str("default_quota = \"2G\"").unwrap();
+        assert_eq!(l.default_quota, 2 << 30);
+        let l: Limits = toml::from_str("default_quota = 1000").unwrap();
+        assert_eq!(l.default_quota, 1000);
+    }
 
     #[test]
     fn example_parses() {

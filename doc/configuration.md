@@ -108,6 +108,18 @@ Mail providers that receive mail claiming to be from your domains send DMARC rep
 - Report mail must pass DMARC itself, like any other mail under `dmarc_fail = "reject"` or `"spam"`. A report that does not is refused, since there is no Spam folder to put it in.
 - Reports are stored **unencrypted**: they are about your domains, not your users' mail (see [Security](security.md)). Each node of a [replicated](replication.md) pair keeps the reports it received.
 
+## `[addressing]`: sub-addresses
+
+| Key | Default | Meaning |
+|---|---|---|
+| `separator` | `"+"` | Mail for `alice+news@example.com` reaches `alice@example.com` (or the alias or masked address before the `+`). One of `"+"`, `"-"`, `"_"`, `"."`, or `""` to turn sub-addressing off. |
+
+- An address that exists exactly as written always wins, so an alias such as `a-team@` still works with `separator = "-"`.
+- The tag can be matched by server-side filters (*recipient tag*), for example to file `alice+lists@` in a folder.
+- You can only send from your own addresses, not from tagged ones.
+
+Catch-all addresses are set per domain by an administrator: in **Administration → DNS records → Catch-all addresses**, or with `onyx-server catchall set example.com alice@example.com`. Mail for an address that does not exist on the domain then goes to that user instead of being refused. Addresses are matched in this order: the exact address (user, alias or masked address), the address without its tag, `postmaster@`/`abuse@` (the first administrator), and then the catch-all. **A deleted masked address is always refused**, even on a catch-all domain, so deleting one still stops its mail. Expect more spam on a catch-all domain, since spammers guess addresses.
+
 ## `[limits]`
 
 | Key | Default | Meaning |
@@ -117,6 +129,33 @@ Mail providers that receive mail claiming to be from your domains send DMARC rep
 | `send_per_hour` | `200` | Outbound recipients per user per hour. |
 | `max_aliases` | `10` | Aliases each user may create. Reserved names (postmaster, abuse, admin...) can only be taken by administrators. |
 | `retry_days` | `5` | How long undeliverable outbound mail is retried before it bounces. |
+| `max_schedule_days` | `365` | How far ahead a message can be scheduled. |
+| `max_scheduled` | `100` | Messages a user can have waiting to be sent (scheduled, or in the undo delay). |
+| `default_quota` | `0` (unlimited) | Storage per user, counting encrypted mail in every folder: a number of bytes or a size such as `"5G"` or `"500M"`. Administrators can give a user their own quota (*Administration → Users*, click the quota under the storage, or `onyx-server user quota ADDR 10G`). |
+
+When a user's quota is used up, the MX and LMTP listeners answer `452 4.2.2 Mailbox full` at `RCPT`, so senders retry for a while (`retry_days` on their side). A message larger than the space left is refused after `DATA` with `552 5.2.2`; over SMTP that refuses it for every recipient of that message, over LMTP only for the full mailbox. The API answers `507 quota_exceeded` to uploads, copies, and sends whose copy would not fit (yours in Sent, or an internal recipient's). Bounces and other notices from the server itself are always delivered.
+
+## `[metrics]`: Prometheus
+
+Leave the section out to serve no metrics. See [Monitoring with Prometheus](metrics.md).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `listen` | `127.0.0.1:9469` | Where `/metrics` is served, over plain HTTP. |
+| `token` | none | If set, scrapers must send `Authorization: Bearer <token>`. |
+
+## `[webauthn]`: passkeys
+
+Passkeys are bound to a domain, the *relying party ID*. Users can add them in Settings as a second sign-in factor.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `rp_id` | `hostname` | The domain passkeys belong to. The web client must be served from it or from a subdomain of it. If you change it later, existing passkeys stop working, and their users sign in with a recovery code. |
+| `origins` | `["https://<rp_id>"]` | The exact origins the web client is served from, for example `["https://mail.example.com:8443"]` behind a non-standard port. |
+
+With `rp_id = "localhost"`, any `http://localhost:<port>` also works, for development. Browsers offer passkeys only on HTTPS addresses and on `localhost`.
+
+With [replication](replication.md), the two servers have different hostnames. Set the same `rp_id` on both, a domain both are under (for example `example.com` for `mx1.example.com` and `mx2.example.com`), and list both origins. Otherwise a passkey made on one server does not work on the other.
 
 ## `[replication]`
 

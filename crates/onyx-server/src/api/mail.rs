@@ -100,6 +100,14 @@ pub async fn get_body(S(st): S<State>, a: AuthUser, Path(id): Path<i64>) -> Resu
 
 /// Reject anything that is not OpenPGP ciphertext: the server must never
 /// store client-supplied plaintext.
+/// Refuse anything but an OpenPGP message.
+pub(crate) fn require_pgp(data: &[u8]) -> Result<()> {
+    if !is_pgp_message(data) {
+        return Err(Error::BadRequest("expected an OpenPGP message".into()));
+    }
+    Ok(())
+}
+
 pub(crate) fn require_ciphertext(body: &[u8], summary: &[u8], max: usize) -> Result<()> {
     if body.len() > max * 2 {
         return Err(Error::TooLarge);
@@ -122,6 +130,7 @@ pub async fn append(
 ) -> Result<Json<MessageMeta>> {
     store::mailbox_owned(&st.db, a.user.id, req.mailbox_id).await?;
     require_ciphertext(&req.body.0, &req.summary.0, st.cfg.limits.max_message_size)?;
+    store::check_quota(&st, &a.user, req.body.0.len() as u64, None).await?;
     let received = req.received_at.unwrap_or_else(now);
     Ok(Json(
         store::insert_message(
@@ -164,6 +173,8 @@ pub async fn copy_message(
     Path(id): Path<i64>,
     Json(req): Json<CopyMessageRequest>,
 ) -> Result<Json<MessageMeta>> {
+    let size = store::message(&st.db, a.user.id, id).await?.size;
+    store::check_quota(&st, &a.user, size, None).await?;
     Ok(Json(
         store::copy_message(&st, a.user.id, id, req.mailbox_id).await?,
     ))

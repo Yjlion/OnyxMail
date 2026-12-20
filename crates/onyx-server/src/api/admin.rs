@@ -5,8 +5,9 @@ use axum::Json;
 use axum::extract::{FromRequestParts, Path, Query, State as AxState};
 use axum::http::request::Parts;
 use onyx_proto::{
-    AdminOverview, AdminUser, DmarcFailure, DmarcQuery, DmarcReportDetail, DmarcReportInfo,
-    DmarcSummary, DnsRecord, InviteResponse, NewUserRequest, QueueItem, TlsStatus,
+    AdminOverview, AdminUser, CatchAll, DmarcFailure, DmarcQuery, DmarcReportDetail,
+    DmarcReportInfo, DmarcSummary, DnsRecord, InviteResponse, NewUserRequest, QueueItem,
+    QuotaRequest, TlsStatus,
 };
 
 use crate::admin;
@@ -84,8 +85,50 @@ pub async fn dns(_a: Admin, AxState(st): AxState<State>) -> Result<Json<Vec<DnsR
     Ok(Json(admin::dns_records(&st.cfg)?))
 }
 
+pub async fn catchall(_a: Admin, AxState(st): AxState<State>) -> Result<Json<Vec<CatchAll>>> {
+    Ok(Json(admin::list_catchall(&st.db).await?))
+}
+
+pub async fn set_catchall(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Json(req): Json<CatchAll>,
+) -> Result<Json<CatchAll>> {
+    let c = admin::set_catchall(&st.db, &st.cfg, &req.domain, &req.user)
+        .await
+        .map_err(bad)?;
+    tracing::info!(domain = c.domain, user = c.user, "admin set catch-all");
+    Ok(Json(c))
+}
+
+pub async fn clear_catchall(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Path(domain): Path<String>,
+) -> Result<()> {
+    if !admin::clear_catchall(&st.db, &domain).await? {
+        return Err(Error::NotFound);
+    }
+    tracing::info!(domain, "admin removed catch-all");
+    Ok(())
+}
+
+pub async fn set_quota(
+    _a: Admin,
+    AxState(st): AxState<State>,
+    Path(id): Path<i64>,
+    Json(req): Json<QuotaRequest>,
+) -> Result<Json<Vec<AdminUser>>> {
+    let u = admin::user_by_id(&st.db, id)
+        .await
+        .map_err(|_| Error::NotFound)?;
+    admin::set_quota(&st.db, id, req.quota).await?;
+    tracing::info!(user = u.username, quota = ?req.quota, "admin set quota");
+    Ok(Json(admin::list_users(&st.db, &st.cfg).await?))
+}
+
 pub async fn users(_a: Admin, AxState(st): AxState<State>) -> Result<Json<Vec<AdminUser>>> {
-    Ok(Json(admin::list_users(&st.db).await?))
+    Ok(Json(admin::list_users(&st.db, &st.cfg).await?))
 }
 
 pub async fn add_user(

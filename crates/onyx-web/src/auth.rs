@@ -1,12 +1,20 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use onyx_client::{Client, PendingLogin, SecondFactor};
+use onyx_proto::{PasskeyAssertion, SecondFactorOptions};
 
 use crate::i18n::{Lang, t, tf};
 use crate::state::Ctx;
 use crate::util;
 
 const MIN_PASSWORD: usize = 10;
+
+/// The second factor typed or given at sign-in.
+enum Second {
+    Totp(String),
+    Recovery(String),
+    Passkey(PasskeyAssertion),
+}
 
 /// Language selector (sign-in screen and settings).
 #[component]
@@ -60,6 +68,28 @@ pub fn Login() -> impl IntoView {
     let pending = RwSignal::new_local(None::<PendingLogin>);
     let use_recovery = RwSignal::new(false);
     let code = RwSignal::new(String::new());
+    // The factors the account takes, with a passkey challenge if it has any.
+    let options = RwSignal::new_local(None::<SecondFactorOptions>);
+    let use_passkey = RwSignal::new(false);
+    let passkey_ok = move || {
+        options.with(|o| o.as_ref().is_some_and(|o| o.passkey.is_some()))
+            && crate::passkey::supported()
+    };
+    let has_totp = move || options.with(|o| o.as_ref().is_none_or(|o| o.totp));
+
+    // Fetch the second-factor choices; the first time, pick the default.
+    let load_options = move |p: PendingLogin, initial: bool| {
+        spawn_local(async move {
+            if let Ok(o) = p.second_factor_options().await {
+                if initial {
+                    let pk = o.passkey.is_some() && crate::passkey::supported();
+                    use_passkey.set(pk);
+                    use_recovery.set(!pk && !o.totp);
+                }
+                options.set(Some(o));
+            }
+        });
+    };
 
     spawn_local(async move {
         if let Ok(info) = Client::new(&util::origin()).info().await {
@@ -67,28 +97,34 @@ pub fn Login() -> impl IntoView {
         }
     });
 
-    let finish = move |p: PendingLogin, second: Option<String>| {
-        let recovery = use_recovery.get_untracked();
+    let finish = move |p: PendingLogin, second: Option<Second>| {
         spawn_local(async move {
-            let factor = second.as_deref().map(|c| {
-                if recovery {
-                    SecondFactor::RecoveryCode(c)
-                } else {
-                    SecondFactor::Totp(c)
-                }
+            let factor = second.as_ref().map(|s| match s {
+                Second::Totp(c) => SecondFactor::Totp(c),
+                Second::Recovery(c) => SecondFactor::RecoveryCode(c),
+                Second::Passkey(a) => SecondFactor::Passkey(a),
             });
             match p.finish("web", factor).await {
                 Ok(s) => {
                     pass.set(String::new());
                     code.set(String::new());
                     pending.set(None);
+                    options.set(None);
                     ctx.start_session(s);
                 }
                 Err(e) if e.needs_totp() => {
+                    load_options(p.clone(), true);
                     pending.set(Some(p));
                     pass.set(String::new());
                 }
-                Err(e) if e.bad_totp() => err.set(Some(t("auth.totp_wrong").into())),
+                Err(e) if e.bad_totp() => {
+                    if matches!(second, Some(Second::Passkey(_))) {
+                        err.set(Some(t("passkey.failed").into()));
+                        load_options(p, false);
+                    } else {
+                        err.set(Some(t("auth.totp_wrong").into()));
+                    }
+                }
                 Err(e) if e.is_unauthorized() => {
                     pending.set(None);
                     err.set(Some(t("auth.wrong").into()))
@@ -140,11 +176,73 @@ pub fn Login() -> impl IntoView {
         }
         busy.set(true);
         err.set(None);
+        let c = if use_recovery.get_untracked() {
+            Second::Recovery(c)
+        } else {
+            Second::Totp(c)
+        };
         finish(p, Some(c));
     };
 
+    // Ask the browser for the passkey, then finish signing in. The challenge
+    // was fetched beforehand, so the browser call stays in the click.
+    let submit_passkey = move |_| {
+        if busy.get_untracked() {
+            return;
+        }
+        let Some(p) = pending.get_untracked() else {
+            return;
+        };
+        let Some(req) = options.get_untracked().and_then(|o| o.passkey) else {
+            return;
+        };
+        busy.set(true);
+        err.set(None);
+        spawn_local(async move {
+            match crate::passkey::get(&req).await {
+                Ok(a) => finish(p, Some(Second::Passkey(a))),
+                Err(e) => {
+                    err.set(Some(e));
+                    busy.set(false);
+                    // A challenge is single use: fetch a fresh one.
+                    load_options(p, false);
+                }
+            }
+        });
+    };
+
+    let back = move |_| {
+        pending.set(None);
+        options.set(None);
+        code.set(String::new());
+        err.set(None);
+        use_recovery.set(false);
+        use_passkey.set(false);
+    };
+
     move || {
-        if pending.with(Option::is_some) {
+        if pending.with(Option::is_some) && use_passkey.get() {
+            view! {
+                <AuthCard title=t("auth.totp_title")>
+                    <p class="muted center-text">{t("auth.passkey_prompt")}</p>
+                    {move || err.get().map(|e| view! { <p class="error">{e}</p> })}
+                    <button type="submit" class="primary wide" disabled=busy on:click=submit_passkey>
+                        {move || if busy.get() { t("auth.verifying") } else { t("auth.use_passkey") }}
+                    </button>
+                    <div class="hrow spread">
+                        <button type="button" class="link small" on:click=move |_| {
+                            use_passkey.set(false);
+                            use_recovery.set(!has_totp());
+                            err.set(None);
+                        }>
+                            {move || if has_totp() { t("auth.use_code") } else { t("auth.use_recovery") }}
+                        </button>
+                        <button type="button" class="link small" on:click=back>{t("auth.back")}</button>
+                    </div>
+                </AuthCard>
+            }
+            .into_any()
+        } else if pending.with(Option::is_some) {
             view! {
                 <AuthCard title=t("auth.totp_title")>
                     <p class="muted center-text">
@@ -169,20 +267,24 @@ pub fn Login() -> impl IntoView {
                     <button type="submit" class="primary wide" disabled=busy on:click=submit_code>
                         {move || if busy.get() { t("auth.verifying") } else { t("auth.verify") }}
                     </button>
-                    <div class="hrow spread">
-                        <button type="button" class="link small" on:click=move |_| {
-                            use_recovery.update(|v| *v = !*v);
-                            code.set(String::new());
-                            err.set(None);
-                        }>
-                            {move || if use_recovery.get() { t("auth.use_totp") } else { t("auth.use_recovery") }}
-                        </button>
-                        <button type="button" class="link small" on:click=move |_| {
-                            pending.set(None);
-                            code.set(String::new());
-                            err.set(None);
-                            use_recovery.set(false);
-                        }>{t("auth.back")}</button>
+                    <div class="hrow spread wrap">
+                        <Show when=move || has_totp() || !use_recovery.get()>
+                            <button type="button" class="link small" on:click=move |_| {
+                                use_recovery.update(|v| *v = !*v);
+                                code.set(String::new());
+                                err.set(None);
+                            }>
+                                {move || if use_recovery.get() { t("auth.use_totp") } else { t("auth.use_recovery") }}
+                            </button>
+                        </Show>
+                        <Show when=passkey_ok>
+                            <button type="button" class="link small" on:click=move |_| {
+                                use_passkey.set(true);
+                                code.set(String::new());
+                                err.set(None);
+                            }>{t("auth.use_passkey")}</button>
+                        </Show>
+                        <button type="button" class="link small" on:click=back>{t("auth.back")}</button>
                     </div>
                 </AuthCard>
             }

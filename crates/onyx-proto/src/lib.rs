@@ -141,6 +141,10 @@ pub struct LoginRequest {
     /// A single-use recovery code instead of `totp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_code: Option<String>,
+    /// A passkey assertion instead of `totp`, answering the challenge from
+    /// `POST /auth/second-factor`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey: Option<PasskeyAssertion>,
 }
 
 /// Machine-readable `ApiError::error` codes clients act on.
@@ -174,6 +178,9 @@ pub struct Account {
     /// Two-factor authentication is enabled.
     #[serde(default)]
     pub totp_enabled: bool,
+    /// Number of passkeys registered as a second factor.
+    #[serde(default)]
+    pub passkeys: u32,
 }
 
 /// Web client preferences, stored on the server so they follow the user.
@@ -192,6 +199,10 @@ pub struct Prefs {
     /// Compose rich text (HTML) instead of plain text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compose_html: Option<bool>,
+    /// Seconds a sent message is held so it can be undone, one of
+    /// [`prefs::UNDO_SEND`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_send: Option<u32>,
 }
 
 pub mod prefs {
@@ -200,6 +211,8 @@ pub mod prefs {
         "en", "nl", "de", "fr", "es", "pt", "it", "pl", "sv", "he", "yi", "zh", "ja",
     ];
     pub const THEMES: [&str; 3] = ["system", "light", "dark"];
+    /// Undo-send delays in seconds (0: off). The first is the default.
+    pub const UNDO_SEND: [u32; 5] = [10, 0, 5, 20, 30];
     /// Accent colour presets. The first is the default.
     pub const ACCENTS: [&str; 8] = [
         "onyx", "blue", "teal", "green", "amber", "orange", "rose", "purple",
@@ -223,6 +236,11 @@ pub mod prefs {
             {
                 return Err(format!("unknown accent {a:?}"));
             }
+            if let Some(u) = self.undo_send
+                && !UNDO_SEND.contains(&u)
+            {
+                return Err(format!("undo_send must be one of {UNDO_SEND:?}"));
+            }
             Ok(())
         }
     }
@@ -239,15 +257,123 @@ pub struct TotpSetupResponse {
     pub uri: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A second factor confirming a sensitive change: a TOTP code or a
+/// recovery code in `code`, or a passkey assertion (then `code` may be
+/// empty).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TotpCodeRequest {
+    #[serde(default)]
     pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passkey: Option<PasskeyAssertion>,
+}
+
+impl From<&str> for TotpCodeRequest {
+    fn from(code: &str) -> Self {
+        Self {
+            code: code.into(),
+            passkey: None,
+        }
+    }
+}
+
+impl From<&String> for TotpCodeRequest {
+    fn from(code: &String) -> Self {
+        code.as_str().into()
+    }
+}
+
+impl From<PasskeyAssertion> for TotpCodeRequest {
+    fn from(a: PasskeyAssertion) -> Self {
+        Self {
+            code: String::new(),
+            passkey: Some(a),
+        }
+    }
 }
 
 /// Fresh single-use recovery codes (shown once).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecoveryCodes {
     pub codes: Vec<String>,
+}
+
+// ---------- passkeys (WebAuthn) ----------
+
+/// `POST /auth/webauthn/register/start`: what `navigator.credentials.create`
+/// needs. Attestation "none", user verification "discouraged".
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyCreation {
+    pub challenge: B64,
+    pub rp_id: String,
+    pub rp_name: String,
+    /// Opaque user handle.
+    pub user_id: B64,
+    pub user_name: String,
+    pub display_name: String,
+    /// COSE algorithms, preferred first.
+    pub algs: Vec<i64>,
+    /// Credentials already registered (`excludeCredentials`).
+    pub exclude: Vec<B64>,
+}
+
+/// `POST /auth/webauthn/register/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyRegistration {
+    pub name: String,
+    pub client_data_json: B64,
+    pub attestation_object: B64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyRegistered {
+    pub passkey: Passkey,
+    /// New recovery codes, when this is the account's first second factor.
+    #[serde(default)]
+    pub recovery_codes: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: i64,
+    pub name: String,
+    /// COSE algorithm.
+    pub alg: i64,
+    pub created_at: i64,
+    pub last_used: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenamePasskey {
+    pub name: String,
+}
+
+/// What `navigator.credentials.get` needs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyRequest {
+    pub challenge: B64,
+    pub rp_id: String,
+    /// The user's credentials (`allowCredentials`).
+    pub allow: Vec<B64>,
+}
+
+/// A `navigator.credentials.get` response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PasskeyAssertion {
+    pub credential_id: B64,
+    pub client_data_json: B64,
+    pub authenticator_data: B64,
+    pub signature: B64,
+}
+
+/// `POST /auth/second-factor` (same body as login, password checked): the
+/// second factors the account accepts, with a passkey challenge if it has
+/// passkeys.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SecondFactorOptions {
+    pub totp: bool,
+    #[serde(default)]
+    pub passkey: Option<PasskeyRequest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -275,7 +401,7 @@ pub struct KeyLookupResponse {
 
 // ---------- mailboxes ----------
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Mailbox {
     pub id: i64,
     pub name: String,
@@ -402,6 +528,11 @@ pub struct SendRequest {
     pub external: Option<ExternalDelivery>,
     /// Copy for the sender's Sent mailbox, encrypted to the sender.
     pub sent_copy: Option<EncryptedCopy>,
+    /// Hold the message until this time (unix seconds) instead of sending
+    /// it now: scheduled sending, or the undo-send delay. Requires
+    /// `sent_copy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -423,11 +554,82 @@ pub struct ExternalDelivery {
     pub raw: B64,
 }
 
+// ---------- password-protected mail to outside recipients ----------
+
+/// The longest a password-protected link can live, in days.
+pub const EXTERNAL_MAX_DAYS: i64 = 28;
+
+/// `POST /external`: store a password-encrypted message for people outside
+/// OnyxMail. The server never sees the password.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalUpload {
+    /// The sender address shown on the page; one of the account's.
+    pub from: String,
+    /// An OpenPGP message encrypted with the password (SKESK only).
+    pub ciphertext: B64,
+    /// A hint for the password, shown in plaintext; never the password.
+    #[serde(default)]
+    pub hint: Option<String>,
+    /// Unix time the link stops working (at most [`EXTERNAL_MAX_DAYS`]
+    /// after it is sent).
+    pub expires_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalCreated {
+    pub id: i64,
+    /// The secret in the link; the server keeps only its hash.
+    pub token: String,
+    /// The page to open: `https://<host>/#/secure/<token>`.
+    pub url: String,
+    pub expires_at: i64,
+}
+
+/// A password-protected message, as its sender sees it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExternalInfo {
+    pub id: i64,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub size: i64,
+    pub hint: Option<String>,
+    /// When the link was first opened (on this server), if it was.
+    pub opened_at: Option<i64>,
+}
+
+/// `GET /secure/{token}` (no sign-in): what the recipient's page decrypts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalOpen {
+    pub ciphertext: B64,
+    pub hint: Option<String>,
+    pub sender: String,
+    pub expires_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SendResponse {
     pub queued_external: usize,
     pub delivered_internal: usize,
     pub sent_message: Option<MessageMeta>,
+    /// The message was scheduled instead of sent.
+    #[serde(default)]
+    pub scheduled: Option<ScheduledItem>,
+}
+
+/// A message waiting to be sent (`GET /scheduled`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduledItem {
+    pub id: i64,
+    pub send_at: i64,
+    pub created_at: i64,
+    /// The sender's copy's summary, encrypted to the sender.
+    pub summary: B64,
+}
+
+/// `PATCH /scheduled/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RescheduleRequest {
+    pub send_at: i64,
 }
 
 // ---------- aliases ----------
@@ -631,6 +833,412 @@ pub struct AdminUser {
     /// Two-factor authentication is enabled.
     #[serde(default)]
     pub totp: bool,
+    /// Passkeys registered.
+    #[serde(default)]
+    pub passkeys: u32,
+    /// Storage quota that applies, in bytes; None when unlimited.
+    #[serde(default)]
+    pub quota: Option<u64>,
+    /// The user has a quota of their own (not the server default).
+    #[serde(default)]
+    pub quota_custom: bool,
+}
+
+/// `PUT /admin/users/{id}/quota`: bytes, 0 for unlimited, null for the
+/// server default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuotaRequest {
+    pub quota: Option<u64>,
+}
+
+/// Parse a size: a number of bytes, optionally followed by K, M, G or T
+/// (powers of 1024, an optional trailing "B" or "iB" is ignored).
+pub fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim().to_ascii_uppercase();
+    let s = s
+        .strip_suffix("IB")
+        .or_else(|| s.strip_suffix('B'))
+        .unwrap_or(&s);
+    let (num, mult) = match s.chars().last()? {
+        'K' => (&s[..s.len() - 1], 1u64 << 10),
+        'M' => (&s[..s.len() - 1], 1 << 20),
+        'G' => (&s[..s.len() - 1], 1 << 30),
+        'T' => (&s[..s.len() - 1], 1 << 40),
+        _ => (s, 1),
+    };
+    let num = num.trim();
+    if let Ok(n) = num.parse::<u64>() {
+        return n.checked_mul(mult);
+    }
+    let f: f64 = num.parse().ok()?;
+    (f.is_finite() && f >= 0.0).then_some((f * mult as f64) as u64)
+}
+
+// ---------- filters ----------
+
+/// A filter rule. Rules whose conditions only look at the envelope run on
+/// the server as mail arrives; the others need the decrypted headers and
+/// run in the user's client (web client or bridge).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rule {
+    /// Random identifier, kept across edits.
+    pub id: String,
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// All conditions must match (true) or any one (false).
+    #[serde(default = "yes")]
+    pub match_all: bool,
+    pub conditions: Vec<Condition>,
+    pub actions: Vec<Action>,
+    /// Do not run later rules on a message this rule matched.
+    #[serde(default)]
+    pub stop: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Condition {
+    /// One of [`filter::FIELDS`].
+    pub field: String,
+    /// One of [`filter::OPS`].
+    pub op: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    /// File in the folder with this name.
+    Move {
+        folder: String,
+    },
+    MarkRead,
+    /// Star it.
+    Flag,
+    /// Add a label (an IMAP keyword).
+    Label {
+        label: String,
+    },
+    /// Move to Trash.
+    Trash,
+}
+
+/// `GET/PUT /account/client-rules`: the rules that run in the client,
+/// encrypted to the user's key (the server cannot read them).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClientRules {
+    pub data: Option<B64>,
+}
+
+/// What the client stores (encrypted) in [`ClientRules`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientRuleSet {
+    pub rules: Vec<Rule>,
+    /// Rules run on Inbox messages received from this time on.
+    pub since: i64,
+}
+
+pub mod filter {
+    use super::{Action, Condition, Rule};
+
+    /// The envelope sender (`MAIL FROM`; for mail between users, the
+    /// sender's address). Known to the server.
+    pub const SENDER: &str = "sender";
+    /// The address the message was delivered to, as written.
+    pub const RECIPIENT: &str = "recipient";
+    /// The `+tag` of that address.
+    pub const TAG: &str = "tag";
+    /// Header fields: only the client can read them.
+    pub const FROM: &str = "from";
+    pub const TO_CC: &str = "to_cc";
+    pub const SUBJECT: &str = "subject";
+    pub const LIST_ID: &str = "list_id";
+    /// "yes" or "no".
+    pub const HAS_ATTACHMENT: &str = "has_attachment";
+    pub const FIELDS: [&str; 8] = [
+        SENDER,
+        RECIPIENT,
+        TAG,
+        FROM,
+        TO_CC,
+        SUBJECT,
+        LIST_ID,
+        HAS_ATTACHMENT,
+    ];
+    pub const SERVER_FIELDS: [&str; 3] = [SENDER, RECIPIENT, TAG];
+
+    pub const OPS: [&str; 5] = ["contains", "not_contains", "is", "starts_with", "ends_with"];
+
+    /// Keyword set on a message that a rule with "stop" already handled,
+    /// and on messages the client rules have acted on.
+    pub const FILTERED: &str = "$Filtered";
+
+    pub const MAX_RULES: usize = 200;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum RunsOn {
+        Server,
+        Client,
+    }
+
+    /// What a rule can look at. `None`: not known where the rule runs.
+    #[derive(Debug, Clone, Default)]
+    pub struct Facts<'a> {
+        pub sender: Option<&'a str>,
+        pub recipient: Option<&'a str>,
+        pub tag: Option<&'a str>,
+        pub from: Option<&'a str>,
+        pub to_cc: Option<Vec<&'a str>>,
+        pub subject: Option<&'a str>,
+        pub list_id: Option<&'a str>,
+        pub has_attachment: Option<bool>,
+    }
+
+    /// What matching rules want done to a message.
+    #[derive(Debug, Clone, Default, PartialEq, Eq)]
+    pub struct Outcome {
+        pub folder: Option<String>,
+        pub trash: bool,
+        pub add_flags: Vec<String>,
+        /// A matching rule had "stop".
+        pub stopped: bool,
+        pub matched: bool,
+    }
+
+    fn test(op: &str, have: &str, want: &str) -> bool {
+        let have = have.to_lowercase();
+        let want = want.trim().to_lowercase();
+        match op {
+            "is" => have.trim() == want,
+            "starts_with" => have.trim_start().starts_with(&want),
+            "ends_with" => have.trim_end().ends_with(&want),
+            "not_contains" => !have.contains(&want),
+            _ => have.contains(&want),
+        }
+    }
+
+    impl Condition {
+        pub fn matches(&self, f: &Facts) -> bool {
+            let one = |v: Option<&str>| v.is_some_and(|v| test(&self.op, v, &self.value));
+            match self.field.as_str() {
+                SENDER => one(f.sender),
+                RECIPIENT => one(f.recipient),
+                // No tag is the empty tag.
+                TAG => f.recipient.is_some() && test(&self.op, f.tag.unwrap_or(""), &self.value),
+                FROM => one(f.from),
+                SUBJECT => one(f.subject),
+                LIST_ID => one(f.list_id),
+                TO_CC => match &f.to_cc {
+                    // "not_contains" means: none of them contains it.
+                    Some(l) if self.op == "not_contains" => {
+                        l.iter().all(|v| test(&self.op, v, &self.value))
+                    }
+                    Some(l) => l.iter().any(|v| test(&self.op, v, &self.value)),
+                    None => false,
+                },
+                HAS_ATTACHMENT => f.has_attachment.is_some_and(|h| {
+                    let want = matches!(self.value.trim(), "yes" | "true" | "1");
+                    h == want
+                }),
+                _ => false,
+            }
+        }
+    }
+
+    impl Rule {
+        pub fn runs_on(&self) -> RunsOn {
+            if !self.conditions.is_empty()
+                && self
+                    .conditions
+                    .iter()
+                    .all(|c| SERVER_FIELDS.contains(&c.field.as_str()))
+            {
+                RunsOn::Server
+            } else {
+                RunsOn::Client
+            }
+        }
+
+        pub fn matches(&self, f: &Facts) -> bool {
+            if !self.enabled || self.conditions.is_empty() {
+                return false;
+            }
+            if self.match_all {
+                self.conditions.iter().all(|c| c.matches(f))
+            } else {
+                self.conditions.iter().any(|c| c.matches(f))
+            }
+        }
+
+        pub fn validate(&self) -> Result<(), String> {
+            if self.name.chars().count() > 100 {
+                return Err("rule name too long".into());
+            }
+            if self.conditions.is_empty() || self.conditions.len() > 20 {
+                return Err(format!("{:?}: 1 to 20 conditions", self.name));
+            }
+            if self.actions.is_empty() || self.actions.len() > 10 {
+                return Err(format!("{:?}: 1 to 10 actions", self.name));
+            }
+            for c in &self.conditions {
+                if !FIELDS.contains(&c.field.as_str()) {
+                    return Err(format!("unknown field {:?}", c.field));
+                }
+                if !OPS.contains(&c.op.as_str()) {
+                    return Err(format!("unknown comparison {:?}", c.op));
+                }
+                if c.value.len() > 500 {
+                    return Err("condition value too long".into());
+                }
+                if c.value.trim().is_empty() && c.field != TAG {
+                    return Err(format!("{:?}: a condition has no value", self.name));
+                }
+            }
+            for a in &self.actions {
+                match a {
+                    Action::Move { folder } if folder.trim().is_empty() || folder.len() > 200 => {
+                        return Err("choose a folder".into());
+                    }
+                    Action::Label { label } if !valid_label(label) => {
+                        return Err(format!("invalid label {label:?}"));
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+    }
+
+    /// Labels are IMAP keywords: printable ASCII without spaces or
+    /// special characters, not starting with `\` or `$`.
+    pub fn valid_label(l: &str) -> bool {
+        !l.is_empty()
+            && l.len() <= 64
+            && !l.starts_with('$')
+            && l.bytes()
+                .all(|b| b.is_ascii_graphic() && !b"(){%*\"\\]".contains(&b))
+    }
+
+    /// Apply `rules` in order to a message described by `f`.
+    pub fn evaluate<'r>(rules: impl IntoIterator<Item = &'r Rule>, f: &Facts) -> Outcome {
+        let mut out = Outcome::default();
+        for r in rules {
+            if !r.matches(f) {
+                continue;
+            }
+            out.matched = true;
+            for a in &r.actions {
+                match a {
+                    Action::Move { folder } => out.folder = Some(folder.clone()),
+                    Action::Trash => out.trash = true,
+                    Action::MarkRead => out.add_flags.push(super::flag::SEEN.into()),
+                    Action::Flag => out.add_flags.push(super::flag::FLAGGED.into()),
+                    Action::Label { label } => out.add_flags.push(label.clone()),
+                }
+            }
+            if r.stop {
+                out.stopped = true;
+                break;
+            }
+        }
+        out.add_flags.sort();
+        out.add_flags.dedup();
+        out
+    }
+}
+
+/// Vacation auto-reply (`GET/PUT /account/autoreply`). Stored on the
+/// server in plaintext, since the server writes the replies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoReply {
+    pub enabled: bool,
+    /// Reply only from this time on (unix seconds).
+    #[serde(default)]
+    pub start_at: Option<i64>,
+    /// ...and until this time.
+    #[serde(default)]
+    pub end_at: Option<i64>,
+    /// Subject of the reply; empty: "Re: " and the original subject.
+    #[serde(default)]
+    pub subject: String,
+    pub body: String,
+    /// Reply to the same sender at most once in this many days.
+    #[serde(default = "autoreply_interval")]
+    pub interval_days: u32,
+}
+
+fn autoreply_interval() -> u32 {
+    4
+}
+
+impl Default for AutoReply {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start_at: None,
+            end_at: None,
+            subject: String::new(),
+            body: String::new(),
+            interval_days: autoreply_interval(),
+        }
+    }
+}
+
+impl AutoReply {
+    pub const MAX_SUBJECT: usize = 200;
+    pub const MAX_BODY: usize = 10_000;
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self.subject.chars().count() > Self::MAX_SUBJECT {
+            return Err("the subject is too long".into());
+        }
+        if self.subject.contains(['\r', '\n']) {
+            return Err("the subject must be one line".into());
+        }
+        if self.body.len() > Self::MAX_BODY {
+            return Err("the message is too long".into());
+        }
+        if self.enabled && self.body.trim().is_empty() {
+            return Err("write the message to send".into());
+        }
+        if !(1..=30).contains(&self.interval_days) {
+            return Err("the interval must be 1 to 30 days".into());
+        }
+        if let (Some(a), Some(b)) = (self.start_at, self.end_at)
+            && b <= a
+        {
+            return Err("the end must be after the start".into());
+        }
+        Ok(())
+    }
+
+    /// Whether replies go out at `now`.
+    pub fn active_at(&self, now: i64) -> bool {
+        self.enabled
+            && self.start_at.is_none_or(|s| now >= s)
+            && self.end_at.is_none_or(|e| now < e)
+    }
+}
+
+/// `GET /account/usage`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Bytes of (encrypted) mail stored.
+    pub used: u64,
+    /// The storage quota in bytes; None when unlimited.
+    pub quota: Option<u64>,
+}
+
+/// A domain's catch-all: mail for unknown addresses on `domain` goes to `user`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatchAll {
+    pub domain: String,
+    /// The receiving user's address.
+    pub user: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -34,6 +34,7 @@ fn save_local(p: &Prefs) {
         theme: p.theme.clone(),
         accent: p.accent.clone(),
         compose_html: None,
+        undo_send: None,
     };
     if let Some(s) = storage() {
         let _ = s.set_item(
@@ -112,6 +113,7 @@ pub fn adopt_account(ctx: &Ctx, account: &Prefs) {
         theme: account.theme.clone().or(local.theme),
         accent: account.accent.clone().or(local.accent),
         compose_html: account.compose_html,
+        undo_send: account.undo_send,
     };
     apply(ctx, &merged);
 }

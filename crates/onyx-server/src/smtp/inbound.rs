@@ -15,7 +15,7 @@ use tokio_rustls::TlsAcceptor;
 use crate::delivery;
 use crate::smtp::policy::{self, Decision};
 use crate::state::State;
-use crate::store::{self, User};
+use crate::store::{self, Resolved};
 use crate::util::{domain_of, now};
 
 pub struct MxHandler {
@@ -25,26 +25,38 @@ pub struct MxHandler {
 const MAX_RECEIVED: usize = 50;
 
 impl MxHandler {
-    pub(crate) async fn resolve_rcpt(&self, rcpt: &str) -> Option<User> {
+    /// The active local user that receives mail for `rcpt`.
+    pub(crate) async fn resolve_rcpt(&self, rcpt: &str) -> Option<Resolved> {
         let st = &self.st;
-        if let Ok(Some(u)) = store::user_by_address(&st.db, rcpt).await
-            && u.is_active()
-        {
-            return Some(u);
-        }
-        // RFC 5321 / 2142: postmaster@ and abuse@ must exist; route them to the first admin.
-        let local = rcpt.rsplit_once('@').map(|(l, _)| l.to_lowercase())?;
-        if local == "postmaster" || local == "abuse" {
-            let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE is_admin = 1 AND public_key IS NOT NULL AND disabled = 0 ORDER BY id LIMIT 1")
-                .fetch_optional(&st.db)
-                .await
-                .ok()
-                .flatten();
-            if let Some(id) = id {
-                return store::user_by_id(&st.db, id).await.ok().flatten();
+        match store::resolve(&st.db, &st.cfg.addressing.separator, rcpt).await {
+            Ok(Some(r)) if r.user.is_active() => Some(r),
+            Ok(_) => None,
+            Err(e) => {
+                tracing::warn!("recipient lookup failed: {e}");
+                None
             }
         }
-        None
+    }
+
+    /// Refuse a recipient whose quota leaves no room for `size` more bytes:
+    /// a temporary failure while nothing fits any more (RCPT), a permanent
+    /// one for a message that is too large for what is left (DATA).
+    pub(crate) async fn quota_ok(&self, r: &Resolved, size: u64) -> Result<(), Reply> {
+        let st = &self.st;
+        let Some(quota) = r.user.quota(&st.cfg) else {
+            return Ok(());
+        };
+        let used = store::usage(&st.db, r.user.id).await.unwrap_or(0);
+        if used >= quota {
+            return Err(Reply::new(452, "4.2.2 Mailbox full"));
+        }
+        if size > 0 && used + size > quota {
+            return Err(Reply::new(
+                552,
+                "5.2.2 Mailbox full: message exceeds the recipient's storage quota",
+            ));
+        }
+        Ok(())
     }
 
     async fn dnsbl_listed(&self, ip: IpAddr) -> Option<String> {
@@ -159,13 +171,27 @@ impl Handler for MxHandler {
         if self.st.cfg.is_dmarc_report_address(rcpt) {
             return Ok(());
         }
-        match self.resolve_rcpt(rcpt).await {
-            Some(_) => Ok(()),
+        let r = match self.resolve_rcpt(rcpt).await {
+            Some(r) => self.quota_ok(&r, 0).await,
             None => Err(Reply::new(550, "5.1.1 No such user here")),
+        };
+        if r.is_err() {
+            crate::metrics::IN_REJECTED.inc();
         }
+        r
     }
 
     async fn data(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> Result<(), Reply> {
+        let r = self.receive(session, env, data).await;
+        if r.is_err() {
+            crate::metrics::IN_REJECTED.inc();
+        }
+        r
+    }
+}
+
+impl MxHandler {
+    async fn receive(&self, session: &Session, env: &Envelope, data: Vec<u8>) -> Result<(), Reply> {
         let st = &self.st;
         let received_count = data
             .split(|&b| b == b'\n')
@@ -208,14 +234,18 @@ impl Handler for MxHandler {
                 }
                 continue;
             }
-            let Some(user) = self.resolve_rcpt(rcpt).await else {
+            let Some(r) = self.resolve_rcpt(rcpt).await else {
                 continue;
             };
-            if !seen.insert(user.id) {
+            if !seen.insert(r.user.id) {
                 continue;
             }
+            // SMTP has one reply for all recipients: a full mailbox refuses
+            // the message for everyone, as a DMARC refusal does.
+            self.quota_ok(&r, raw.len() as u64).await?;
+            let user = &r.user;
             match policy::check(st, user.id, rcpt, from.as_deref(), short.as_deref(), spam).await {
-                Decision::Deliver { spam } => plan.push((rcpt, user, spam)),
+                Decision::Deliver { spam } => plan.push((r, spam)),
                 d => {
                     tracing::info!(
                         from = from.as_deref().unwrap_or(""),
@@ -231,10 +261,17 @@ impl Handler for MxHandler {
         if report {
             crate::dmarc_reports::receive(&st.db, &st.cfg, &data).await;
         }
-        for (rcpt, user, spam) in plan {
-            if let Err(e) =
-                delivery::deliver_for_address(st, &user, rcpt, raw.clone(), short.clone(), spam)
-                    .await
+        for (r, spam) in plan {
+            let user = &r.user;
+            if let Err(e) = delivery::deliver_for_address(
+                st,
+                &r,
+                Some(env.mail_from.as_str()),
+                raw.clone(),
+                short.clone(),
+                spam,
+            )
+            .await
             {
                 tracing::error!(user = user.username, "delivery failed: {e}");
                 return Err(Reply::temp_fail("4.3.0 Temporary failure storing message"));

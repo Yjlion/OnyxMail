@@ -29,6 +29,8 @@ pub struct User {
     /// Sealed TOTP secret (see `totp::seal`) when 2FA is enabled.
     pub totp_secret: Option<Vec<u8>>,
     pub totp_last_step: i64,
+    /// Own storage quota: None follows the server default, 0 is unlimited.
+    pub quota_bytes: Option<i64>,
 }
 
 impl User {
@@ -37,12 +39,21 @@ impl User {
         !self.disabled && self.public_key.is_some() && self.auth_hash.is_some()
     }
 
+    /// The storage quota that applies, in bytes; None when unlimited.
+    pub fn quota(&self, cfg: &crate::config::Config) -> Option<u64> {
+        let q = match self.quota_bytes {
+            Some(q) => q.max(0) as u64,
+            None => cfg.limits.default_quota,
+        };
+        (q > 0).then_some(q)
+    }
+
     pub fn prefs(&self) -> onyx_proto::Prefs {
         serde_json::from_str(&self.prefs).unwrap_or_default()
     }
 }
 
-const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_last_step";
+const USER_COLS: &str = "id, username, display_name, salt, kdf_m, kdf_t, kdf_p, auth_hash, public_key, fingerprint, locked_key, is_admin, disabled, prefs, totp_secret, totp_last_step, quota_bytes";
 
 pub async fn user_by_id(db: &SqlitePool, id: i64) -> Result<Option<User>> {
     Ok(sqlx::query_as::<_, User>(AssertSqlSafe(format!(
@@ -62,29 +73,181 @@ pub async fn user_by_name(db: &SqlitePool, username: &str) -> Result<Option<User
     .await?)
 }
 
-/// Resolve a primary address or alias to its user.
+/// Resolve a primary address, alias or masked address (exactly) to its user.
 pub async fn user_by_address(db: &SqlitePool, addr: &str) -> Result<Option<User>> {
-    let addr = crate::util::normalize_address(addr);
-    if let Some(u) = user_by_name(db, &addr).await? {
-        return Ok(Some(u));
+    Ok(lookup_exact(db, &crate::util::normalize_address(addr))
+        .await?
+        .map(|(u, _)| u))
+}
+
+/// How a recipient address reached its user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    Primary,
+    Alias,
+    Masked,
+    CatchAll,
+    /// postmaster@ or abuse@ without a mailbox of their own.
+    Postmaster,
+}
+
+/// A recipient address resolved to a local user.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub user: User,
+    /// The address that matched, without its tag (for a catch-all: the
+    /// address as sent).
+    pub address: String,
+    /// The `+tag` part, if the address had one.
+    pub tag: Option<String>,
+    pub via: Via,
+    /// The address as given (normalized).
+    pub original: String,
+}
+
+async fn lookup_exact(db: &SqlitePool, addr: &str) -> Result<Option<(User, Via)>> {
+    if let Some(u) = user_by_name(db, addr).await? {
+        return Ok(Some((u, Via::Primary)));
     }
-    let mut id: Option<i64> = sqlx::query_scalar("SELECT user_id FROM aliases WHERE address = ?")
-        .bind(&addr)
+    let alias: Option<i64> = sqlx::query_scalar("SELECT user_id FROM aliases WHERE address = ?")
+        .bind(addr)
         .fetch_optional(db)
         .await?;
-    if id.is_none() {
-        // A masked address, unless it was deleted.
-        id = sqlx::query_scalar(
-            "SELECT user_id FROM masked_addresses WHERE address = ? AND state != 'deleted'",
-        )
-        .bind(&addr)
-        .fetch_optional(db)
-        .await?;
+    if let Some(id) = alias {
+        return Ok(user_by_id(db, id).await?.map(|u| (u, Via::Alias)));
     }
-    match id {
-        Some(id) => user_by_id(db, id).await,
+    // A masked address, unless it was deleted.
+    let masked: Option<i64> = sqlx::query_scalar(
+        "SELECT user_id FROM masked_addresses WHERE address = ? AND state != 'deleted'",
+    )
+    .bind(addr)
+    .fetch_optional(db)
+    .await?;
+    match masked {
+        Some(id) => Ok(user_by_id(db, id).await?.map(|u| (u, Via::Masked))),
         None => Ok(None),
     }
+}
+
+async fn masked_deleted(db: &SqlitePool, addr: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar::<_, i64>(
+        "SELECT 1 FROM masked_addresses WHERE address = ? AND state = 'deleted'",
+    )
+    .bind(addr)
+    .fetch_optional(db)
+    .await?
+    .is_some())
+}
+
+/// Split `local+tag@domain` into (`local@domain`, `tag`). None when the
+/// address has no tag (or `separator` is empty).
+pub fn split_tag(addr: &str, separator: &str) -> Option<(String, String)> {
+    if separator.is_empty() {
+        return None;
+    }
+    let (local, domain) = addr.rsplit_once('@')?;
+    let (base, tag) = local.split_once(separator)?;
+    if base.is_empty() {
+        return None;
+    }
+    Some((format!("{base}@{domain}"), tag.to_string()))
+}
+
+/// Find the user that receives mail for `addr`, in this order: the exact
+/// address (a user, alias or masked address); the address without its
+/// `+tag`; postmaster@ and abuse@ (the first admin); the domain's
+/// catch-all. A deleted masked address (with or without a tag) is never
+/// caught by anything. The user may be inactive: callers check.
+pub async fn resolve(db: &SqlitePool, separator: &str, addr: &str) -> Result<Option<Resolved>> {
+    let addr = crate::util::normalize_address(addr);
+    let original = addr.clone();
+    let found = |(user, via): (User, Via), address: String, tag: Option<String>| Resolved {
+        user,
+        address,
+        tag,
+        via,
+        original: original.clone(),
+    };
+    if let Some(hit) = lookup_exact(db, &addr).await? {
+        return Ok(Some(found(hit, addr, None)));
+    }
+    if masked_deleted(db, &addr).await? {
+        return Ok(None);
+    }
+    let mut base = addr.clone();
+    let mut tag = None;
+    if let Some((b, t)) = split_tag(&addr, separator) {
+        if let Some(hit) = lookup_exact(db, &b).await? {
+            return Ok(Some(found(hit, b, Some(t))));
+        }
+        if masked_deleted(db, &b).await? {
+            return Ok(None);
+        }
+        base = b;
+        tag = Some(t);
+    }
+    let Some((local, domain)) = base.rsplit_once('@') else {
+        return Ok(None);
+    };
+    if local == "postmaster" || local == "abuse" {
+        let id: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE is_admin = 1 AND public_key IS NOT NULL AND disabled = 0 ORDER BY id LIMIT 1",
+        )
+        .fetch_optional(db)
+        .await?;
+        if let Some(u) = match id {
+            Some(id) => user_by_id(db, id).await?,
+            None => None,
+        } {
+            return Ok(Some(found((u, Via::Postmaster), base, tag)));
+        }
+    }
+    let catch: Option<i64> = sqlx::query_scalar("SELECT user_id FROM catchall WHERE domain = ?")
+        .bind(domain)
+        .fetch_optional(db)
+        .await?;
+    match catch {
+        Some(id) => Ok(user_by_id(db, id)
+            .await?
+            .map(|u| found((u, Via::CatchAll), addr, None))),
+        None => Ok(None),
+    }
+}
+
+/// Bytes of (encrypted) mail the user stores.
+/// Bytes stored for a user: their messages and their password-protected
+/// messages for outside recipients.
+pub async fn usage(db: &SqlitePool, user_id: i64) -> Result<u64> {
+    let n: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(SUM(size), 0) FROM messages WHERE user_id = ?)
+              + (SELECT COALESCE(SUM(size), 0) FROM external_messages WHERE user_id = ?)",
+    )
+    .bind(user_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    Ok(n.max(0) as u64)
+}
+
+/// Refuse to store `extra` more bytes for `user` when that would exceed
+/// their quota. `whose` names the mailbox in the error ("your", or the
+/// recipient's address).
+pub async fn check_quota(
+    st: &AppState,
+    user: &User,
+    extra: u64,
+    whose: Option<&str>,
+) -> Result<()> {
+    let Some(quota) = user.quota(&st.cfg) else {
+        return Ok(());
+    };
+    if usage(&st.db, user.id).await? + extra > quota {
+        return Err(Error::QuotaExceeded(match whose {
+            None => "your mailbox is full: delete some mail (and empty the Trash) first".into(),
+            Some(a) => format!("the mailbox of {a} is full"),
+        }));
+    }
+    Ok(())
 }
 
 pub async fn addresses(db: &SqlitePool, user: &User) -> Result<Vec<String>> {
@@ -843,12 +1006,17 @@ pub(crate) async fn delete_message_tx(
     Ok((m, hash))
 }
 
+/// Whether a blob is still in use; bind the hash twice.
+pub(crate) const BLOB_REFERENCED: &str = "SELECT 1 FROM messages WHERE blob_hash = ?
+     UNION ALL SELECT 1 FROM external_messages WHERE blob_hash = ? LIMIT 1";
+
 pub(crate) async fn gc_blob(st: &AppState, hash: &str) -> Result<()> {
-    let refs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE blob_hash = ?")
+    let used: Option<i64> = sqlx::query_scalar(BLOB_REFERENCED)
         .bind(hash)
-        .fetch_one(&st.db)
+        .bind(hash)
+        .fetch_optional(&st.db)
         .await?;
-    if refs == 0 {
+    if used.is_none() {
         st.blobs.delete(hash).await;
     }
     Ok(())
