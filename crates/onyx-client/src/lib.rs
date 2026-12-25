@@ -16,6 +16,7 @@ pub mod archive;
 pub mod html;
 pub mod peers;
 pub mod pgpmime;
+pub mod push;
 pub mod rules;
 
 pub use peers::{KeySource, Learned, PeerKey};

@@ -16,6 +16,7 @@ pub fn SettingsPage() -> impl IntoView {
             <StorageCard />
             <AppearanceCard />
             <SearchCard />
+            <crate::push::PushCard />
             <PasswordCard />
             <TwoFactorCard />
             <PasskeysCard />
@@ -301,6 +302,7 @@ fn PasswordCard() -> impl IntoView {
                     current.set(String::new());
                     new.set(String::new());
                     new2.set(String::new());
+                    crate::push::renew();
                     ctx.info(t("settings.password_changed"));
                 }
                 Err(e) if e.is_unauthorized() => err.set(Some(t("settings.current_wrong").into())),

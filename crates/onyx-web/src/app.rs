@@ -25,6 +25,7 @@ pub fn App() -> impl IntoView {
     let on_hash = Closure::<dyn Fn()>::new(move || ctx.route.set(Route::parse(&util::hash())));
     let _ = util::window()
         .add_event_listener_with_callback("hashchange", on_hash.as_ref().unchecked_ref());
+    crate::push::listen();
     on_hash.forget();
     crate::menu::install_closers(ctx);
 

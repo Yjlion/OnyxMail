@@ -48,6 +48,9 @@ pub struct Config {
     /// Looking up keys of outside recipients.
     #[serde(default)]
     pub keys: KeysConfig,
+    /// Notifications of new mail in the browser.
+    #[serde(default)]
+    pub push: PushConfig,
     /// Prometheus metrics endpoint; off when absent.
     #[serde(default)]
     pub metrics: Option<MetricsConfig>,
@@ -126,6 +129,28 @@ impl Default for KeysConfig {
     fn default() -> Self {
         Self {
             proton_lookup: true,
+        }
+    }
+}
+
+/// Notifications through the browsers' push services (see `crate::push`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushConfig {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Also send to push services on private addresses or without HTTPS,
+    /// for a push service in your own network. Users choose the address,
+    /// so this lets them make the server send requests there.
+    #[serde(default)]
+    pub allow_private_endpoints: bool,
+}
+
+impl Default for PushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_private_endpoints: false,
         }
     }
 }

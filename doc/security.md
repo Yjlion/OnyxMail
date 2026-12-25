@@ -50,6 +50,15 @@ The test suite checks that no message text or subject is ever written to the dat
 
 Anyone who has the link can download the ciphertext and try passwords offline, as fast as their hardware allows; rate limits do not help against that. The key is derived with Argon2 (64 MiB, 3 passes), which makes each guess expensive, but a short or common password can still be found. The composer asks for at least 8 characters and shows a strength meter. Tell recipients the password another way (phone, in person, a chat app), never in the same email. The link token is 256 random bits, kept in the part of the URL after `#`, so it is not sent to the server in requests or in a `Referer` header. Links expire after at most 28 days and can be revoked at any time from the Sent copy. Recipients can only read: they cannot reply through the page.
 
+### Notifications
+
+Browser notifications go through the push service of the browser's maker (Mozilla, Google, Apple, Microsoft). They are off until you switch them on in a browser.
+
+- A notification holds the time, the number of new messages, internal folder and message numbers, and, if you allow it, the sender's address. It never holds the subject or text.
+- It is encrypted to a key that only your browser has (RFC 8291). The push service sees the address of your server, that something was sent to your browser, when, and its approximate size.
+- The server stores the push address of each browser, its public key and its label unencrypted. The push address identifies the browser to its push service.
+- Because users choose the push address, the server sends only over HTTPS to host names that resolve to public addresses, and does not follow redirects.
+
 ### Exports
 
 Exports are made on your device; the server never sees the password or the decrypted files. The password is stretched with Argon2id and the file is encrypted with AES-256 in OCB mode, so changes to it are detected. An export without a password is plain text: anyone who gets it can read all your mail. Flags in imported files are read from headers such as `X-Keywords`, which are removed from the stored message.

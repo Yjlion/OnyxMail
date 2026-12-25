@@ -136,7 +136,7 @@ pub async fn dispatch(
             None => store::mailbox_by_role(&st.db, rcpt.user.id, folder).await?,
         };
         flags.push(flag::INTERNAL.to_string());
-        store::insert_message(
+        let m = store::insert_message(
             st,
             rcpt.user.id,
             inbox,
@@ -146,6 +146,9 @@ pub async fn dispatch(
             &d.copy.summary.0,
         )
         .await?;
+        if let Some(p) = &st.push {
+            p.new_mail(rcpt.user.id, folder, &m, &from);
+        }
         delivered_internal += 1;
         crate::autoreply::maybe_reply(
             st,

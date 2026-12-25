@@ -19,6 +19,8 @@ use crate::util::now;
 pub mod kind {
     /// A correspondent's key learned from their mail (opaque).
     pub const PEER_KEY: &str = "peer-key";
+    /// A browser that gets notifications.
+    pub const PUSH: &str = "push";
 }
 
 /// How long the row of a deleted item is kept.
@@ -167,6 +169,21 @@ pub async fn put(conn: &mut SqliteConnection, user_id: i64, mut it: Item) -> Res
     let op = repl::Op::ItemPut(Box::new(ItemPut { user, item: it }));
     repl::log(conn, &op).await?;
     Ok(modseq)
+}
+
+/// Delete everything of one kind.
+pub async fn delete_kind(conn: &mut SqliteConnection, user_id: i64, kind: &str) -> Result<()> {
+    let tags: Vec<(String, String)> = sqlx::query_as(
+        "SELECT parent, tag FROM items WHERE user_id = ? AND kind = ? AND length(data) > 0",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (parent, tag) in tags {
+        delete(conn, user_id, kind, &parent, &tag).await?;
+    }
+    Ok(())
 }
 
 /// Delete an item; `NotFound` if there is none.

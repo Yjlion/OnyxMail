@@ -415,6 +415,38 @@ pub struct PeerKeyItem {
     pub data: B64,
 }
 
+// ---------- notifications ----------
+
+/// The key a browser needs to subscribe to notifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushKeyResponse {
+    /// Uncompressed P-256 point, base64url. None when the server does not
+    /// offer notifications.
+    pub key: Option<String>,
+}
+
+/// A browser's push subscription, as `PushSubscription.toJSON()` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushSubscribeRequest {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    /// Put the sender's address in the notification.
+    #[serde(default)]
+    pub show_sender: bool,
+    /// What the user sees in the list of devices.
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushDevice {
+    pub id: String,
+    pub label: String,
+    pub show_sender: bool,
+    pub created_at: i64,
+}
+
 // ---------- mailboxes ----------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

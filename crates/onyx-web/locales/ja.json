@@ -699,5 +699,22 @@
   "search.resume": "再開",
   "search.retry": "再試行",
   "search.delete": "インデックスを削除",
-  "search.delete_confirm": "この端末の検索インデックスを削除しますか？再び有効にするまで本文検索はオフになります。"
+  "search.delete_confirm": "この端末の検索インデックスを削除しますか？再び有効にするまで本文検索はオフになります。",
+  "push.title": "通知",
+  "push.hint": "このページを閉じていても新着メールの通知を受け取れます。件名や本文は決して含まれず、暗号化されているため、ブラウザー提供元のプッシュサービスは差出人を読めません。",
+  "push.enable": "この端末で新着メールを通知する",
+  "push.show_sender": "差出人のアドレスを表示する",
+  "push.devices": "通知が有効な端末",
+  "push.this_device": "この端末",
+  "push.since": "{date} から",
+  "push.remove": "削除",
+  "push.denied": "ブラウザーが通知を許可しませんでした。ブラウザーの設定でこのサイトの通知を許可してから、もう一度お試しください。",
+  "push.failed": "ブラウザーで通知を有効にできませんでした。",
+  "push.server_off": "このサーバーでは通知が無効になっています。",
+  "push.unsupported": "このブラウザーではここで通知を使えません。HTTPS が必要で、多くのブラウザーはプライベートウィンドウでは通知をブロックします。",
+  "push.install_first": "iPhone と iPad では、まず OnyxMail をホーム画面に追加し（共有 → ホーム画面に追加）、そこから開いてください。",
+  "push.one": "新着メッセージ",
+  "push.from": "{from} からの新着メッセージ",
+  "push.many": "新着メッセージ {n} 件",
+  "push.reminder": "{time} に予定があります"
 }

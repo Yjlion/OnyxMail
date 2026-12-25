@@ -699,5 +699,22 @@
   "search.resume": "Reanudar",
   "search.retry": "Reintentar",
   "search.delete": "Eliminar índice",
-  "search.delete_confirm": "¿Eliminar el índice de búsqueda de este dispositivo? La búsqueda en el contenido seguirá desactivada hasta que la vuelvas a activar."
+  "search.delete_confirm": "¿Eliminar el índice de búsqueda de este dispositivo? La búsqueda en el contenido seguirá desactivada hasta que la vuelvas a activar.",
+  "push.title": "Notificaciones",
+  "push.hint": "Recibe una notificación cuando llegue correo, aunque esta página esté cerrada. Nunca incluye el asunto ni el texto y va cifrada, así que el servicio push del navegador no puede leer quién te escribe.",
+  "push.enable": "Avisarme del correo nuevo en este dispositivo",
+  "push.show_sender": "Mostrar la dirección del remitente",
+  "push.devices": "Dispositivos con notificaciones",
+  "push.this_device": "este dispositivo",
+  "push.since": "desde {date}",
+  "push.remove": "Quitar",
+  "push.denied": "El navegador no permitió las notificaciones. Permítelas para este sitio en los ajustes del navegador e inténtalo de nuevo.",
+  "push.failed": "El navegador no pudo activar las notificaciones.",
+  "push.server_off": "Las notificaciones están desactivadas en este servidor.",
+  "push.unsupported": "Este navegador no admite notificaciones aquí. Necesitan HTTPS y suelen bloquearse en ventanas privadas.",
+  "push.install_first": "En iPhone y iPad, primero añade OnyxMail a la pantalla de inicio (Compartir, luego Añadir a pantalla de inicio) y ábrelo desde allí.",
+  "push.one": "Mensaje nuevo",
+  "push.from": "Mensaje nuevo de {from}",
+  "push.many": "{n} mensajes nuevos",
+  "push.reminder": "Evento a las {time}"
 }

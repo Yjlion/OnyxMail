@@ -334,6 +334,7 @@ pub async fn set_disabled(pool: &SqlitePool, user_id: i64, disabled: bool) -> an
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+        crate::items::delete_kind(&mut tx, user_id, crate::items::kind::PUSH).await?;
     }
     repl::log_user(&mut tx, user_id).await?;
     tx.commit().await?;

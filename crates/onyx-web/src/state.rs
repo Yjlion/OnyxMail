@@ -240,6 +240,7 @@ impl Ctx {
         crate::masked::reload(*self);
         crate::search::start(*self);
         crate::filters::run_soon(*self);
+        crate::push::renew();
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -273,6 +274,7 @@ impl Ctx {
         navigate("#/login");
         if let Some(s) = s {
             spawn_local(async move {
+                crate::push::sign_out(&s).await;
                 let _ = s.logout().await;
             });
         }

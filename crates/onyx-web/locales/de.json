@@ -699,5 +699,22 @@
   "search.resume": "Fortsetzen",
   "search.retry": "Erneut versuchen",
   "search.delete": "Index löschen",
-  "search.delete_confirm": "Den Suchindex auf diesem Gerät löschen? Die Inhaltssuche bleibt aus, bis du sie wieder aktivierst."
+  "search.delete_confirm": "Den Suchindex auf diesem Gerät löschen? Die Inhaltssuche bleibt aus, bis du sie wieder aktivierst.",
+  "push.title": "Benachrichtigungen",
+  "push.hint": "Erhalte eine Benachrichtigung bei neuer Mail, auch wenn diese Seite geschlossen ist. Betreff und Text stehen nie darin, und sie ist verschlüsselt: Der Push-Dienst des Browserherstellers kann nicht lesen, wer dir schreibt.",
+  "push.enable": "Auf diesem Gerät über neue Mail benachrichtigen",
+  "push.show_sender": "Adresse des Absenders anzeigen",
+  "push.devices": "Geräte mit Benachrichtigungen",
+  "push.this_device": "dieses Gerät",
+  "push.since": "seit {date}",
+  "push.remove": "Entfernen",
+  "push.denied": "Der Browser hat Benachrichtigungen nicht erlaubt. Erlaube sie für diese Seite in den Browsereinstellungen und versuche es erneut.",
+  "push.failed": "Der Browser konnte die Benachrichtigungen nicht einschalten.",
+  "push.server_off": "Benachrichtigungen sind auf diesem Server ausgeschaltet.",
+  "push.unsupported": "Dieser Browser unterstützt hier keine Benachrichtigungen. Sie brauchen HTTPS, und in privaten Fenstern sind sie meist gesperrt.",
+  "push.install_first": "Auf iPhone und iPad füge OnyxMail zuerst zum Home-Bildschirm hinzu (Teilen, dann Zum Home-Bildschirm) und öffne es dort.",
+  "push.one": "Neue Nachricht",
+  "push.from": "Neue Nachricht von {from}",
+  "push.many": "{n} neue Nachrichten",
+  "push.reminder": "Termin um {time}"
 }

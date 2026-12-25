@@ -43,6 +43,9 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/keys/lookup?email=` | How to reach a recipient: local key, WKD key, key from Proton's key server, or none (`source`). |
 | GET | `/peer-keys` | Keys the client learned from mail: `[{tag, data}]`. `tag` is a keyed hash of the address (64 hex digits) that only the client can compute; `data` is an OpenPGP message encrypted to the account. |
 | GET/PUT/DELETE | `/peer-keys/{tag}` | Read, store (body: `data` as a base64 string) or forget one. |
+| GET | `/push/key` | The server's public key for push subscriptions (`{"key": null}` when notifications are off). |
+| GET/POST | `/push/subscriptions` | Browsers that get notifications: `[{id, label, show_sender, created_at}]` / add or renew one (`{endpoint, p256dh, auth, show_sender, label}`). |
+| DELETE | `/push/subscriptions/{id}` | Remove one. `id` is the SHA-256 of the endpoint, in hex. |
 
 ## Mail
 

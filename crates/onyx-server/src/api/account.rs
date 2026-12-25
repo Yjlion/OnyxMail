@@ -328,6 +328,8 @@ pub async fn change_password(
         .bind(sha256_hex(a.token.as_bytes()))
         .execute(&mut *tx)
         .await?;
+    // Their notifications stop too. The client in use signs up again.
+    crate::items::delete_kind(&mut tx, a.user.id, crate::items::kind::PUSH).await?;
     crate::replication::log_user(&mut tx, a.user.id).await?;
     tx.commit().await?;
     Ok(Json(serde_json::json!({})))

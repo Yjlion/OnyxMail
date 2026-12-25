@@ -699,5 +699,22 @@
   "search.resume": "继续",
   "search.retry": "重试",
   "search.delete": "删除索引",
-  "search.delete_confirm": "删除此设备上的搜索索引？内容搜索将保持关闭，直到你再次启用。"
+  "search.delete_confirm": "删除此设备上的搜索索引？内容搜索将保持关闭，直到你再次启用。",
+  "push.title": "通知",
+  "push.hint": "有新邮件时收到通知，即使此页面已关闭。通知绝不包含主题或正文，并且经过加密，浏览器厂商的推送服务无法读取是谁写给您的。",
+  "push.enable": "在此设备上通知我新邮件",
+  "push.show_sender": "显示发件人地址",
+  "push.devices": "已开启通知的设备",
+  "push.this_device": "此设备",
+  "push.since": "自 {date}",
+  "push.remove": "移除",
+  "push.denied": "浏览器未允许通知。请在浏览器设置中允许此网站的通知，然后重试。",
+  "push.failed": "浏览器无法开启通知。",
+  "push.server_off": "此服务器已关闭通知。",
+  "push.unsupported": "此浏览器在这里不支持通知。通知需要 HTTPS，且多数浏览器在隐私窗口中会阻止通知。",
+  "push.install_first": "在 iPhone 和 iPad 上，请先将 OnyxMail 添加到主屏幕（共享，然后添加到主屏幕），再从那里打开。",
+  "push.one": "新邮件",
+  "push.from": "来自 {from} 的新邮件",
+  "push.many": "{n} 封新邮件",
+  "push.reminder": "{time} 有日程"
 }

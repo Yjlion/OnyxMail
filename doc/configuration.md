@@ -128,6 +128,15 @@ Catch-all addresses are set per domain by an administrator: in **Administration 
 
 The server always asks the recipient's own domain first (Web Key Directory). Answers are kept in memory for an hour, or 10 minutes when no key was found.
 
+## `[push]`: browser notifications
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Let users switch on [notifications](web-client.md#settings) of new mail in their browser. |
+| `allow_private_endpoints` | `false` | Also send to push services on private addresses, by IP address, or without HTTPS. Only for a push service in your own network: users choose the address, so this lets them make the server send requests into it. |
+
+The server connects to the push services directly over HTTPS (port 443), for example `updates.push.services.mozilla.com`, `fcm.googleapis.com` and `web.push.apple.com`. It gives them `postmaster@` your first domain as the contact address. The key that identifies the server is derived from `server.secret`; if that file changes, browsers subscribe again the next time OnyxMail is opened in them.
+
 ## `[limits]`
 
 | Key | Default | Meaning |

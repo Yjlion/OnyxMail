@@ -699,5 +699,22 @@
   "search.resume": "Återuppta",
   "search.retry": "Försök igen",
   "search.delete": "Radera index",
-  "search.delete_confirm": "Radera sökindexet på den här enheten? Innehållssökningen är avstängd tills du aktiverar den igen."
+  "search.delete_confirm": "Radera sökindexet på den här enheten? Innehållssökningen är avstängd tills du aktiverar den igen.",
+  "push.title": "Aviseringar",
+  "push.hint": "Få en avisering om ny e-post även när sidan är stängd. Den innehåller aldrig ämne eller text och är krypterad, så webbläsartillverkarens pushtjänst kan inte läsa vem som skrev.",
+  "push.enable": "Avisera om ny e-post på den här enheten",
+  "push.show_sender": "Visa avsändarens adress",
+  "push.devices": "Enheter med aviseringar",
+  "push.this_device": "den här enheten",
+  "push.since": "sedan {date}",
+  "push.remove": "Ta bort",
+  "push.denied": "Webbläsaren tillät inte aviseringar. Tillåt dem för webbplatsen i webbläsarens inställningar och försök igen.",
+  "push.failed": "Webbläsaren kunde inte slå på aviseringar.",
+  "push.server_off": "Aviseringar är avstängda på den här servern.",
+  "push.unsupported": "Webbläsaren stöder inte aviseringar här. De kräver HTTPS och blockeras oftast i privata fönster.",
+  "push.install_first": "På iPhone och iPad: lägg först till OnyxMail på hemskärmen (Dela, sedan Lägg till på hemskärmen) och öppna det därifrån.",
+  "push.one": "Nytt meddelande",
+  "push.from": "Nytt meddelande från {from}",
+  "push.many": "{n} nya meddelanden",
+  "push.reminder": "Händelse kl. {time}"
 }

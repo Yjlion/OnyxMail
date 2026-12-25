@@ -92,6 +92,13 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         .user_agent(concat!("OnyxMail/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(10))
         .build()?;
+    let push = crate::push::Pusher::new(
+        &cfg.push,
+        cfg.replication.as_ref().map_or("", |r| &r.node_id),
+        cfg.domains.first().unwrap_or(&cfg.hostname),
+        &secret,
+        db.clone(),
+    )?;
     Ok(Arc::new(AppState {
         cfg,
         db,
@@ -106,6 +113,7 @@ pub async fn build_state(cfg: Config, dns: bool) -> anyhow::Result<State> {
         login_limiter: crate::ratelimit::Limiter::new(10, Duration::from_secs(900)),
         webauthn_used: Default::default(),
         key_cache: Default::default(),
+        push,
         external_limiter: crate::ratelimit::Limiter::new(60, Duration::from_secs(600)),
         acme_challenges: Default::default(),
         tls: Default::default(),

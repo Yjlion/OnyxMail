@@ -12,6 +12,7 @@ mod keys;
 mod masked;
 mod passkeys;
 mod peer_keys;
+mod push;
 
 pub use keys::KeyCache;
 
@@ -92,6 +93,12 @@ pub fn router(st: State) -> Router {
         .route("/masked", get(masked::list).post(masked::create))
         .route("/masked/{id}", axum::routing::patch(masked::update))
         .route("/keys/lookup", get(keys::lookup))
+        .route("/push/key", get(push::key))
+        .route("/push/subscriptions", get(push::list).post(push::subscribe))
+        .route(
+            "/push/subscriptions/{id}",
+            axum::routing::delete(push::remove),
+        )
         .route("/peer-keys", get(peer_keys::list))
         .route(
             "/peer-keys/{tag}",

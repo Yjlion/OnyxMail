@@ -699,5 +699,22 @@
   "search.resume": "Wznów",
   "search.retry": "Spróbuj ponownie",
   "search.delete": "Usuń indeks",
-  "search.delete_confirm": "Usunąć indeks wyszukiwania na tym urządzeniu? Wyszukiwanie w treści pozostanie wyłączone, dopóki go nie włączysz."
+  "search.delete_confirm": "Usunąć indeks wyszukiwania na tym urządzeniu? Wyszukiwanie w treści pozostanie wyłączone, dopóki go nie włączysz.",
+  "push.title": "Powiadomienia",
+  "push.hint": "Otrzymuj powiadomienia o nowej poczcie, nawet gdy ta strona jest zamknięta. Nigdy nie zawierają tematu ani treści i są szyfrowane, więc usługa push producenta przeglądarki nie odczyta, kto pisze.",
+  "push.enable": "Powiadamiaj o nowej poczcie na tym urządzeniu",
+  "push.show_sender": "Pokazuj adres nadawcy",
+  "push.devices": "Urządzenia z powiadomieniami",
+  "push.this_device": "to urządzenie",
+  "push.since": "od {date}",
+  "push.remove": "Usuń",
+  "push.denied": "Przeglądarka nie zezwoliła na powiadomienia. Zezwól na nie dla tej witryny w ustawieniach przeglądarki i spróbuj ponownie.",
+  "push.failed": "Przeglądarka nie mogła włączyć powiadomień.",
+  "push.server_off": "Powiadomienia są wyłączone na tym serwerze.",
+  "push.unsupported": "Ta przeglądarka nie obsługuje tu powiadomień. Wymagają HTTPS, a w oknach prywatnych są zwykle blokowane.",
+  "push.install_first": "Na iPhonie i iPadzie najpierw dodaj OnyxMail do ekranu początkowego (Udostępnij, potem Do ekranu początkowego) i otwórz stamtąd.",
+  "push.one": "Nowa wiadomość",
+  "push.from": "Nowa wiadomość od {from}",
+  "push.many": "Nowe wiadomości: {n}",
+  "push.reminder": "Wydarzenie o {time}"
 }

@@ -370,9 +370,70 @@ pub fn password_strength(pw: &str) -> u8 {
     }
 }
 
+/// The browser and system in a `User-Agent`, such as "Firefox, Linux".
+pub fn browser_label(ua: &str) -> String {
+    let first =
+        |list: &[(&str, &'static str)]| list.iter().find(|(k, _)| ua.contains(k)).map(|(_, v)| *v);
+    // Order matters: most browsers also claim to be Chrome or Safari.
+    let browser = first(&[
+        ("Firefox/", "Firefox"),
+        ("FxiOS/", "Firefox"),
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("SamsungBrowser/", "Samsung Internet"),
+        ("CriOS/", "Chrome"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+    ]);
+    let system = first(&[
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("Mac OS X", "Mac"),
+        ("CrOS", "ChromeOS"),
+        ("Linux", "Linux"),
+    ]);
+    match (browser, system) {
+        (Some(b), Some(s)) => format!("{b}, {s}"),
+        (b, s) => b.or(s).unwrap_or("Browser").to_string(),
+    }
+}
+
+/// How the server names a push subscription.
+pub fn push_id(endpoint: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(endpoint)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_labels() {
+        for (ua, label) in [
+            (
+                "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                "Firefox, Linux",
+            ),
+            (
+                "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/140.0 Safari/537.36 Edg/140.0",
+                "Edge, Windows",
+            ),
+            (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1",
+                "Safari, iPhone",
+            ),
+            ("curl", "Browser"),
+        ] {
+            assert_eq!(super::browser_label(ua), label);
+        }
+        assert!(super::push_id("").starts_with("e3b0c442"));
+    }
 
     #[test]
     fn secure_route_and_strength() {

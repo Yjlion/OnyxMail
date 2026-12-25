@@ -699,5 +699,22 @@
   "search.resume": "Hervatten",
   "search.retry": "Opnieuw proberen",
   "search.delete": "Index verwijderen",
-  "search.delete_confirm": "De zoekindex op dit apparaat verwijderen? Zoeken in inhoud blijft uit tot je het weer inschakelt."
+  "search.delete_confirm": "De zoekindex op dit apparaat verwijderen? Zoeken in inhoud blijft uit tot je het weer inschakelt.",
+  "push.title": "Meldingen",
+  "push.hint": "Krijg een melding bij nieuwe mail, ook als deze pagina gesloten is. Onderwerp en tekst staan er nooit in, en de melding is versleuteld, zodat de pushdienst van de browsermaker niet kan lezen wie je schreef.",
+  "push.enable": "Meld nieuwe mail op dit apparaat",
+  "push.show_sender": "Adres van de afzender tonen",
+  "push.devices": "Apparaten met meldingen",
+  "push.this_device": "dit apparaat",
+  "push.since": "sinds {date}",
+  "push.remove": "Verwijderen",
+  "push.denied": "De browser stond geen meldingen toe. Sta ze voor deze site toe in de browserinstellingen en probeer het opnieuw.",
+  "push.failed": "De browser kon meldingen niet inschakelen.",
+  "push.server_off": "Meldingen staan uit op deze server.",
+  "push.unsupported": "Deze browser ondersteunt hier geen meldingen. Ze vereisen HTTPS, en de meeste browsers blokkeren ze in privévensters.",
+  "push.install_first": "Zet OnyxMail op iPhone en iPad eerst op het beginscherm (Deel, dan Zet op beginscherm) en open het daar.",
+  "push.one": "Nieuw bericht",
+  "push.from": "Nieuw bericht van {from}",
+  "push.many": "{n} nieuwe berichten",
+  "push.reminder": "Afspraak om {time}"
 }

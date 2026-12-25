@@ -699,5 +699,22 @@
   "search.resume": "Reprendre",
   "search.retry": "Réessayer",
   "search.delete": "Supprimer l’index",
-  "search.delete_confirm": "Supprimer l’index de recherche sur cet appareil ? La recherche dans le contenu reste désactivée jusqu’à ce que vous la réactiviez."
+  "search.delete_confirm": "Supprimer l’index de recherche sur cet appareil ? La recherche dans le contenu reste désactivée jusqu’à ce que vous la réactiviez.",
+  "push.title": "Notifications",
+  "push.hint": "Recevez une notification à l’arrivée d’un message, même si cette page est fermée. Elle ne contient jamais l’objet ni le texte, et elle est chiffrée : le service push de l’éditeur du navigateur ne peut pas lire qui vous écrit.",
+  "push.enable": "Me notifier des nouveaux messages sur cet appareil",
+  "push.show_sender": "Afficher l’adresse de l’expéditeur",
+  "push.devices": "Appareils avec notifications",
+  "push.this_device": "cet appareil",
+  "push.since": "depuis {date}",
+  "push.remove": "Retirer",
+  "push.denied": "Le navigateur n’a pas autorisé les notifications. Autorisez-les pour ce site dans ses réglages, puis réessayez.",
+  "push.failed": "Le navigateur n’a pas pu activer les notifications.",
+  "push.server_off": "Les notifications sont désactivées sur ce serveur.",
+  "push.unsupported": "Ce navigateur ne prend pas en charge les notifications ici. Elles exigent HTTPS et sont souvent bloquées en navigation privée.",
+  "push.install_first": "Sur iPhone et iPad, ajoutez d’abord OnyxMail à l’écran d’accueil (Partager, puis Sur l’écran d’accueil) et ouvrez-le depuis là.",
+  "push.one": "Nouveau message",
+  "push.from": "Nouveau message de {from}",
+  "push.many": "{n} nouveaux messages",
+  "push.reminder": "Événement à {time}"
 }

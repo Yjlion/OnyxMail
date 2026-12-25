@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 onyx-crypto.workspace = true
 mail-parser = "1"
 base64.workspace = true
+sha2 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 
@@ -44,4 +45,7 @@ web-sys = { version = "0.3", features = [
   "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode",
   "IdbRequest", "IdbOpenDbRequest", "DomStringList", "DomException", "Crypto",
   "SubmitEvent",
+  "ServiceWorkerContainer", "ServiceWorkerRegistration", "PushManager", "PushSubscription",
+  "PushSubscriptionOptionsInit", "PushEncryptionKeyName", "Notification", "NotificationPermission",
+  "Cache", "CacheStorage", "Response", "console",
 ] }

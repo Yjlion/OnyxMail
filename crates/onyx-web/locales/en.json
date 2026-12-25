@@ -699,5 +699,22 @@
   "search.resume": "Resume",
   "search.retry": "Try again",
   "search.delete": "Delete index",
-  "search.delete_confirm": "Delete the search index on this device? Content search stays off until you enable it again."
+  "search.delete_confirm": "Delete the search index on this device? Content search stays off until you enable it again.",
+  "push.title": "Notifications",
+  "push.hint": "Get a notification for new mail, even when this page is closed. It never contains the subject or text, and it is encrypted, so the browser maker’s push service cannot read who wrote to you.",
+  "push.enable": "Notify me about new mail on this device",
+  "push.show_sender": "Show the sender’s address",
+  "push.devices": "Devices with notifications",
+  "push.this_device": "this device",
+  "push.since": "since {date}",
+  "push.remove": "Remove",
+  "push.denied": "The browser did not allow notifications. Allow them for this site in the browser’s settings, then try again.",
+  "push.failed": "The browser could not switch on notifications.",
+  "push.server_off": "Notifications are turned off on this server.",
+  "push.unsupported": "This browser does not support notifications here. They need HTTPS, and most browsers block them in private windows.",
+  "push.install_first": "On iPhone and iPad, first add OnyxMail to the Home Screen (Share, then Add to Home Screen), and open it from there.",
+  "push.one": "New message",
+  "push.from": "New message from {from}",
+  "push.many": "{n} new messages",
+  "push.reminder": "Event at {time}"
 }
