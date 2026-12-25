@@ -1,7 +1,7 @@
 //! Address book and the list of always-accepted senders.
 
 use axum::Json;
-use axum::extract::{Path, State as S};
+use axum::extract::{Path, Query, State as S};
 use onyx_proto::{AllowRequest, ContactRequest, StoredContact};
 
 use crate::auth::AuthUser;
@@ -17,8 +17,21 @@ const MAX_SIGNED_CARD: usize = 32 * 1024;
 /// Largest encrypted card (room for a photo or a key).
 const MAX_ENCRYPTED_CARD: usize = 1024 * 1024;
 
-pub async fn list(S(st): S<State>, a: AuthUser) -> Result<Json<Vec<StoredContact>>> {
-    Ok(Json(contacts::list(&st.db, a.user.id).await?))
+#[derive(serde::Deserialize)]
+pub struct ListQuery {
+    /// Only contacts with this address.
+    email: Option<String>,
+}
+
+pub async fn list(
+    S(st): S<State>,
+    a: AuthUser,
+    Query(q): Query<ListQuery>,
+) -> Result<Json<Vec<StoredContact>>> {
+    Ok(Json(match q.email {
+        Some(e) => contacts::by_email(&st.db, a.user.id, &e).await?,
+        None => contacts::list(&st.db, a.user.id).await?,
+    }))
 }
 
 /// Check a card against the owner's key and limits; returns its UID.

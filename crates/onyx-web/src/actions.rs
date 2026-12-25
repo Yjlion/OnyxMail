@@ -169,8 +169,8 @@ pub async fn load_parsed(
     received_at: i64,
 ) -> Result<Parsed, onyx_client::Error> {
     let raw = s.fetch_raw(id).await?;
-    let decrypt = |ct: &[u8]| onyx_crypto::message::decrypt(s.private_key(), ct).ok();
-    Ok(parse(raw, received_at, &decrypt))
+    let opened = s.open_mail(&raw).await;
+    Ok(parse(raw, received_at, opened))
 }
 
 /// The draft for replying to (`reply`, `all`), forwarding (`forward`) or

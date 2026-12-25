@@ -71,9 +71,17 @@ async fn protected_mail_for_outside_recipients() {
         )],
     );
     let before = ann.usage().await.unwrap().used;
-    ann.send_raw_with("ann@onyx.test", &rcpts, &raw, None, Some(&protection(7)))
-        .await
-        .unwrap();
+    ann.send_raw_with(
+        "ann@onyx.test",
+        &rcpts,
+        &raw,
+        &onyx_client::SendOptions {
+            protect: Some(&protection(7)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
 
     // The outside recipient gets only the notice, with the same subject.
     let q = queued(&h).await;
@@ -142,8 +150,10 @@ async fn protected_mail_for_outside_recipients() {
         "ann@onyx.test",
         &rcpts[..1],
         &raw,
-        None,
-        Some(&protection(1)),
+        &onyx_client::SendOptions {
+            protect: Some(&protection(1)),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -164,8 +174,11 @@ async fn protected_mail_for_outside_recipients() {
             "ann@onyx.test",
             &rcpts[..1],
             &raw,
-            Some(onyx_server::util::now() + 3600),
-            Some(&protection(28)),
+            &onyx_client::SendOptions {
+                send_at: Some(onyx_server::util::now() + 3600),
+                protect: Some(&protection(28)),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();

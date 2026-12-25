@@ -71,7 +71,7 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
             }
             mark_deleted(conn, guid).await?;
         }
-        Op::UserReset { guid, .. } => {
+        Op::UserReset { guid, hlc } => {
             if let Some(id) = user_id_of(conn, guid).await? {
                 fx.gc = sqlx::query_scalar(
                     "SELECT blob_hash FROM messages WHERE user_id = ?
@@ -105,6 +105,7 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                     .bind(id)
                     .execute(&mut *conn)
                     .await?;
+                crate::items::wipe(conn, id, *hlc).await?;
                 // Contacts were encrypted and signed with the old key.
                 sqlx::query(
                     "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM contacts WHERE user_id = ?",
@@ -277,6 +278,13 @@ pub async fn apply(conn: &mut SqliteConnection, op: &Op) -> Result<Effects> {
                 fx.notify.push((uid, store::bump_modseq(conn, uid).await?));
             }
             mark_deleted(conn, guid).await?;
+        }
+        Op::ItemPut(i) => {
+            if let Some(uid) = user_id_of(conn, &i.user).await?
+                && let Some(m) = crate::items::apply(conn, uid, &i.item).await?
+            {
+                fx.notify.push((uid, m));
+            }
         }
         Op::ExternalPut(e) => crate::external::apply_put(conn, e).await?,
         Op::ExternalDelete { guid, .. } => {

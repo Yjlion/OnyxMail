@@ -20,7 +20,8 @@ The server never sees the password or the key-encryption key, and so it cannot o
 |---|---|
 | Mail arriving from the internet (SMTP or LMTP) | **Yes, briefly, in memory.** SMTP is plaintext by nature. The message is encrypted to the recipient's public key *before* it is written anywhere. |
 | Mail between users of the same server | **No.** The sender's client encrypts to the recipient's key. |
-| Mail to external recipients with a published key (WKD) | **No.** The client sends PGP/MIME. |
+| Mail to external recipients whose key is known | **No text or attachments.** The client sends PGP/MIME, signed with your key. The subject, sender and recipients stay readable, as in any PGP/MIME mail. |
+| Keys learned from correspondents | **How many, not whose.** They are encrypted to your key and filed under a keyed hash of the address. |
 | Mail to other external recipients | **Yes, until delivered.** It is queued encrypted with a server key and sent over TLS where the receiving server supports it. The Sent copy is encrypted to the sender. |
 | Stored messages, drafts, Sent | **No.** OpenPGP ciphertext on disk. |
 | Message lists | Only folder, flags, size and dates. Sender, recipients, subject and preview are in an encrypted *summary* that the client decrypts. |
@@ -48,6 +49,15 @@ The test suite checks that no message text or subject is ever written to the dat
 ### Password-protected messages
 
 Anyone who has the link can download the ciphertext and try passwords offline, as fast as their hardware allows; rate limits do not help against that. The key is derived with Argon2 (64 MiB, 3 passes), which makes each guess expensive, but a short or common password can still be found. The composer asks for at least 8 characters and shows a strength meter. Tell recipients the password another way (phone, in person, a chat app), never in the same email. The link token is 256 random bits, kept in the part of the URL after `#`, so it is not sent to the server in requests or in a `Referer` header. Links expire after at most 28 days and can be revoked at any time from the Sent copy. Recipients can only read: they cannot reply through the page.
+
+### OpenPGP mail with the outside
+
+- **Which key is used.** For a recipient on another server, in this order: the key you saved on the contact, the key their domain publishes (WKD), Proton's key server (asked only when the domain's mail goes to Proton, so Proton is never told about other recipients), and a key learned from their mail.
+- **Learned keys.** When you open a message, your client remembers the key in its `Autocrypt:` header, or an attached public key with the sender's address. This happens only for mail that passed the server's DMARC check, has one sender, and is not in Spam or Trash. An older message never replaces a newer key, and a learned key is dropped when newer mail arrives without one for 35 days. Learned keys protect against people reading along, not against somebody who could already send mail as your correspondent. When it matters, compare fingerprints and save the key on the contact.
+- **Signatures.** OnyxMail checks signatures with the key saved on the contact or, without one, the learned key. It does not ask the sender's domain by itself, because that would tell the domain when you read the message; *Look up key* does it on request. Signatures made with MD5 or SHA-1 are ignored.
+- **Masked addresses** never carry your key, signature or an `Autocrypt:` header, and nothing in the message is encrypted to your own key. Mail from an alias carries your key with only the alias in it; the fingerprint is the same as for your main address, so somebody who sees both can link them. Use a masked address to stay unlinkable.
+- **Bcc.** Bcc recipients are encrypted to without naming their keys. The others can see that there was a hidden recipient, but not who.
+- **Mixed recipients.** Recipients with a key get the encrypted message, the others get it unencrypted. The composer warns about this.
 
 ## Limitations
 

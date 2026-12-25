@@ -28,7 +28,13 @@ async fn scheduled_sending() {
         );
         let all = vec![to.to_string(), "bcc@ext.test".to_string()];
         let ann = &ann;
-        async move { ann.send_raw_at("ann@onyx.test", &all, &raw, at).await }
+        async move {
+            let opts = onyx_client::SendOptions {
+                send_at: at,
+                ..Default::default()
+            };
+            ann.send_raw_with("ann@onyx.test", &all, &raw, &opts).await
+        }
     };
 
     // --- held, listed, not delivered yet ---

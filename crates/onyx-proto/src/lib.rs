@@ -41,6 +41,10 @@ pub mod flag {
     pub const FLAGGED: &str = "\\Flagged";
     pub const DELETED: &str = "\\Deleted";
     pub const DRAFT: &str = "\\Draft";
+    /// Set by the server on mail from another user of it. Such mail is
+    /// encrypted before the server sees it, so nobody checked its `From:`
+    /// and the sender wrote its summary.
+    pub const INTERNAL: &str = "$OnyxInternal";
 }
 
 /// Base64-encoded bytes.
@@ -203,6 +207,9 @@ pub struct Prefs {
     /// [`prefs::UNDO_SEND`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_send: Option<u32>,
+    /// Attach the account's public key to mail to outside recipients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_key: Option<bool>,
 }
 
 pub mod prefs {
@@ -395,8 +402,17 @@ pub struct KeyLookupResponse {
     /// True if the address is hosted on this server (mail is delivered
     /// end-to-end encrypted, no SMTP hop).
     pub internal: bool,
-    /// Where the key came from: "internal", "wkd" or "none".
+    /// Where the key came from: "internal", "wkd", "proton" or "none".
     pub source: String,
+}
+
+/// A correspondent's key the client learned from their mail. The server
+/// cannot tell whose it is: `tag` is a keyed hash of the address and `data`
+/// is encrypted to the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerKeyItem {
+    pub tag: String,
+    pub data: B64,
 }
 
 // ---------- mailboxes ----------
@@ -526,6 +542,11 @@ pub struct SendRequest {
     pub internal: Vec<InternalDelivery>,
     #[serde(default)]
     pub external: Option<ExternalDelivery>,
+    /// The PGP/MIME-encrypted form for the external recipients whose keys
+    /// are known, when others need `external` as well. Servers that accept
+    /// it list [`FEATURE_SPLIT_DELIVERY`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_encrypted: Option<ExternalDelivery>,
     /// Copy for the sender's Sent mailbox, encrypted to the sender.
     pub sent_copy: Option<EncryptedCopy>,
     /// Hold the message until this time (unix seconds) instead of sending
@@ -734,7 +755,13 @@ pub struct ServerInfo {
     pub name: String,
     pub version: String,
     pub domains: Vec<String>,
+    /// Abilities added after 0.4.0, for clients that need to know.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
+
+/// `POST /send` accepts `external` and `external_encrypted` together.
+pub const FEATURE_SPLIT_DELIVERY: &str = "split-delivery";
 
 #[cfg(test)]
 mod tests {

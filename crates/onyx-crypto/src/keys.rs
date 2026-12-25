@@ -6,11 +6,14 @@
 
 use pgp::composed::{
     ArmorOptions, Deserializable, EncryptionCaps, KeyType, SecretKeyParamsBuilder, SignedPublicKey,
-    SignedSecretKey, SubkeyParamsBuilder,
+    SignedPublicSubKey, SignedSecretKey, SubkeyParamsBuilder,
 };
 use pgp::crypto::ecc_curve::ECCCurve;
+use pgp::crypto::hash::HashAlgorithm;
+use pgp::crypto::sym::SymmetricKeyAlgorithm;
+use pgp::packet::{Features, KeyFlags, Signature, SignatureType, UserId};
 use pgp::ser::Serialize;
-use pgp::types::KeyDetails;
+use pgp::types::{KeyDetails, Password, Timestamp};
 
 use crate::{Error, Result};
 
@@ -43,6 +46,13 @@ impl PrivateKey {
             .can_sign(true)
             .can_encrypt(EncryptionCaps::None)
             .primary_user_id(uid)
+            // Without these GnuPG signs mail to us with SHA-1.
+            .preferred_symmetric_algorithms([SymmetricKeyAlgorithm::AES256].into_iter().collect())
+            .preferred_hash_algorithms(
+                [HashAlgorithm::Sha256, HashAlgorithm::Sha512]
+                    .into_iter()
+                    .collect(),
+            )
             .subkeys(vec![
                 enc.build().map_err(|e| Error::Invalid(e.to_string()))?,
             ]);
@@ -53,6 +63,48 @@ impl PrivateKey {
 
     pub fn public_key(&self) -> PublicKey {
         PublicKey(SignedPublicKey::from(self.0.clone()))
+    }
+
+    /// The public key with `address` as its only user ID. The key's own
+    /// user ID is the account's primary address, which mail from an alias
+    /// should not carry.
+    pub fn public_key_for(&self, address: &str) -> Result<PublicKey> {
+        let mut public = SignedPublicKey::from(self.0.clone());
+        let mut flags = KeyFlags::default();
+        flags.set_certify(true);
+        flags.set_sign(true);
+        let uid = UserId::from_str(Default::default(), format!("<{address}>"))?;
+        let details = pgp::composed::KeyDetails::new(
+            Some(uid),
+            vec![],
+            vec![],
+            flags,
+            Features::from(&[1u8][..]), // SEIPDv1
+            [SymmetricKeyAlgorithm::AES256].into_iter().collect(),
+            [HashAlgorithm::Sha256, HashAlgorithm::Sha512]
+                .into_iter()
+                .collect(),
+            Default::default(),
+            Default::default(),
+        );
+        public.details = details.sign(
+            rand::thread_rng(),
+            &self.0.primary_key,
+            &public.primary_key,
+            &Password::empty(),
+        )?;
+        Ok(PublicKey(public))
+    }
+
+    /// A secret for `purpose` that only the holder of this key can compute,
+    /// for naming things on the server without revealing what they are.
+    pub fn derive_secret(&self, purpose: &str) -> Result<[u8; 32]> {
+        let ikm = zeroize::Zeroizing::new(self.0.primary_key.to_bytes()?);
+        let mut out = [0u8; 32];
+        hkdf::Hkdf::<sha2::Sha256>::new(None, &ikm)
+            .expand(purpose.as_bytes(), &mut out)
+            .expect("32 bytes is a valid HKDF length");
+        Ok(out)
     }
 
     pub fn fingerprint(&self) -> String {
@@ -94,7 +146,60 @@ impl PrivateKey {
     }
 }
 
+/// Whether the newest binding signature of a subkey is in force: not
+/// revoked, not expired.
+pub(crate) fn subkey_usable(sk: &SignedPublicSubKey) -> bool {
+    if sk
+        .signatures
+        .iter()
+        .any(|s| s.typ() == Some(SignatureType::SubkeyRevocation))
+    {
+        return false;
+    }
+    let newest = sk
+        .signatures
+        .iter()
+        .max_by_key(|s| s.created().map(|t| t.as_secs()));
+    newest.is_none_or(|s| !expired(sk.key.created_at().as_secs(), s))
+}
+
+/// Whether a key made at `created` is past the lifetime `sig` gives it.
+fn expired(created: u32, sig: &Signature) -> bool {
+    match sig.key_expiration_time().and_then(|d| d.as_secs()) {
+        Some(secs) if secs > 0 => {
+            u64::from(created) + u64::from(secs) <= u64::from(Timestamp::now().as_secs())
+        }
+        _ => false,
+    }
+}
+
 impl PublicKey {
+    /// Neither revoked nor expired (as far as the key itself says).
+    pub fn is_live(&self) -> bool {
+        let d = &self.0.details;
+        if !d.revocation_signatures.is_empty() {
+            return false;
+        }
+        let newest = d
+            .direct_signatures
+            .iter()
+            .chain(d.users.iter().flat_map(|u| u.signatures.iter()))
+            .filter(|s| {
+                matches!(
+                    s.typ(),
+                    Some(
+                        SignatureType::Key
+                            | SignatureType::CertGeneric
+                            | SignatureType::CertPersona
+                            | SignatureType::CertCasual
+                            | SignatureType::CertPositive
+                    )
+                )
+            })
+            .max_by_key(|s| s.created().map(|t| t.as_secs()));
+        newest.is_none_or(|s| !expired(self.0.primary_key.created_at().as_secs(), s))
+    }
+
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         Ok(self.0.to_bytes()?)
     }
@@ -153,5 +258,18 @@ mod tests {
 
         let pk2 = PublicKey::from_bytes(pk.to_armored().unwrap().as_bytes()).unwrap();
         assert_eq!(pk2.fingerprint(), pk.fingerprint());
+    }
+
+    #[test]
+    fn alias_user_id() {
+        let k = PrivateKey::generate("Alice <alice@example.com>").unwrap();
+        let a = k.public_key_for("shop@example.com").unwrap();
+        assert_eq!(a.user_ids(), ["<shop@example.com>"]);
+        assert_eq!(a.fingerprint(), k.fingerprint());
+        // It parses (self-signatures are checked) and can be used.
+        let a = PublicKey::from_bytes(&a.to_bytes().unwrap()).unwrap();
+        assert!(a.is_live() && crate::message::can_encrypt_to(&a));
+        let ct = crate::message::encrypt(&[&a], b"hi").unwrap();
+        assert_eq!(crate::message::decrypt(&k, &ct).unwrap(), b"hi");
     }
 }

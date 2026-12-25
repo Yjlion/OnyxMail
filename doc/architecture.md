@@ -40,7 +40,7 @@ LMTP takes the same path without step 2.
 The client builds the MIME message and asks `/keys/lookup` how each recipient can be reached:
 
 - **local user** → encrypt to their key and append to their Inbox through `/send` (no plaintext on the server);
-- **external with WKD key** → PGP/MIME, then the outbound queue;
+- **external with a known key** (contact, WKD, Proton, learned) → signed PGP/MIME, then the outbound queue;
 - **external** → plaintext MIME to `/send`. The server seals it with its queue key, DKIM-signs it at delivery, and tries each MX with STARTTLS (or uses the relay). It retries with exponential back-off for `retry_days`, then bounces to the sender (encrypted).
 
 The client also appends a Sent copy encrypted to the sender.

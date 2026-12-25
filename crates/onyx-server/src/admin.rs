@@ -350,14 +350,9 @@ pub async fn reset_user(
     let u = user_by_id(pool, user_id).await?;
     let mut tx = pool.begin().await?;
     let guid = store::user_guid(&mut tx, u.id).await?;
-    repl::log(
-        &mut tx,
-        &repl::Op::UserReset {
-            guid,
-            hlc: repl::hlc_now(),
-        },
-    )
-    .await?;
+    let hlc = repl::hlc_now();
+    repl::log(&mut tx, &repl::Op::UserReset { guid, hlc }).await?;
+    crate::items::wipe(&mut tx, u.id, hlc).await?;
     sqlx::query(
         "INSERT OR REPLACE INTO repl_deleted (guid, deleted_at) SELECT guid, ? FROM messages WHERE user_id = ?",
     )

@@ -8,13 +8,16 @@
 
 pub use onyx_crypto::contact::Contact;
 use onyx_crypto::message::{self, Summary};
-use onyx_crypto::{KdfParams, PrivateKey, PublicKey, kdf, mime};
+use onyx_crypto::{KdfParams, PrivateKey, PublicKey, kdf, mime, pgpmail};
 use onyx_proto::*;
 use serde::{Deserialize, Serialize};
 
 pub mod html;
+pub mod peers;
 pub mod pgpmime;
 pub mod rules;
+
+pub use peers::{KeySource, Learned, PeerKey};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -165,6 +168,17 @@ impl Client {
             .await?
             .json()
             .await?)
+    }
+
+    /// Send a request whose answer has no content.
+    async fn send_empty<B: Serialize>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<()> {
+        Self::check(self.req(method, path).json(body).send().await?).await?;
+        Ok(())
     }
 
     async fn post<B: Serialize, T: for<'de> Deserialize<'de>>(
@@ -413,8 +427,8 @@ fn url_escape(s: &str) -> String {
 pub struct RecipientPlan {
     /// Hosted on this server: delivered end-to-end encrypted.
     pub internal: Vec<(String, PublicKey)>,
-    /// External with a published key (WKD): PGP/MIME encrypted.
-    pub external_encrypted: Vec<(String, PublicKey)>,
+    /// External with a known key: PGP/MIME encrypted.
+    pub external_encrypted: Vec<(String, PublicKey, KeySource)>,
     /// External without a key: sent in plaintext over (opportunistic) TLS.
     pub external_plain: Vec<String>,
 }
@@ -1064,18 +1078,11 @@ impl Session {
         })
     }
 
-    /// Decide how each recipient will be reached.
+    /// Decide how each recipient will be reached. Recipients on this
+    /// server always use their account's key. For others the key saved on
+    /// a contact comes first, then what the server finds (Web Key
+    /// Directory, Proton), then a key learned from their mail.
     pub async fn plan_recipients(&self, rcpts: &[String]) -> Result<RecipientPlan> {
-        self.plan_recipients_with(rcpts, &[]).await
-    }
-
-    /// [`Self::plan_recipients`], using `pinned` keys (from the address book)
-    /// for external recipients instead of looking them up.
-    pub async fn plan_recipients_with(
-        &self,
-        rcpts: &[String],
-        pinned: &[(String, PublicKey)],
-    ) -> Result<RecipientPlan> {
         let mut plan = RecipientPlan::default();
         let mut seen = std::collections::HashSet::new();
         for r in rcpts {
@@ -1088,27 +1095,22 @@ impl Session {
                 continue;
             }
             let res = self.lookup_key(&r).await?;
-            let pinned_key = pinned
-                .iter()
-                .find(|(a, _)| a.eq_ignore_ascii_case(&r))
-                .map(|(_, k)| k.clone());
             let key = res
                 .public_key
                 .and_then(|k| PublicKey::from_bytes(&k.0).ok());
-            // Users on this server always use their published key; an
-            // address-book key wins for everyone else.
-            let key = if res.internal {
-                key
-            } else {
-                pinned_key.or(key)
+            if res.internal {
+                let k =
+                    key.ok_or_else(|| Error::Other(format!("{r}: no such user on this server")))?;
+                plan.internal.push((r, k));
+                continue;
+            }
+            let source = match res.source.as_str() {
+                "proton" => KeySource::Proton,
+                _ => KeySource::Directory,
             };
-            match (res.internal, key) {
-                (true, Some(k)) => plan.internal.push((r, k)),
-                (true, None) => {
-                    return Err(Error::Other(format!("{r}: no such user on this server")));
-                }
-                (false, Some(k)) => plan.external_encrypted.push((r, k)),
-                (false, None) => plan.external_plain.push(r),
+            match self.external_key(&r, key.map(|k| (k, source))).await? {
+                Some((k, source)) => plan.external_encrypted.push((r, k, source)),
+                None => plan.external_plain.push(r),
             }
         }
         Ok(plan)
@@ -1122,40 +1124,63 @@ impl Session {
         envelope_rcpts: &[String],
         raw: &[u8],
     ) -> Result<SendResponse> {
-        self.send_raw_at(from, envelope_rcpts, raw, None).await
-    }
-
-    /// [`Self::send_raw`], held by the server until `send_at` (scheduled
-    /// sending, or the undo delay). The message's `Date:` becomes that
-    /// time.
-    pub async fn send_raw_at(
-        &self,
-        from: &str,
-        envelope_rcpts: &[String],
-        raw: &[u8],
-        send_at: Option<i64>,
-    ) -> Result<SendResponse> {
-        self.send_raw_with(from, envelope_rcpts, raw, send_at, None)
+        self.send_raw_with(from, envelope_rcpts, raw, &SendOptions::default())
             .await
     }
 
-    /// [`Self::send_raw_at`], optionally with password protection for the
-    /// recipients outside OnyxMail: they get `protect.notice` with a link
-    /// instead of the message, which is uploaded encrypted with the
-    /// password. Recipients on this server are not affected.
+    /// Whether `from` is one of the account's own addresses. Anything else
+    /// it may send from is a masked address, whose mail must not carry the
+    /// account's key or signature.
+    fn is_own_address(&self, from: &str) -> bool {
+        self.account
+            .addresses
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(from.trim()))
+    }
+
+    /// The account's public key as shown to outside recipients of mail
+    /// from `from`: naming only that address, and with the algorithms we
+    /// prefer (keys made by older versions do not list them).
+    fn public_key_as(&self, from: &str) -> Result<PublicKey> {
+        Ok(self.key.public_key_for(&from.trim().to_lowercase())?)
+    }
+
+    /// [`Self::send_raw`] with options.
     pub async fn send_raw_with(
         &self,
         from: &str,
         envelope_rcpts: &[String],
         raw: &[u8],
-        send_at: Option<i64>,
-        protect: Option<&Protection<'_>>,
+        opts: &SendOptions<'_>,
     ) -> Result<SendResponse> {
+        let send_at = opts.send_at;
         let mut raw = mime::to_crlf(raw);
         if let Some(t) = send_at {
             raw = mime::set_date(&raw, t);
         }
-        let plan = self.plan_recipients(envelope_rcpts).await?;
+        let mut plan = self.plan_recipients(envelope_rcpts).await?;
+        if opts.no_encrypt {
+            let keys = std::mem::take(&mut plan.external_encrypted);
+            plan.external_plain.extend(keys.into_iter().map(|k| k.0));
+        } else if opts.protect.is_none()
+            && let Some(r) = opts.require_encrypted.iter().find(|r| {
+                plan.external_plain
+                    .iter()
+                    .any(|p| p.eq_ignore_ascii_case(r))
+            })
+        {
+            return Err(Error::Other(format!(
+                "{r}: the key is no longer available, so the message was not sent"
+            )));
+        }
+        if !plan.external_plain.is_empty() && !plan.external_encrypted.is_empty() {
+            let info = self.client.info().await?;
+            if !info.features.iter().any(|f| f == FEATURE_SPLIT_DELIVERY) {
+                return Err(Error::Other(
+                    "some recipients can only get this message unencrypted, and the server is too old to send both forms".into(),
+                ));
+            }
+        }
         let public_raw = mime::strip_bcc(&raw);
         let now = send_at.unwrap_or_else(now_secs);
 
@@ -1167,41 +1192,41 @@ impl Session {
             });
         }
 
-        // External recipients: encrypt with PGP/MIME only if *every* external
-        // recipient has a key; otherwise everyone gets the same plaintext.
         let mut external = None;
-        let mut ext_rcpts: Vec<String> = plan.external_plain.clone();
-        ext_rcpts.extend(plan.external_encrypted.iter().map(|(r, _)| r.clone()));
+        let mut external_encrypted = None;
         let mut uploaded: Option<i64> = None;
-        if !ext_rcpts.is_empty()
-            && let Some(p) = protect
-        {
-            let created = self.upload_external(from, &public_raw, p, now).await?;
-            let link = format!("{}/#/secure/{}", self.client.base(), created.token);
-            uploaded = Some(created.id);
-            // Our copy remembers the link, so it can be revoked from Sent.
-            raw = mime::add_header(&raw, EXTERNAL_HEADER, &created.id.to_string());
-            external = Some(ExternalDelivery {
-                rcpts: ext_rcpts.clone(),
-                raw: B64(protected_notice(
-                    &public_raw,
-                    &p.notice.replace("{link}", &link),
-                )),
+        let out = match plan.external_plain.is_empty() && plan.external_encrypted.is_empty() {
+            true => Vec::new(),
+            false => self.outside_form(from, &public_raw)?,
+        };
+        if !plan.external_encrypted.is_empty() {
+            let signer = self.is_own_address(from).then_some(&self.key);
+            let raw = encrypt_external(&out, &plan.external_encrypted, signer)?;
+            external_encrypted = Some(ExternalDelivery {
+                rcpts: plan.external_encrypted.into_iter().map(|k| k.0).collect(),
+                raw: B64(raw),
             });
-        } else if !ext_rcpts.is_empty() {
-            let body = if plan.external_plain.is_empty() {
-                let mut keys: Vec<&PublicKey> =
-                    plan.external_encrypted.iter().map(|(_, k)| k).collect();
-                let me = self.public_key();
-                keys.push(&me);
-                pgpmime::encrypt(&public_raw, &keys)?
-            } else {
-                public_raw.clone()
+        }
+        if !plan.external_plain.is_empty() {
+            let body = match opts.protect {
+                None => out,
+                Some(p) => {
+                    let created = self.upload_external(from, &public_raw, p, now).await?;
+                    let link = format!("{}/#/secure/{}", self.client.base(), created.token);
+                    uploaded = Some(created.id);
+                    // Our copy remembers the link, so it can be revoked from Sent.
+                    raw = mime::add_header(&raw, EXTERNAL_HEADER, &created.id.to_string());
+                    protected_notice(&public_raw, &p.notice.replace("{link}", &link))
+                }
             };
             external = Some(ExternalDelivery {
-                rcpts: ext_rcpts,
+                rcpts: plan.external_plain,
                 raw: B64(body),
             });
+        }
+        if external.is_none() {
+            // One delivery: every server understands it in this field.
+            external = external_encrypted.take();
         }
 
         // Our Sent copy keeps the Bcc header so we remember who got it.
@@ -1214,6 +1239,7 @@ impl Session {
                     from: from.to_string(),
                     internal,
                     external,
+                    external_encrypted,
                     sent_copy,
                     send_at,
                 },
@@ -1225,6 +1251,27 @@ impl Session {
             let _ = self.revoke_external(id).await;
         }
         r
+    }
+
+    /// The message as it leaves this server: with our key in an
+    /// `Autocrypt:` header (so that answers can be encrypted) and, if the
+    /// user wants that, attached.
+    fn outside_form(&self, from: &str, raw: &[u8]) -> Result<Vec<u8>> {
+        if !self.is_own_address(from) {
+            return Ok(raw.to_vec());
+        }
+        let key = self.public_key_as(from)?;
+        let body = if self.account.prefs.attach_key == Some(true) {
+            pgpmime::attach_key(raw, &key)?
+        } else {
+            raw.to_vec()
+        };
+        let mut out = mime::select_headers(&body, |k| k != "autocrypt");
+        let addr = from.trim().to_lowercase();
+        out.extend_from_slice(pgpmail::autocrypt_header(&addr, &key)?.as_bytes());
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(&body[mime::find_header_end(&body)..]);
+        Ok(out)
     }
 
     /// Encrypt `raw` with the password and store it for the link.
@@ -1462,6 +1509,43 @@ pub const EXTERNAL_HEADER: &str = "X-Onyx-External";
 /// The password-protected upload a sent message refers to, if any.
 pub fn external_id(raw: &[u8]) -> Option<i64> {
     mime::header(raw, EXTERNAL_HEADER)?.trim().parse().ok()
+}
+
+/// Encrypt a message for outside recipients. Those not named in To or Cc
+/// are hidden from the others.
+fn encrypt_external(
+    raw: &[u8],
+    to: &[(String, PublicKey, KeySource)],
+    signer: Option<&PrivateKey>,
+) -> Result<Vec<u8>> {
+    let visible = mime::visible_recipients(raw);
+    let (to, hidden): (Vec<_>, Vec<_>) = to.iter().partition(|(r, ..)| visible.contains(r));
+    let keys = |v: &[&'_ (String, PublicKey, KeySource)]| -> Vec<PublicKey> {
+        v.iter().map(|k| k.1.clone()).collect()
+    };
+    let (to, hidden) = (keys(&to), keys(&hidden));
+    Ok(pgpmime::encrypt(
+        raw,
+        &to.iter().collect::<Vec<_>>(),
+        &hidden.iter().collect::<Vec<_>>(),
+        signer,
+    )?)
+}
+
+/// How to send a message, for [`Session::send_raw_with`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SendOptions<'a> {
+    /// Held by the server until this time (scheduled sending, or the undo
+    /// delay). The message's `Date:` becomes that time.
+    pub send_at: Option<i64>,
+    /// Recipients outside this server whose keys are not known get a link
+    /// to a password-protected page instead of the message.
+    pub protect: Option<&'a Protection<'a>>,
+    /// Do not encrypt to outside recipients even if their keys are known.
+    pub no_encrypt: bool,
+    /// Recipients the user was told will get the message encrypted: fail
+    /// rather than send it to them in the clear.
+    pub require_encrypted: &'a [String],
 }
 
 /// Password protection for outside recipients, for

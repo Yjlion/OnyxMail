@@ -59,26 +59,6 @@ pub fn address_list(ctx: Ctx) -> Vec<(String, String)> {
     })
 }
 
-/// OpenPGP keys saved on contacts: (email, key) for each of their addresses.
-pub fn pinned_keys(ctx: Ctx) -> Vec<(String, onyx_crypto::PublicKey)> {
-    ctx.contacts.with_untracked(|cs| {
-        cs.iter()
-            .filter(|c| !c.contact.pgp_key.trim().is_empty())
-            .filter_map(|c| {
-                let k =
-                    onyx_crypto::PublicKey::from_bytes(c.contact.pgp_key.trim().as_bytes()).ok()?;
-                Some(
-                    c.contact
-                        .emails
-                        .iter()
-                        .map(move |e| (e.to_lowercase(), k.clone())),
-                )
-            })
-            .flatten()
-            .collect()
-    })
-}
-
 /// Add an address to the book (as a new contact) and say so.
 pub fn quick_add(ctx: Ctx, from: &str) {
     let email = bare_addr(from);

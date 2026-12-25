@@ -16,6 +16,7 @@ pub mod error;
 pub mod events;
 pub mod external;
 pub mod filters;
+pub mod items;
 pub mod masked;
 pub mod metrics;
 pub mod ownership;

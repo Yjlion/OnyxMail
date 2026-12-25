@@ -640,6 +640,7 @@ async fn two_factor_and_prefs() {
         theme: Some("dark".into()),
         accent: Some("teal".into()),
         compose_html: Some(false),
+        attach_key: None,
         undo_send: Some(20),
     };
     s.set_prefs(&p).await.unwrap();

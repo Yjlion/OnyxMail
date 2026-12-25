@@ -15,6 +15,7 @@ pub async fn info(S(st): S<State>) -> Json<ServerInfo> {
         name: st.cfg.hostname.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         domains: st.cfg.domains.clone(),
+        features: vec![FEATURE_SPLIT_DELIVERY.into()],
     })
 }
 

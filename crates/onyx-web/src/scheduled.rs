@@ -152,7 +152,7 @@ fn draft_from_raw(ctx: Ctx, raw: Vec<u8>) -> Draft {
             ),
             None => (Vec::new(), None),
         };
-    let p = crate::message::parse(raw, onyx_client::now_secs(), &|_| None);
+    let p = crate::message::parse(raw, onyx_client::now_secs(), Default::default());
     let from = crate::pure::bare_addr(&p.from).to_lowercase();
     let own = ctx
         .account

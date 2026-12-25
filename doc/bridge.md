@@ -48,6 +48,8 @@ The local cache holds folder state and UIDs for fast sync. Message bodies are fe
 
 IMAP4rev1 with `IDLE` (new mail is pushed instantly), `UIDPLUS`, `MOVE`, `SPECIAL-USE` folders (Sent, Drafts, Trash, Spam, Archive), `SEARCH`, flags, `APPEND`, and folder create/rename/delete.
 
-SMTP submission applies the same rules as the web composer: recipients on your server are encrypted end-to-end, external recipients with a WKD key get PGP/MIME, everyone else gets normal mail. A copy is stored encrypted in Sent. If your client also uploads its own Sent copy over IMAP, the bridge recognises it and doesn't keep two.
+SMTP submission applies the same rules as the web composer: recipients on your server are encrypted end-to-end, external recipients whose key is known get signed PGP/MIME, everyone else gets normal mail. A copy is stored encrypted in Sent. If your client also uploads its own Sent copy over IMAP, the bridge recognises it and doesn't keep two.
+
+Mail that an outside sender encrypted with PGP arrives decrypted in your mail program. The bridge adds a header `X-Onyx-Signature` with what it found about the signature: `valid; fingerprint=...`, `unknown-key` or `invalid`. It also learns correspondents' keys, as the web client does.
 
 While it runs, the bridge also applies your [filter rules](web-client.md#filters-and-rules) that need the message headers (subject, From, mailing list...) to new Inbox mail, as the web client does. The server cannot read headers, so it cannot apply those rules itself. Messages sent through the bridge go out at once: scheduled sending and undo are web-client features.

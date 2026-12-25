@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use onyx_client::Session;
+use onyx_client::{Learned, Session};
 use onyx_crypto::message::Summary;
-use onyx_proto::{Mailbox, MessageMeta};
+use onyx_crypto::pgpmail;
+use onyx_proto::{Mailbox, MessageMeta, flag, role};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -37,8 +38,16 @@ impl Msg {
     }
 }
 
+/// Bumped when messages are presented differently, so that sizes and headers
+/// remembered from an older version are not used. 1: OpenPGP mail is served
+/// decrypted.
+const FORM: u32 = 1;
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
+    /// How `header` and `raw_size` were made; see [`FORM`].
+    #[serde(default)]
+    pub form: u32,
     pub modseq: i64,
     pub mailboxes: Vec<Mailbox>,
     /// mailbox id -> uid -> message
@@ -168,7 +177,15 @@ impl Account {
         let data = vault
             .read_sealed(&vault.cache_path(addr), &Self::label(addr))
             .ok()?;
-        serde_json::from_slice(&data).ok()
+        let mut st: State = serde_json::from_slice(&data).ok()?;
+        if st.form != FORM {
+            st.form = FORM;
+            for m in st.msgs.values_mut().flat_map(|m| m.values_mut()) {
+                m.header = None;
+                m.raw_size = None;
+            }
+        }
+        Some(st)
     }
 
     pub async fn save_snapshot(&self) {
@@ -274,6 +291,7 @@ impl Account {
         let mailboxes = self.session.mailboxes().await?;
         let old = std::mem::take(&mut *self.state.write().await);
         let mut st = State {
+            form: FORM,
             modseq,
             mailboxes: mailboxes.clone(),
             msgs: HashMap::new(),
@@ -308,12 +326,42 @@ impl Account {
         Ok(())
     }
 
+    /// Remember the sender's key for answers, if the message may be trusted
+    /// to carry it (see `Session::learn_key`).
+    async fn learn(&self, id: i64, raw: &[u8], opened: &pgpmail::Opened) {
+        let received_at = {
+            let st = self.state.read().await;
+            let Some((mb, m)) = st.by_id(id) else { return };
+            let role = st.mailbox(mb).and_then(|b| b.role.as_deref());
+            if m.summary.auth_results.as_deref() != Some("pass")
+                || m.has_flag(flag::INTERNAL)
+                || matches!(role, Some(role::SPAM | role::TRASH))
+            {
+                return;
+            }
+            m.received_at
+        };
+        match self.session.learn_key(raw, opened, received_at).await {
+            Ok(Some(Learned::Changed(old))) => tracing::warn!(
+                account = self.address(),
+                "a correspondent uses a new key (the old one was {old})"
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::debug!(account = self.address(), "learning a key: {e}"),
+        }
+    }
+
     /// Decrypted raw message, from cache or server. Also records header/size.
+    /// Mail the sender encrypted or signed with OpenPGP is served decrypted,
+    /// with the result of the signature check in a header.
     pub async fn raw(&self, id: i64) -> onyx_client::Result<Arc<Vec<u8>>> {
         if let Some(b) = self.bodies.lock().unwrap().get(id) {
             return Ok(b);
         }
-        let raw = Arc::new(self.session.fetch_raw(id).await?);
+        let raw = self.session.fetch_raw(id).await?;
+        let opened = self.session.open_mail(&raw).await;
+        self.learn(id, &raw, &opened).await;
+        let raw = Arc::new(pgpmail::plain_form(&raw, &opened));
         self.bodies.lock().unwrap().put(id, raw.clone());
         let header = raw[..onyx_crypto::mime::find_header_end(&raw)].to_vec();
         let mut st = self.state.write().await;

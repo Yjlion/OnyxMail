@@ -120,6 +120,14 @@ Mail providers that receive mail claiming to be from your domains send DMARC rep
 
 Catch-all addresses are set per domain by an administrator: in **Administration → DNS records → Catch-all addresses**, or with `onyx-server catchall set example.com alice@example.com`. Mail for an address that does not exist on the domain then goes to that user instead of being refused. Addresses are matched in this order: the exact address (user, alias or masked address), the address without its tag, `postmaster@`/`abuse@` (the first administrator), and then the catch-all. **A deleted masked address is always refused**, even on a catch-all domain, so deleting one still stops its mail. Expect more spam on a catch-all domain, since spammers guess addresses.
 
+## `[keys]`: keys of outside recipients
+
+| Key | Default | Meaning |
+|---|---|---|
+| `proton_lookup` | `true` | Ask Proton's key server for recipients whose domain's mail (MX) is handled by Proton. This covers custom domains at Proton. Other addresses are never sent to Proton. |
+
+The server always asks the recipient's own domain first (Web Key Directory). Answers are kept in memory for an hour, or 10 minutes when no key was found.
+
 ## `[limits]`
 
 | Key | Default | Meaning |

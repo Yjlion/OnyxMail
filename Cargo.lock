@@ -3403,6 +3403,7 @@ version = "0.4.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
+ "hmac 0.12.1",
  "js-sys",
  "mail-builder",
  "onyx-crypto",
@@ -3411,6 +3412,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
 

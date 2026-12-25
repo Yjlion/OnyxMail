@@ -28,6 +28,8 @@ pub struct AppState {
     pub external_limiter: crate::ratelimit::Limiter,
     /// Passkey challenges already answered on this node.
     pub webauthn_used: crate::webauthn::Used,
+    /// Answers of key lookups for outside addresses.
+    pub key_cache: crate::api::KeyCache,
     /// Pending ACME HTTP-01 challenges.
     pub acme_challenges: crate::acme::Challenges,
     /// The TLS certificate resolver, once listeners are running.

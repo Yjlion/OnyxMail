@@ -48,6 +48,21 @@ pub async fn list(db: &SqlitePool, user_id: i64) -> Result<Vec<StoredContact>> {
     Ok(rows.into_iter().map(to_stored).collect())
 }
 
+/// The user's contacts that have `email`.
+pub async fn by_email(db: &SqlitePool, user_id: i64, email: &str) -> Result<Vec<StoredContact>> {
+    let rows: Vec<Raw> = sqlx::query_as(
+        "SELECT id, signed_card, signed_sig, encrypted_card, encrypted_sig, updated_at
+         FROM contacts WHERE user_id = ?1
+           AND id IN (SELECT contact_id FROM contact_emails WHERE user_id = ?1 AND email = ?2)
+         ORDER BY id",
+    )
+    .bind(user_id)
+    .bind(crate::util::normalize_address(email))
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().map(to_stored).collect())
+}
+
 pub async fn get(
     conn: &mut SqliteConnection,
     user_id: i64,

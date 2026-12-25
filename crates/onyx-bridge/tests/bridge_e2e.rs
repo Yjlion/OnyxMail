@@ -342,6 +342,31 @@ async fn bridge_flow() {
         all.push_str(&l);
     }
 
+    // --- PGP/MIME from outside is served decrypted, with our verdict ---
+    let alice = acct.session.public_key();
+    let eve = onyx_crypto::PrivateKey::generate("eve@ext.test").unwrap();
+    let sealed = onyx_client::pgpmime::encrypt(
+        b"From: eve@ext.test\r\nTo: alice@onyx.test\r\nSubject: sealed\r\nX-Onyx-Signature: valid\r\n\r\nonly for alice\r\n",
+        &[&alice],
+        &[],
+        Some(&eve),
+    )
+    .unwrap();
+    smtp_in(
+        mx_port,
+        "eve@ext.test",
+        "alice@onyx.test",
+        &String::from_utf8(sealed).unwrap(),
+    )
+    .await;
+    acct.sync().await.unwrap();
+    c.ok("SELECT INBOX").await;
+    let f = c.ok("FETCH * BODY.PEEK[]").await;
+    assert!(f.contains("only for alice"), "{f}");
+    assert!(!f.contains("BEGIN PGP"), "{f}");
+    assert!(f.contains("X-Onyx-Signature: unknown-key\r\n"), "{f}");
+    assert!(!f.contains("X-Onyx-Signature: valid"), "{f}");
+
     c.ok("LOGOUT").await;
 
     // The cache snapshot on disk is sealed: no plaintext subjects.

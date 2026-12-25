@@ -237,6 +237,17 @@ fn AppearanceCard() -> impl IntoView {
                 />
                 {t("settings.compose_html")}
             </label>
+            <label class="check">
+                <input
+                    type="checkbox"
+                    prop:checked=move || ctx.prefs.with(|p| p.attach_key.unwrap_or(false))
+                    on:change=move |ev| {
+                        let on = event_target_checked(&ev);
+                        crate::prefs::update(&ctx, |p| p.attach_key = Some(on));
+                    }
+                />
+                {t("settings.attach_key")}
+            </label>
             <label class="hrow">
                 {t("settings.undo_send")}
                 <select on:change=move |ev| {

@@ -1,5 +1,9 @@
 //! Public key lookup (internal users and Web Key Directory) and WKD publishing.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Instant;
+
 use axum::Json;
 use axum::extract::{Path, Query, State as S};
 use axum::http::{StatusCode, header};
@@ -65,21 +69,136 @@ pub async fn lookup(
             source: if user.is_some() { "internal" } else { "none" }.into(),
         }));
     }
-    let key = wkd_fetch(&st, local, domain).await;
-    let key =
-        key.filter(|k| onyx_crypto::PublicKey::from_bytes(k).is_ok_and(|pk| pk.has_email(&email)));
+    let found = match st.key_cache.get(&email) {
+        Some(f) => f,
+        None => {
+            let f = find_external(&st, &email, local, domain).await;
+            st.key_cache.put(&email, f.clone());
+            f
+        }
+    };
+    let (source, key) = found.unzip();
     Ok(Json(KeyLookupResponse {
         email,
-        source: if key.is_some() { "wkd" } else { "none" }.into(),
+        source: source.unwrap_or("none").into(),
         public_key: key.map(B64),
         internal: false,
     }))
 }
 
-async fn wkd_fetch(st: &State, local: &str, domain: &str) -> Option<Vec<u8>> {
-    let hash = wkd_hash(local);
-    let enc_local: String = local
-        .bytes()
+/// Where a key was found, and the key.
+type Found = Option<(&'static str, Vec<u8>)>;
+
+/// The key of an address elsewhere: from its domain's Web Key Directory,
+/// or from Proton if that is who handles the domain's mail.
+async fn find_external(st: &State, email: &str, local: &str, domain: &str) -> Found {
+    let good = |k: &Vec<u8>| {
+        onyx_crypto::PublicKey::from_bytes(k)
+            .is_ok_and(|pk| pk.has_email(email) && onyx_crypto::message::can_encrypt_to(&pk))
+    };
+    if let Some(k) = wkd_fetch(st, local, domain).await.filter(good) {
+        return Some(("wkd", k));
+    }
+    if st.cfg.keys.proton_lookup && proton_handles(st, domain).await {
+        let k = hkp_fetch(&st.http, PROTON_KEYS, email).await?;
+        return Some(("proton", k)).filter(|(_, k)| good(k));
+    }
+    None
+}
+
+const PROTON_KEYS: &str = "https://mail-api.proton.me";
+
+/// Whether an MX host name is one of Proton's.
+fn is_proton_mx(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    matches!(
+        h.as_str(),
+        "mail.protonmail.ch" | "mailsec.protonmail.ch" | "mail.proton.me" | "mailsec.proton.me"
+    )
+}
+
+/// Whether mail for `domain` goes to Proton, so that asking Proton about an
+/// address there tells it nothing it would not learn from the mail.
+async fn proton_handles(st: &State, domain: &str) -> bool {
+    let Some(dns) = &st.authenticator else {
+        return false;
+    };
+    let lookup = dns.mx_lookup(domain, None::<&mail_auth::dns::NoCache>);
+    let Ok(Ok(set)) = tokio::time::timeout(std::time::Duration::from_secs(5), lookup).await else {
+        return false;
+    };
+    let mut hosts = set.records.iter().flat_map(|m| m.exchanges.iter());
+    hosts.any(|h| is_proton_mx(h))
+}
+
+/// Fetch a key from an HKP key server; returns it in binary form.
+async fn hkp_fetch(http: &reqwest::Client, base: &str, email: &str) -> Option<Vec<u8>> {
+    let url = format!(
+        "{base}/pks/lookup?op=get&options=mr&search={}",
+        url_escape(email)
+    );
+    let body = fetch_key(http, &url).await?;
+    onyx_crypto::PublicKey::from_bytes(&body)
+        .ok()?
+        .to_bytes()
+        .ok()
+}
+
+/// Largest key we accept.
+const MAX_KEY: usize = 256 * 1024;
+
+async fn fetch_key(http: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let mut r = http
+        .get(url)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await
+        .ok()
+        .filter(|r| r.status().is_success())?;
+    let mut out = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? {
+        out.extend_from_slice(&chunk);
+        if out.len() > MAX_KEY {
+            return None;
+        }
+    }
+    Some(out).filter(|b| !b.is_empty())
+}
+
+/// Recent lookup answers, so that typing addresses does not ask the same
+/// servers over and over.
+#[derive(Default)]
+pub struct KeyCache(Mutex<HashMap<String, (Instant, Found)>>);
+
+impl KeyCache {
+    const MAX: usize = 5000;
+
+    fn fresh(at: &Instant, f: &Found) -> bool {
+        let keep = if f.is_some() { 3600 } else { 600 };
+        at.elapsed().as_secs() < keep
+    }
+
+    fn get(&self, email: &str) -> Option<Found> {
+        let map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.get(email)
+            .filter(|(at, f)| Self::fresh(at, f))
+            .map(|(_, f)| f.clone())
+    }
+
+    fn put(&self, email: &str, f: Found) {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if map.len() >= Self::MAX {
+            map.retain(|_, (at, f)| Self::fresh(at, f));
+        }
+        if map.len() >= Self::MAX {
+            map.clear();
+        }
+        map.insert(email.to_string(), (Instant::now(), f));
+    }
+}
+
+fn url_escape(s: &str) -> String {
+    s.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
                 (b as char).to_string()
@@ -87,7 +206,12 @@ async fn wkd_fetch(st: &State, local: &str, domain: &str) -> Option<Vec<u8>> {
                 format!("%{b:02X}")
             }
         })
-        .collect();
+        .collect()
+}
+
+async fn wkd_fetch(st: &State, local: &str, domain: &str) -> Option<Vec<u8>> {
+    let hash = wkd_hash(local);
+    let enc_local = url_escape(local);
     let urls = [
         format!(
             "https://openpgpkey.{domain}/.well-known/openpgpkey/{domain}/hu/{hash}?l={enc_local}"
@@ -95,19 +219,8 @@ async fn wkd_fetch(st: &State, local: &str, domain: &str) -> Option<Vec<u8>> {
         format!("https://{domain}/.well-known/openpgpkey/hu/{hash}?l={enc_local}"),
     ];
     for url in urls {
-        let resp = st
-            .http
-            .get(&url)
-            .timeout(std::time::Duration::from_secs(5))
-            .send()
-            .await;
-        if let Ok(r) = resp
-            && r.status().is_success()
-            && let Ok(b) = r.bytes().await
-            && !b.is_empty()
-            && b.len() < 256 * 1024
-        {
-            return Some(b.to_vec());
+        if let Some(k) = fetch_key(&st.http, &url).await {
+            return Some(k);
         }
     }
     None
@@ -188,6 +301,54 @@ pub async fn wkd_advanced(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn only_proton_mx_hosts() {
+        for ok in ["mail.protonmail.ch.", "MAILSEC.protonmail.ch"] {
+            assert!(is_proton_mx(ok), "{ok}");
+        }
+        for bad in ["mail.protonmail.ch.evil.test", "xmail.protonmail.ch", ""] {
+            assert!(!is_proton_mx(bad), "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn hkp_key_server() {
+        let key = onyx_crypto::PrivateKey::generate("ann+x@proton.test")
+            .unwrap()
+            .public_key();
+        let armored = key.to_armored().unwrap();
+        let app = axum::Router::new().route(
+            "/pks/lookup",
+            axum::routing::get(move |Query(q): Query<HashMap<String, String>>| async move {
+                if q["search"] == "ann+x@proton.test" && q["op"] == "get" {
+                    (StatusCode::OK, armored)
+                } else {
+                    (StatusCode::NOT_FOUND, "No keys found".to_string())
+                }
+            }),
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        crate::server::install_crypto_provider();
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let got = hkp_fetch(&http, &base, "ann+x@proton.test").await.unwrap();
+        assert_eq!(got, key.to_bytes().unwrap());
+        assert!(hkp_fetch(&http, &base, "bob@proton.test").await.is_none());
+    }
+
+    #[test]
+    fn cache_remembers_misses() {
+        let c = KeyCache::default();
+        assert_eq!(c.get("a@b.test"), None);
+        c.put("a@b.test", None);
+        assert_eq!(c.get("a@b.test"), Some(None));
+        c.put("a@b.test", Some(("wkd", vec![1])));
+        assert_eq!(c.get("a@b.test"), Some(Some(("wkd", vec![1]))));
+    }
+
     #[test]
     fn wkd_hash_vector() {
         // Example from draft-koch-openpgp-webkey-service.

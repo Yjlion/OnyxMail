@@ -11,6 +11,9 @@ mod external;
 mod keys;
 mod masked;
 mod passkeys;
+mod peer_keys;
+
+pub use keys::KeyCache;
 
 /// WKD hash of a local part (exposed for tests and tooling).
 pub fn wkd_hash_for_tests(local: &str) -> String {
@@ -89,6 +92,13 @@ pub fn router(st: State) -> Router {
         .route("/masked", get(masked::list).post(masked::create))
         .route("/masked/{id}", axum::routing::patch(masked::update))
         .route("/keys/lookup", get(keys::lookup))
+        .route("/peer-keys", get(peer_keys::list))
+        .route(
+            "/peer-keys/{tag}",
+            get(peer_keys::get)
+                .put(peer_keys::put)
+                .delete(peer_keys::delete),
+        )
         .route(
             "/mailboxes",
             get(mail::list_mailboxes).post(mail::create_mailbox),

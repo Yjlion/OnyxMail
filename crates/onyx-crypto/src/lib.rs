@@ -16,6 +16,7 @@ pub mod keys;
 pub mod lock;
 pub mod message;
 pub mod mime;
+pub mod pgpmail;
 
 pub use kdf::{DerivedKeys, KdfParams};
 pub use keys::{PrivateKey, PublicKey};

@@ -2,6 +2,9 @@ use std::sync::Arc;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use onyx_client::Learned;
+use onyx_crypto::message::Verdict;
+use onyx_crypto::pgpmail;
 use onyx_proto::{UpdateMessageRequest, flag, role};
 
 use crate::actions;
@@ -10,7 +13,7 @@ use crate::i18n::{t, tf};
 use crate::icons::{Icon, IconButton};
 use crate::menu::anchor_of;
 use crate::message::{Parsed, parse};
-use crate::pure::{frame_doc, has_remote_content, link_spans};
+use crate::pure::{bare_addr, frame_doc, has_remote_content, link_spans};
 use crate::state::{Ctx, Modal, mailbox_label, session, sorted_mailboxes};
 use crate::util::{self, human_size, long_date};
 
@@ -48,14 +51,33 @@ pub fn Reader(id: i64) -> impl IntoView {
     let received_at = row.as_ref().map(|r| r.sum.date).unwrap_or(0);
     let auth = row.as_ref().and_then(|r| r.sum.auth_results.clone());
     let flagged = RwSignal::new(row.as_ref().is_some_and(|r| r.flagged()));
+    // Only mail whose sender the server checked may teach us a key.
+    let checked = row.as_ref().is_some_and(|r| {
+        r.sum.auth_results.as_deref() == Some("pass")
+            && !r.meta.flags.iter().any(|f| f == flag::INTERNAL)
+    });
+    let arrived = row.as_ref().map_or(0, |r| r.meta.received_at);
     let needs_seen = row.as_ref().is_none_or(|r| !r.seen());
 
     spawn_local(async move {
         let Some(s) = session() else { return };
         match s.fetch_raw(id).await {
             Ok(raw) => {
-                let decrypt = |ct: &[u8]| onyx_crypto::message::decrypt(s.private_key(), ct).ok();
-                state.set(State::Ready(Arc::new(parse(raw, received_at, &decrypt))))
+                let opened = s.open_mail(&raw).await;
+                let p = Arc::new(parse(raw, received_at, opened.clone()));
+                state.set(State::Ready(p.clone()));
+                let junk = matches!(
+                    ctx.current_role().as_deref(),
+                    Some(role::SPAM | role::TRASH)
+                );
+                if checked
+                    && !junk
+                    && let Ok(Some(Learned::Changed(_))) =
+                        s.learn_key(&p.raw, &opened, arrived).await
+                {
+                    let addr = bare_addr(&p.from);
+                    ctx.info(tf("reader.key_changed", &[("addr", &addr)]));
+                }
             }
             Err(e) if e.is_unauthorized() => ctx.api_error(e),
             Err(e) => state.set(State::Failed(e.to_string())),
@@ -199,6 +221,7 @@ pub(crate) fn MessageBody(p: Arc<Parsed>, auth: Option<String>) -> impl IntoView
                 <div class="msg-from">
                     <strong>{p.from.clone()}</strong>
                     {p.pgp_mime.then(|| view! { <span class="badge ok" title=t("reader.pgp_title")>{t("reader.pgp")}</span> })}
+                    <SignatureBadge p=p.clone() />
                     {auth.clone().map(|a| view! {
                         <span class="badge" class:bad=auth_bad title=t("reader.auth_title")>
                             {if auth_bad { tf("reader.auth_bad", &[("result", &a)]) } else { tf("reader.auth_ok", &[("result", &a)]) }}
@@ -246,5 +269,56 @@ pub(crate) fn MessageBody(p: Arc<Parsed>, auth: Option<String>) -> impl IntoView
                 None => view! { <pre class="text-body" dir="auto">{linkify(&p.text)}</pre> }.into_any(),
             }}
         </article>
+    }
+}
+
+/// What we know about the sender's OpenPGP signature, if there is one.
+#[component]
+fn SignatureBadge(p: Arc<Parsed>) -> impl IntoView {
+    let verdict = RwSignal::new(p.verdict.clone());
+    let addr = StoredValue::new(bare_addr(&p.from).to_lowercase());
+    let raw = StoredValue::new(p.raw.clone());
+    // Asking the sender's domain for a key tells it that the message is
+    // being read, so this happens only on request.
+    let look_up = move |_| {
+        let Some(ctx) = use_context::<Ctx>() else {
+            return;
+        };
+        let Some(s) = session() else { return };
+        spawn_local(async move {
+            let addr = addr.get_value();
+            let found = match s.lookup_key(&addr).await {
+                Ok(r) => r
+                    .public_key
+                    .and_then(|k| onyx_crypto::PublicKey::from_bytes(&k.0).ok()),
+                Err(e) => return ctx.api_error(e),
+            };
+            let Some(key) = found else {
+                return ctx.info(tf("reader.check_key_none", &[("addr", &addr)]));
+            };
+            let o = pgpmail::open(&raw.get_value(), Some(s.private_key()), &[key]);
+            if o.verdict == Verdict::UnknownKey {
+                ctx.info(tf("reader.check_key_other", &[("addr", &addr)]));
+            }
+            verdict.set(o.verdict);
+        });
+    };
+    move || {
+        match verdict.get() {
+        Verdict::Unsigned => ().into_any(),
+        Verdict::Valid(fp) => view! {
+            <span class="badge ok" title=tf("reader.sig_valid_title", &[("fp", &fp)])>{t("reader.sig_valid")}</span>
+        }
+        .into_any(),
+        Verdict::Invalid => view! {
+            <span class="badge bad" title=t("reader.sig_invalid_title")>{t("reader.sig_invalid")}</span>
+        }
+        .into_any(),
+        Verdict::UnknownKey => view! {
+            <span class="badge" title=t("reader.sig_unknown_title")>{t("reader.sig_unknown")}</span>
+            <button type="button" class="link small" on:click=look_up>{t("reader.check_key")}</button>
+        }
+        .into_any(),
+    }
     }
 }

@@ -8,7 +8,7 @@
 //!
 //! What replicates: accounts (keys, password hash, aliases, 2FA, passkeys, recovery
 //! codes, preferences, pending signup links, allowed senders, catch-all
-//! domains), contacts,
+//! domains), contacts, learned keys, calendars, push subscriptions,
 //! masked addresses,
 //! mailboxes and messages (the
 //! encrypted blobs are fetched by hash). What does not: sessions (sign in
@@ -319,6 +319,9 @@ pub enum Op {
         guid: String,
         hlc: i64,
     },
+    /// A learned key, calendar, event or push subscription; empty data
+    /// means it was deleted.
+    ItemPut(Box<crate::items::ItemPut>),
     /// A password-protected message for outside recipients.
     ExternalPut(Box<crate::external::ExternalPut>),
     ExternalDelete {
@@ -343,6 +346,7 @@ impl Op {
             Op::ContactPut(_) => "contact_put",
             Op::MaskedPut(_) => "masked_put",
             Op::ContactDelete { .. } => "contact_delete",
+            Op::ItemPut(_) => "item_put",
             Op::ExternalPut(_) => "external_put",
             Op::ExternalDelete { .. } => "external_delete",
         }
@@ -353,6 +357,7 @@ impl Op {
             Op::UserState(u) => u.hlc,
             Op::ContactPut(c) => c.row.hlc,
             Op::MaskedPut(m) => m.row.hlc,
+            Op::ItemPut(i) => i.item.hlc,
             Op::ExternalPut(e) => e.hlc,
             Op::MsgInsert(m) => m
                 .hlc

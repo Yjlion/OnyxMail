@@ -15,7 +15,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageQuery {
-    /// users, mailboxes, messages, contacts, masked or deleted.
+    /// users, mailboxes, messages, contacts, masked, items, external or deleted.
     pub kind: String,
     #[serde(default)]
     pub after: i64,
@@ -150,6 +150,13 @@ pub async fn page(st: &AppState, q: &PageQuery) -> Result<Page> {
             }
             last
         }
+        "items" => {
+            let rows = crate::items::page(&mut conn, q.after, limit).await?;
+            let last = rows.last().map(|r| r.0);
+            out.ops
+                .extend(rows.into_iter().map(|r| Op::ItemPut(Box::new(r.1))));
+            last
+        }
         "external" => {
             let rows: Vec<(i64, String)> = sqlx::query_as(
                 "SELECT id, guid FROM external_messages WHERE id > ? ORDER BY id LIMIT ?",
@@ -224,6 +231,7 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
         "messages",
         "contacts",
         "masked",
+        "items",
         "external",
     ] {
         let mut after = 0;
@@ -235,6 +243,7 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
                     Op::MailboxCreate { guid, .. } => seen.insert(guid.clone()),
                     Op::ContactPut(c) => seen.insert(c.row.guid.clone()),
                     Op::MaskedPut(m) => seen.insert(m.row.guid.clone()),
+                    Op::ItemPut(i) => seen.insert(i.key()),
                     Op::MsgInsert(m) => {
                         if !peer.ensure_blob(st, &m.blob).await? {
                             continue;
@@ -332,6 +341,20 @@ pub async fn resync(st: &AppState) -> anyhow::Result<ResyncReport> {
         if !seen.contains(&guid) {
             crate::masked::log_put(&mut tx, &guid).await?;
             report.sent_back += 1;
+        }
+    }
+    let mut after = 0;
+    loop {
+        let rows = crate::items::page(&mut tx, after, 500).await?;
+        let Some(last) = rows.last().map(|r| r.0) else {
+            break;
+        };
+        after = last;
+        for (_, i) in rows {
+            if !seen.contains(&i.key()) {
+                log(&mut tx, &Op::ItemPut(Box::new(i))).await?;
+                report.sent_back += 1;
+            }
         }
     }
     let external: Vec<String> = sqlx::query_scalar("SELECT guid FROM external_messages")

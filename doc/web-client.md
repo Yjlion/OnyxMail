@@ -23,7 +23,7 @@ Users with two-factor authentication then enter the 6-digit code from their auth
 - The list shows sender, subject and a preview. These are stored encrypted and decrypted by your browser.
 - New mail appears by itself within a second (live updates).
 - HTML mail is shown in a locked-down frame: no scripts, and **remote images and other remote content are blocked** so senders cannot track when you open a message. A notice says when something was blocked.
-- Badges show when an external sender encrypted the message with PGP themselves, and whether the sender passed the DKIM/SPF/DMARC checks. *Show details* lists all headers.
+- Badges show when an external sender encrypted or signed the message with PGP themselves (a red *Signature not valid* means it was changed on the way or signed by somebody else), and whether the sender passed the DKIM/SPF/DMARC checks. *Show details* lists all headers.
 - Toolbar (icons, with their names as tooltips): reply, reply all, forward, archive, delete, mark as spam / not spam, move to a folder, star, mark unread, view source, details, download as `.eml`.
 - **View source** shows the raw message as stored; for PGP/MIME mail it also shows the decrypted inner message. It can be copied or downloaded.
 - **Details** lists every header, the SPF/DKIM/DMARC results from `Authentication-Results`, the folder, size, flags and how the message was encrypted.
@@ -62,8 +62,10 @@ As you type recipients, the composer shows how the message will travel:
 | Badge | Meaning |
 |---|---|
 | 🔒 **End-to-end** | Recipient is on this server. The message is encrypted to their key in your browser. |
-| 🔒 **PGP** | External recipient who publishes an OpenPGP key (WKD). The message is sent as PGP/MIME. |
+| 🔒 **PGP** | External recipient whose OpenPGP key is known. The message is encrypted, signed and sent as PGP/MIME. |
 | **Not end-to-end** | Ordinary external recipient. The message leaves over TLS when the receiving server supports it, like normal email. |
+
+Keys come from your contacts, the recipient's domain, Proton, or the recipient's own mail: once you have opened a message from somebody whose mail program supports Autocrypt (Thunderbird, K-9 Mail, another OnyxMail server...), your answers to them are encrypted. See [Security](security.md#openpgp-mail-with-the-outside) for the exact rules. If a recipient cannot read encrypted mail, untick **Encrypt to outside recipients** for that message.
 
 New messages are written as **rich text** by default: the toolbar has bold, italic, underline, strike-through, lists, quotes and links. The message is sent as HTML with a plain-text alternative made from it, and only a small set of safe tags and `http`/`https`/`mailto` links is kept. Press **Plain text** to write plain text instead (formatting is removed after a confirmation); *Settings → Appearance* chooses the default. Replies and forwards quote the original in the same format.
 
@@ -128,6 +130,7 @@ Replying to a message that came in on a masked address sends from that address, 
 
 - **Storage**: how much encrypted mail you keep and, if the administrator set a quota, how much of it you use. Trash and Spam count too, so empty them to free space. When the mailbox is full, new mail is refused (senders get a temporary error, and a message larger than the space left is refused) and you cannot save drafts or send with a copy in Sent.
 - **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
+- **Attach my public key** (under Appearance): adds your key as a file to mail for outside recipients, for programs that do not support Autocrypt. Never added to mail from a masked address.
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
 ![Two-factor setup](../screenshots/settings-2fa.png)
 

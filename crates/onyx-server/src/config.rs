@@ -45,6 +45,9 @@ pub struct Config {
     /// Sub-addressing (`user+tag@`).
     #[serde(default)]
     pub addressing: AddressingConfig,
+    /// Looking up keys of outside recipients.
+    #[serde(default)]
+    pub keys: KeysConfig,
     /// Prometheus metrics endpoint; off when absent.
     #[serde(default)]
     pub metrics: Option<MetricsConfig>,
@@ -106,6 +109,25 @@ pub struct MetricsConfig {
 
 fn default_metrics_listen() -> SocketAddr {
     "127.0.0.1:9469".parse().unwrap()
+}
+
+/// Where keys of outside recipients are looked up, besides their domain's
+/// Web Key Directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeysConfig {
+    /// Ask Proton's key server for recipients whose domain's mail is
+    /// handled by Proton. Other addresses are never sent to Proton.
+    #[serde(default = "yes")]
+    pub proton_lookup: bool,
+}
+
+impl Default for KeysConfig {
+    fn default() -> Self {
+        Self {
+            proton_lookup: true,
+        }
+    }
 }
 
 /// How recipient addresses are matched (see `store::resolve`).
