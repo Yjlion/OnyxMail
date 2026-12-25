@@ -43,4 +43,5 @@ web-sys = { version = "0.3", features = [
   "NodeList", "PointerEvent", "KeyboardEvent",
   "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode",
   "IdbRequest", "IdbOpenDbRequest", "DomStringList", "DomException", "Crypto",
+  "SubmitEvent",
 ] }

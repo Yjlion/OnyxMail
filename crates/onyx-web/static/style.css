@@ -787,3 +787,11 @@ label.button { flex-direction: row; font-weight: inherit; font-size: inherit; }
 .secure-open .message { overflow: visible; }
 .secure-open .html-body { min-height: 60vh; }
 .external-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 22px 0; flex-wrap: wrap; }
+
+/* ---------- import and export ---------- */
+.archive-part { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.archive-part + .archive-part { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+.archive-part h4, .archive-part p { margin: 0; }
+.archive-part details > label.check { padding: 3px 0 3px 12px; }
+.archive-part summary { cursor: pointer; font-size: 13px; }
+.archive-part ul { margin: 6px 0; padding-inline-start: 20px; overflow-wrap: anywhere; }

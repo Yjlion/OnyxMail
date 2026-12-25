@@ -369,6 +369,48 @@ async fn bridge_flow() {
 
     c.ok("LOGOUT").await;
 
+    // Backups on the command line, as a user would run them.
+    let bdir = dir.path().join("bridge");
+    vault
+        .save_account(&onyx_bridge::vault::AccountFile {
+            session: acct.session.save().unwrap(),
+            bridge_password: "x".into(),
+        })
+        .unwrap();
+    let run = async |args: &[&str]| {
+        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_onyx-bridge"))
+            .args(["--no-keychain", "--dir", bdir.to_str().unwrap()])
+            .args(args)
+            .env("PW", "backup password")
+            .output()
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    };
+    let out = dir.path().join("backup");
+    let out_s = out.to_str().unwrap();
+    let args = ["export", "--out", out_s, "--password-env", "PW"];
+    let (ok, text) = run(&args).await;
+    assert!(ok, "{text}");
+    let (again, _) = run(&args).await;
+    assert!(!again, "an existing backup must not be overwritten");
+    let file = std::fs::read_dir(&out)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let file_s = file.to_str().unwrap();
+    assert!(file_s.ends_with(".zip.pgp"));
+    let (ok, text) = run(&["import", file_s, "--password-env", "PW"]).await;
+    assert!(ok && text.contains("Imported 0 messages"), "{text}");
+    let (ok, text) = run(&["decrypt-backup", file_s, "--password-env", "PW"]).await;
+    assert!(ok, "{text}");
+    let zip = std::fs::read(file.with_extension("")).unwrap();
+    assert!(zip.starts_with(b"PK"));
+
     // The cache snapshot on disk is sealed: no plaintext subjects.
     acct.save_snapshot().await;
     for e in std::fs::read_dir(dir.path().join("bridge/cache"))

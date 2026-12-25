@@ -35,6 +35,11 @@ Run `serve` at login (systemd user unit, launchd, Task Scheduler...). `onyx-brid
 | `status` | Accounts and client settings. |
 | `password ADDR [--regenerate]` | Show or replace the bridge password. |
 | `serve [--imap ADDR] [--smtp ADDR] [--allow-remote]` | Run the servers. Non-loopback addresses need `--allow-remote`. Be careful: IMAP/SMTP to the bridge are unencrypted. |
+| `export --out DIR [--format mbox\|eml] [--folder NAME]... [--no-contacts] [--password-env VAR \| --plain]` | Save mail and contacts to encrypted files. See [Your own backups](backup.md#your-own-backups). |
+| `import FILE... [--folder NAME] [--password-env VAR]` | Import an export, or mbox, `.eml`, `.vcf` and zip files. |
+| `decrypt-backup FILE [--out FILE]` | Turn an encrypted export into an ordinary zip file. Needs no account or server. |
+
+`export` and `import` take `--user ADDR` when more than one account is configured.
 
 Global options: `--dir` (data directory, also `ONYX_BRIDGE_DIR`) and `--no-keychain`.
 

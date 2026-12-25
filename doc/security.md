@@ -50,6 +50,10 @@ The test suite checks that no message text or subject is ever written to the dat
 
 Anyone who has the link can download the ciphertext and try passwords offline, as fast as their hardware allows; rate limits do not help against that. The key is derived with Argon2 (64 MiB, 3 passes), which makes each guess expensive, but a short or common password can still be found. The composer asks for at least 8 characters and shows a strength meter. Tell recipients the password another way (phone, in person, a chat app), never in the same email. The link token is 256 random bits, kept in the part of the URL after `#`, so it is not sent to the server in requests or in a `Referer` header. Links expire after at most 28 days and can be revoked at any time from the Sent copy. Recipients can only read: they cannot reply through the page.
 
+### Exports
+
+Exports are made on your device; the server never sees the password or the decrypted files. The password is stretched with Argon2id and the file is encrypted with AES-256 in OCB mode, so changes to it are detected. An export without a password is plain text: anyone who gets it can read all your mail. Flags in imported files are read from headers such as `X-Keywords`, which are removed from the stored message.
+
 ### OpenPGP mail with the outside
 
 - **Which key is used.** For a recipient on another server, in this order: the key you saved on the contact, the key their domain publishes (WKD), Proton's key server (asked only when the domain's mail goes to Proton, so Proton is never told about other recipients), and a key learned from their mail.

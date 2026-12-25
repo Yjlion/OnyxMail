@@ -14,6 +14,7 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 - **Web client in Rust/WebAssembly.** Your password is stretched with Argon2id in the browser, and your key is unlocked there. HTML mail is sandboxed and remote images are blocked.
 - **End-to-end encryption** between users on the server, and automatic signed PGP/MIME to anyone whose key is known: from your address book, their domain (WKD), Proton, or their own mail (Autocrypt). So two OnyxMail servers, Proton and Thunderbird users can write to each other encrypted.
 - **Address book** with Proton-style hybrid encryption: names and addresses are signed, everything else is encrypted in the browser. vCard import/export and recipient suggestions.
+- **Encrypted export and import**: save all your mail and contacts to password-encrypted files (mbox or EML inside), restore them, or move to another server. Also reads mbox, `.eml` and Google Takeout.
 - **Masked email**: a separate address for each website, which you can turn off (mail goes to Trash) or delete (mail is refused) on its own.
 - **Password-protected mail to anyone**: people outside OnyxMail get a link instead of the message, and open it in their browser with a password you give them separately. The message is encrypted before it leaves your device, the link expires, and you can revoke it.
 - **Filters and rules**: rules on the sender, recipient or `+tag` run on the server; rules on the subject, From or mailing list run in your browser or the bridge, and the server only stores them encrypted. Move, label, star, mark read or trash.
@@ -63,7 +64,7 @@ You need a public IP with ports 25, 80 and 443 reachable, and a domain whose DNS
 | [Configuration](doc/configuration.md) | | [Development](doc/development.md) |
 | [Administration](doc/admin.md) | | |
 | [LMTP behind Postfix/Exim](doc/lmtp.md) | | |
-| [Backups & upgrades](doc/backup.md) | | |
+| [Backups, moving & upgrades](doc/backup.md) | | |
 
 ## Security in one paragraph
 

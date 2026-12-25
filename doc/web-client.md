@@ -140,6 +140,7 @@ Replying to a message that came in on a masked address sends from that address, 
 - **Change password**: re-encrypts your private key with the new password on your device and signs out other sessions.
 - **Aliases**: extra addresses that deliver to your inbox and that you can send from.
 - **Folders**: create, rename, delete.
+- **Import and export**: save your mail and contacts to files encrypted with a password, or bring them in from another server, Thunderbird, Gmail (Google Takeout) and others. See [Your own backups](backup.md#your-own-backups).
 - **Keys**: your fingerprint (give it to correspondents so they can verify your key), and export of your public key, or of your private key (as an armored, unencrypted file; keep it safe).
 
 ## Languages

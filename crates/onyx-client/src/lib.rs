@@ -12,6 +12,7 @@ use onyx_crypto::{KdfParams, PrivateKey, PublicKey, kdf, mime, pgpmail};
 use onyx_proto::*;
 use serde::{Deserialize, Serialize};
 
+pub mod archive;
 pub mod html;
 pub mod peers;
 pub mod pgpmime;

@@ -4,8 +4,10 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
+use onyx_bridge::backup;
 use onyx_bridge::cache::Account;
 use onyx_bridge::vault::{self, AccountFile, Vault};
+use onyx_client::archive::Format;
 use onyx_client::{Client, Session};
 
 #[derive(Parser)]
@@ -67,6 +69,55 @@ enum Cmd {
         #[arg(long)]
         allow_remote: bool,
     },
+    /// Save all mail and contacts to files, encrypted with a password.
+    Export {
+        /// Directory to put the files in.
+        #[arg(long)]
+        out: std::path::PathBuf,
+        /// The account, if more than one is configured.
+        #[arg(long)]
+        user: Option<String>,
+        /// mbox (one file per folder) or eml (one file per message).
+        #[arg(long, default_value = "mbox", value_parser = ["mbox", "eml"])]
+        format: String,
+        /// Only this folder (can be given more than once).
+        #[arg(long = "folder")]
+        folders: Vec<String>,
+        /// Leave out the contacts.
+        #[arg(long)]
+        no_contacts: bool,
+        /// Read the backup password from this environment variable instead of prompting.
+        #[arg(long, conflicts_with = "plain")]
+        password_env: Option<String>,
+        /// Do not encrypt: anyone who gets the files can read all your mail.
+        #[arg(long)]
+        plain: bool,
+        /// Start a new file after this many megabytes of mail.
+        #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u32).range(1..=2000))]
+        volume_size: u32,
+    },
+    /// Import mail and contacts from an export, or from mbox, .eml, .vcf and zip files.
+    Import {
+        #[arg(required = true)]
+        files: Vec<std::path::PathBuf>,
+        #[arg(long)]
+        user: Option<String>,
+        /// Put all messages in this folder instead of the ones the files name.
+        #[arg(long)]
+        folder: Option<String>,
+        /// Read the backup password from this environment variable instead of prompting.
+        #[arg(long)]
+        password_env: Option<String>,
+    },
+    /// Decrypt a file made by `export` (works without an account or server).
+    DecryptBackup {
+        file: std::path::PathBuf,
+        /// Where to write the zip file (default: the name without .pgp).
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+        #[arg(long)]
+        password_env: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -79,6 +130,17 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let _ = onyx_bridge_crypto_provider().install_default();
     let cli = Cli::parse();
+    if let Cmd::DecryptBackup {
+        file,
+        out,
+        password_env,
+    } = cli.cmd
+    {
+        let pw = backup::password(password_env.as_deref(), false)?;
+        let out = backup::decrypt(&file, out, &pw)?;
+        println!("Wrote {}. It is not encrypted.", out.display());
+        return Ok(());
+    }
     let vault = Arc::new(Vault::open(
         cli.dir.clone().unwrap_or_else(vault::data_dir),
         !cli.no_keychain,
@@ -193,6 +255,44 @@ async fn main() -> anyhow::Result<()> {
                 vault.save_account(&f)?;
             }
             println!("{}", f.bridge_password);
+        }
+        Cmd::DecryptBackup { .. } => unreachable!("handled above"),
+        Cmd::Export {
+            out,
+            user,
+            format,
+            folders,
+            no_contacts,
+            password_env,
+            plain,
+            volume_size,
+        } => {
+            let s = backup::session(&vault, user.as_deref())?;
+            let password = match plain {
+                true => None,
+                false => Some(backup::password(password_env.as_deref(), true)?),
+            };
+            let opts = backup::Export {
+                out,
+                format: match format.as_str() {
+                    "eml" => Format::Eml,
+                    _ => Format::Mbox,
+                },
+                folders,
+                contacts: !no_contacts,
+                password,
+                volume_size: volume_size as usize * 1024 * 1024,
+            };
+            backup::export(&s, opts).await?;
+        }
+        Cmd::Import {
+            files,
+            user,
+            folder,
+            password_env,
+        } => {
+            let s = backup::session(&vault, user.as_deref())?;
+            backup::import(&s, &files, folder.as_deref(), password_env.as_deref()).await?;
         }
         Cmd::Serve {
             imap,

@@ -21,6 +21,9 @@ mail-builder = { version = "2", default-features = false }
 ammonia = "4"
 rand = "0.8"
 hmac = "0.12"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 sha2 = "0.10"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

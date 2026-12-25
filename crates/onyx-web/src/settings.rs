@@ -24,6 +24,7 @@ pub fn SettingsPage() -> impl IntoView {
             <AliasCard />
             <crate::masked::MaskedCard />
             <FolderCard />
+            <crate::archive::ArchiveCard />
             <KeyCard />
         </section>
     }

@@ -1,0 +1,183 @@
+//! Export from one server and import into another.
+
+mod common;
+
+use std::cell::{Cell, RefCell};
+
+use onyx_client::archive::{ExportOptions, Format, Importer, Volume, open_backup};
+use onyx_client::{Contact, Session};
+use onyx_proto::*;
+
+fn options(format: Format, password: Option<&str>) -> ExportOptions {
+    ExportOptions {
+        format,
+        folders: None,
+        contacts: true,
+        password: password.map(str::to_string),
+        volume_size: 3000,
+    }
+}
+
+fn go_on(_: u64, _: u64) -> bool {
+    true
+}
+
+/// (folder, received, flags, message) of everything in the account.
+async fn contents(s: &Session) -> Vec<(String, i64, Vec<String>, String)> {
+    let mut v = Vec::new();
+    for mb in s.mailboxes().await.unwrap() {
+        for m in s.list_messages(mb.id, None, 200).await.unwrap().messages {
+            let raw = String::from_utf8(s.fetch_raw(m.id).await.unwrap()).unwrap();
+            let mut flags = m.flags.clone();
+            flags.sort();
+            v.push((mb.name.clone(), m.received_at, flags, raw));
+        }
+    }
+    v.sort();
+    v
+}
+
+async fn export(s: &Session, o: &ExportOptions) -> Vec<Volume> {
+    let out = RefCell::new(Vec::new());
+    let r = s
+        .export(o, &[], &go_on, |v| {
+            out.borrow_mut().push(v);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(r.failed.is_empty() && !r.cancelled);
+    out.into_inner()
+}
+
+async fn fill(s: &Session) {
+    let work = s.create_mailbox("Work: a/b").await.unwrap();
+    let work = work.iter().find(|m| m.name == "Work: a/b").unwrap().id;
+    let inbox = common::mailbox(s, role::INBOX).await;
+    for i in 0..12i64 {
+        let raw = format!(
+            "From: Zoë <zoe@ext.test>\r\nTo: x@y.test\r\nSubject: message {i}\r\nMessage-ID: <{i}@ext.test>\r\nStatus: forged\r\n\r\nFrom here\r\n>From there\r\n{}\r\n",
+            "text ".repeat(80)
+        )
+        // Header lines of our own flags never survive an export.
+        .replace("Status: forged\r\n", "");
+        let mut flags = vec!["label".to_string()];
+        if i % 2 == 0 {
+            flags.push(flag::SEEN.into());
+        }
+        if i % 3 == 0 {
+            flags.push(flag::FLAGGED.into());
+            flags.push(flag::ANSWERED.into());
+        }
+        let folder = if i < 6 { inbox } else { work };
+        s.append(folder, raw.as_bytes(), &flags, Some(1_700_000_000 + i))
+            .await
+            .unwrap();
+    }
+    let mut c = Contact::new("Zoë", vec!["zoe@ext.test".into()]);
+    c.note = "secret note".into();
+    s.save_contact(None, &c).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moving_to_another_server() {
+    let a = common::start(&[], "").await;
+    let b = common::start(&["other.test"], "").await;
+    let ann = a.user("ann@onyx.test", false).await;
+    fill(&ann).await;
+    let before = contents(&ann).await;
+
+    for (format, user) in [
+        (Format::Mbox, "ann@other.test"),
+        (Format::Eml, "two@other.test"),
+    ] {
+        let vols = export(&ann, &options(format, Some("backup password"))).await;
+        assert!(vols.len() > 1, "{}", vols.len());
+        let new = b.user(user, false).await;
+        // Twice: the second time everything is there already.
+        for round in 0..2 {
+            let mut im = Importer::new(&new, None).await.unwrap();
+            for v in &vols {
+                assert!(v.name.ends_with(".zip.pgp"));
+                assert!(!v.data.windows(7).any(|w| w == b"message"));
+                assert!(im.add_file(&v.name, &v.data, &go_on).await.is_err());
+                assert!(open_backup("wrong", &v.data).is_err());
+                let zip = open_backup("backup password", &v.data).unwrap();
+                im.add_file(&v.name, &zip, &go_on).await.unwrap();
+            }
+            im.flush().await.unwrap();
+            assert_eq!(im.report.failed, Vec::<String>::new());
+            let (added, dup) = if round == 0 { (12, 0) } else { (0, 12) };
+            assert_eq!((im.report.messages, im.report.duplicates), (added, dup));
+        }
+        assert_eq!(contents(&new).await, before);
+        let book = new.contacts().await.unwrap();
+        assert_eq!(book.len(), 1);
+        assert_eq!(book[0].contact.note, "secret note");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stops_when_full_and_continues() {
+    let h = common::start(&[], "").await;
+    let ann = h.user("ann@onyx.test", false).await;
+    let bob = h.user("bob@onyx.test", false).await;
+    fill(&ann).await;
+    let vols = export(&ann, &options(Format::Mbox, None)).await;
+    let set = |q: i64| {
+        sqlx::query("UPDATE users SET quota_bytes = ? WHERE username = 'bob@onyx.test'")
+            .bind(q)
+            .execute(&h.st.db)
+    };
+    set(6000).await.unwrap();
+    let import = async || {
+        let mut im = Importer::new(&bob, None).await.unwrap();
+        for v in &vols {
+            im.add_file(&v.name, &v.data, &go_on).await.unwrap();
+        }
+        im.flush().await.unwrap();
+        im.report
+    };
+    let first = import().await;
+    assert!(first.stopped.is_some());
+    assert!(first.messages > 0 && first.messages < 12, "{first:?}");
+    set(0).await.unwrap();
+    let rest = import().await;
+    assert!(rest.stopped.is_none());
+    assert_eq!(rest.duplicates, first.messages);
+    assert_eq!(rest.messages + rest.duplicates, 12);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_and_choose() {
+    let h = common::start(&[], "").await;
+    let ann = h.user("ann@onyx.test", false).await;
+    fill(&ann).await;
+    let calls = Cell::new(0);
+    let r = ann
+        .export(
+            &options(Format::Mbox, None),
+            &[],
+            &|_, _| {
+                calls.set(calls.get() + 1);
+                calls.get() < 3
+            },
+            |_| Ok(()),
+        )
+        .await
+        .unwrap();
+    assert!(r.cancelled && r.messages < 12);
+
+    let inbox = common::mailbox(&ann, role::INBOX).await;
+    let mut o = options(Format::Mbox, None);
+    o.folders = Some(vec![inbox]);
+    o.volume_size = usize::MAX;
+    let vols = export(&ann, &o).await;
+    assert_eq!(vols.len(), 1);
+    // Everything into one chosen folder.
+    let archive = common::mailbox(&ann, role::ARCHIVE).await;
+    let mut im = Importer::new(&ann, Some(archive)).await.unwrap();
+    im.add_file("x.zip", &vols[0].data, &go_on).await.unwrap();
+    im.flush().await.unwrap();
+    assert_eq!(common::count(&ann, role::ARCHIVE).await, 6);
+}
