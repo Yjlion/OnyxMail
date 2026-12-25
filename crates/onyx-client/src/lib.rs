@@ -784,6 +784,23 @@ impl Session {
             .collect())
     }
 
+    /// The contacts as stored, with a tag for this state of the address
+    /// book. `None` if that is still `tag`.
+    pub async fn stored_contacts(&self, tag: &str) -> Result<Option<(Vec<StoredContact>, String)>> {
+        let mut req = self.client.req(reqwest::Method::GET, "/contacts");
+        if !tag.is_empty() {
+            req = req.header("if-none-match", tag);
+        }
+        let resp = req.send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(None);
+        }
+        let resp = Client::check(resp).await?;
+        let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok());
+        let etag = etag.unwrap_or_default().to_string();
+        Ok(Some((resp.json().await?, etag)))
+    }
+
     /// Decrypt and verify one stored contact.
     pub fn open_contact(&self, c: &StoredContact) -> Result<ContactEntry> {
         let sealed = onyx_crypto::contact::SealedContact {

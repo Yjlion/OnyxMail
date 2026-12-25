@@ -52,6 +52,8 @@ enum Cmd {
         imap: SocketAddr,
         #[arg(long, default_value = "127.0.0.1:1025")]
         smtp: SocketAddr,
+        #[arg(long, default_value = "127.0.0.1:1180")]
+        dav: SocketAddr,
     },
     /// Show (or regenerate) the password your mail client uses to talk to the bridge.
     Password {
@@ -59,13 +61,24 @@ enum Cmd {
         #[arg(long)]
         regenerate: bool,
     },
-    /// Run the local IMAP and SMTP servers.
+    /// Run the local IMAP, SMTP, CardDAV and CalDAV servers.
     Serve {
         #[arg(long, default_value = "127.0.0.1:1143")]
         imap: SocketAddr,
         #[arg(long, default_value = "127.0.0.1:1025")]
         smtp: SocketAddr,
-        /// Allow listening on non-loopback addresses (mail and passwords then cross your network unencrypted!).
+        /// Contacts (CardDAV) and calendars (CalDAV).
+        #[arg(long, default_value = "127.0.0.1:1180")]
+        dav: SocketAddr,
+        /// Do not serve contacts and calendars.
+        #[arg(long)]
+        no_dav: bool,
+        /// Serve contacts and calendars over TLS with this certificate (PEM).
+        #[arg(long, requires = "tls_key")]
+        tls_cert: Option<std::path::PathBuf>,
+        #[arg(long, requires = "tls_cert")]
+        tls_key: Option<std::path::PathBuf>,
+        /// Allow listening on non-loopback addresses (over IMAP and SMTP, mail and passwords then cross your network unencrypted!).
         #[arg(long)]
         allow_remote: bool,
     },
@@ -128,7 +141,8 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("ONYX_LOG")
-                .unwrap_or_else(|_| "info".into()),
+                // (The OpenPGP library warns about every key it unlocks.)
+                .unwrap_or_else(|_| "info,pgp=error".into()),
         )
         .init();
     let _ = onyx_bridge_crypto_provider().install_default();
@@ -215,6 +229,7 @@ async fn main() -> anyhow::Result<()> {
                 &bridge_password,
                 "127.0.0.1:1143".parse()?,
                 "127.0.0.1:1025".parse()?,
+                "127.0.0.1:1180".parse()?,
             );
             println!("\nStart the bridge with: onyx-bridge serve");
         }
@@ -227,7 +242,7 @@ async fn main() -> anyhow::Result<()> {
             vault.remove_account(&user)?;
             println!("Removed {user} from this computer.");
         }
-        Cmd::Status { imap, smtp } => {
+        Cmd::Status { imap, smtp, dav } => {
             let accounts = vault.list_accounts();
             if accounts.is_empty() {
                 println!(
@@ -243,6 +258,7 @@ async fn main() -> anyhow::Result<()> {
                             &f.bridge_password,
                             imap,
                             smtp,
+                            dav,
                         );
                         println!();
                     }
@@ -302,10 +318,25 @@ async fn main() -> anyhow::Result<()> {
         Cmd::Serve {
             imap,
             smtp,
+            dav,
+            no_dav,
+            tls_cert,
+            tls_key,
             allow_remote,
         } => {
-            if !allow_remote && !(imap.ip().is_loopback() && smtp.ip().is_loopback()) {
+            let dav = (!no_dav).then_some(dav);
+            let local = |a: &SocketAddr| a.ip().is_loopback();
+            if !allow_remote && !(local(&imap) && local(&smtp) && dav.iter().all(local)) {
                 bail!("refusing to listen on a non-loopback address without --allow-remote");
+            }
+            let tls = match (tls_cert, tls_key) {
+                (Some(c), Some(k)) => Some(onyx_bridge::dav::acceptor(c, k)?),
+                _ => None,
+            };
+            if tls.is_none() && !dav.iter().all(local) {
+                bail!(
+                    "contacts and calendars are only served to other devices over TLS; give --tls-cert and --tls-key"
+                );
             }
             let names = vault.list_accounts();
             if names.is_empty() {
@@ -329,7 +360,23 @@ async fn main() -> anyhow::Result<()> {
                         "initial sync failed (will retry): {e}"
                     ),
                 }
+                if dav.is_some() {
+                    a.enable_dav().await;
+                }
                 tokio::spawn(a.clone().run_sync_loop());
+                if dav.is_some() {
+                    // Opening many events for the first time takes a while;
+                    // mail need not wait for it.
+                    let a = a.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = a.sync_dav().await {
+                            tracing::warn!(
+                                account = a.address(),
+                                "contacts and calendars (will retry): {e}"
+                            );
+                        }
+                    });
+                }
             }
             let accounts = Arc::new(accounts);
             let il = tokio::net::TcpListener::bind(imap)
@@ -339,6 +386,14 @@ async fn main() -> anyhow::Result<()> {
                 .await
                 .with_context(|| format!("binding SMTP {smtp}"))?;
             tracing::info!("IMAP on {imap}, SMTP on {smtp}");
+            if let Some(dav) = dav {
+                let l = tokio::net::TcpListener::bind(dav)
+                    .await
+                    .with_context(|| format!("binding CardDAV and CalDAV {dav}"))?;
+                let scheme = if tls.is_some() { "https" } else { "http" };
+                tracing::info!("contacts and calendars on {scheme}://{dav}/");
+                tokio::spawn(onyx_bridge::dav::run(l, accounts.clone(), tls));
+            }
             tokio::spawn(onyx_bridge::imap::run(il, accounts.clone()));
             tokio::spawn(onyx_bridge::smtp::run(sl, accounts.clone()));
             tokio::signal::ctrl_c().await?;
@@ -355,8 +410,14 @@ fn onyx_bridge_crypto_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
-fn print_client_settings(user: &str, pass: &str, imap: SocketAddr, smtp: SocketAddr) {
-    println!("Mail client settings:");
+fn print_client_settings(
+    user: &str,
+    pass: &str,
+    imap: SocketAddr,
+    smtp: SocketAddr,
+    dav: SocketAddr,
+) {
+    println!("Settings for your apps:");
     println!(
         "  IMAP server: {}  port {}  security: none  (local only)",
         imap.ip(),
@@ -367,6 +428,7 @@ fn print_client_settings(user: &str, pass: &str, imap: SocketAddr, smtp: SocketA
         smtp.ip(),
         smtp.port()
     );
+    println!("  Contacts and calendars (CardDAV, CalDAV): http://{dav}/");
     println!("  Username:    {user}");
     println!("  Password:    {pass}   (bridge password, not your account password)");
 }

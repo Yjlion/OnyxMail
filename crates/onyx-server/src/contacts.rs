@@ -48,6 +48,19 @@ pub async fn list(db: &SqlitePool, user_id: i64) -> Result<Vec<StoredContact>> {
     Ok(rows.into_iter().map(to_stored).collect())
 }
 
+/// Changes whenever the address book does. The highest version alone would
+/// not: replication can bring a change that is older than the latest one.
+pub async fn version(db: &SqlitePool, user_id: i64) -> Result<String> {
+    let (n, last, sum): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COALESCE(MAX(hlc), 0), COALESCE(SUM(hlc % 2147483647), 0)
+         FROM contacts WHERE user_id = ?",
+    )
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    Ok(format!("\"{n}-{last}-{sum}\""))
+}
+
 /// The user's contacts that have `email`.
 pub async fn by_email(db: &SqlitePool, user_id: i64, email: &str) -> Result<Vec<StoredContact>> {
     let rows: Vec<Raw> = sqlx::query_as(
@@ -274,6 +287,36 @@ mod tests {
             "x@exa mple.com",
         ] {
             assert_eq!(normalize_pattern(bad), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn older_changes_change_the_version() {
+        let db = crate::db::open_memory().await;
+        let mut conn = db.acquire().await.unwrap();
+        let uid = crate::store::create_user_tx(&mut conn, "g1", "me@x.test", false, 0)
+            .await
+            .unwrap();
+        drop(conn);
+        let now = 1_790_000_000_000i64 << 16;
+        let mut seen = vec![version(&db, uid).await.unwrap()];
+        for sql in [
+            "INSERT INTO contacts VALUES (1, ?1, 'a', 'a', '', '', '', '', 0, ?2 - 900)",
+            "INSERT INTO contacts VALUES (2, ?1, 'b', 'b', '', '', '', '', 0, ?2)",
+            // Another server's change, made before the one above.
+            "UPDATE contacts SET hlc = ?2 - 500 WHERE id = 1 AND user_id = ?1",
+            "DELETE FROM contacts WHERE id = 1 AND user_id = ?1 AND ?2 > 0",
+        ] {
+            sqlx::query(sql)
+                .bind(uid)
+                .bind(now)
+                .execute(&db)
+                .await
+                .unwrap();
+            let v = version(&db, uid).await.unwrap();
+            assert!(!seen.contains(&v), "{sql}");
+            assert_eq!(v, version(&db, uid).await.unwrap());
+            seen.push(v);
         }
     }
 

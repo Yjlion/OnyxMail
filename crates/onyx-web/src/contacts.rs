@@ -297,7 +297,7 @@ fn Editor(entry: Option<ContactEntry>, sel: RwSignal<Option<Sel>>) -> impl IntoV
     let id = entry.as_ref().map(|e| e.id);
     let verified = entry.as_ref().is_none_or(|e| e.verified);
     let c = entry.map(|e| e.contact).unwrap_or_default();
-    let uid = StoredValue::new(c.uid.clone());
+    let old = StoredValue::new(c.clone());
     let name = RwSignal::new(c.name.clone());
     let emails = RwSignal::new(c.emails.join("\n"));
     let phones = RwSignal::new(c.phones.join("\n"));
@@ -324,10 +324,9 @@ fn Editor(entry: Option<ContactEntry>, sel: RwSignal<Option<Sel>>) -> impl IntoV
     };
 
     let collect = move || Contact {
-        uid: if uid.get_value().is_empty() {
-            Contact::new("", vec![]).uid
-        } else {
-            uid.get_value()
+        uid: match old.with_value(|o| o.uid.clone()) {
+            u if u.is_empty() => Contact::new("", vec![]).uid,
+            u => u,
         },
         name: name.get_untracked().trim().to_string(),
         emails: lines(&emails.get_untracked().replace(',', "\n")),
@@ -339,6 +338,9 @@ fn Editor(entry: Option<ContactEntry>, sel: RwSignal<Option<Sel>>) -> impl IntoV
         urls: lines(&urls.get_untracked()),
         note: note.get_untracked().trim().to_string(),
         pgp_key: pgp_key.get_untracked().trim().to_string(),
+        // What an address book app added and this form does not show.
+        extra: old.with_value(|o| o.extra.clone()),
+        href: old.with_value(|o| o.href.clone()),
     };
 
     let save = move |ev: leptos::ev::SubmitEvent| {

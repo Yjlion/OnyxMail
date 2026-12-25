@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod cache;
+pub mod dav;
 pub mod imap;
 pub mod smtp;
 pub mod vault;

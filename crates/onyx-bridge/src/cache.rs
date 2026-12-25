@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
 
 use onyx_client::{Learned, Session};
@@ -11,9 +12,16 @@ use onyx_crypto::message::Summary;
 use onyx_crypto::pgpmail;
 use onyx_proto::{Mailbox, MessageMeta, flag, role};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, RwLock, watch};
+use tokio::sync::{Mutex, MutexGuard, RwLock, watch};
 
+use crate::dav::store::Store;
 use crate::vault::Vault;
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Msg {
@@ -143,6 +151,11 @@ pub struct Account {
     sync_lock: Mutex<()>,
     vault: Arc<Vault>,
     dirty: std::sync::atomic::AtomicBool,
+    /// Contacts and calendars, when apps may ask for them.
+    pub dav: RwLock<Store>,
+    dav_on: std::sync::atomic::AtomicBool,
+    dav_dirty: std::sync::atomic::AtomicBool,
+    dav_lock: Mutex<()>,
 }
 
 impl Account {
@@ -162,6 +175,10 @@ impl Account {
             sync_lock: Mutex::new(()),
             vault,
             dirty: false.into(),
+            dav: RwLock::new(Store::new()),
+            dav_on: false.into(),
+            dav_dirty: false.into(),
+            dav_lock: Mutex::new(()),
         })
     }
 
@@ -189,7 +206,8 @@ impl Account {
     }
 
     pub async fn save_snapshot(&self) {
-        if !self.dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        self.save_dav().await;
+        if !self.dirty.swap(false, SeqCst) {
             return;
         }
         let data = {
@@ -207,8 +225,79 @@ impl Account {
         }
     }
 
+    fn dav_label(addr: &str) -> String {
+        format!("dav:{addr}")
+    }
+
+    /// Start keeping contacts and calendars, from the copy on disk if there
+    /// is one.
+    pub async fn enable_dav(&self) {
+        let addr = self.address();
+        let old = self
+            .vault
+            .read_sealed(&self.vault.dav_path(addr), &Self::dav_label(addr))
+            .ok()
+            .and_then(|d| serde_json::from_slice::<Store>(&d).ok())
+            .and_then(Store::resume);
+        if let Some(s) = old {
+            *self.dav.write().await = s;
+        }
+        self.dav_on.store(true, SeqCst);
+    }
+
+    /// Bring contacts and calendars up to date.
+    pub async fn sync_dav(&self) -> onyx_client::Result<()> {
+        if !self.dav_on.load(SeqCst) {
+            return Ok(());
+        }
+        self.sync_dav_locked(&self.lock_dav().await).await
+    }
+
+    /// Held while contacts or calendars change: a sync works on a copy, and
+    /// would undo what happens meanwhile.
+    pub async fn lock_dav(&self) -> MutexGuard<'_, ()> {
+        self.dav_lock.lock().await
+    }
+
+    pub async fn sync_dav_locked(&self, _: &MutexGuard<'_, ()>) -> onyx_client::Result<()> {
+        let modseq = self.session.changes(i64::MAX).await?.modseq;
+        // Work on a copy, so that apps get answers meanwhile.
+        let old = self.dav.read().await;
+        // (The keys of the calendars are not in the copy on disk.)
+        if old.is_loaded() && old.modseq() == modseq && old.is_open() {
+            return Ok(());
+        }
+        let mut new = old.clone();
+        drop(old);
+        new.sync(&self.session, modseq).await?;
+        *self.dav.write().await = new;
+        self.dav_changed();
+        Ok(())
+    }
+
+    /// Have the copy on disk renewed.
+    pub fn dav_changed(&self) {
+        self.dav_dirty.store(true, SeqCst);
+    }
+
+    async fn save_dav(&self) {
+        if !self.dav_dirty.swap(false, SeqCst) {
+            return;
+        }
+        let data = serde_json::to_vec(&*self.dav.read().await);
+        let addr = self.address();
+        let path = self.vault.dav_path(addr);
+        if let Ok(data) = data
+            && let Err(e) = self
+                .vault
+                .write_sealed(&path, &data, &Self::dav_label(addr))
+        {
+            tracing::warn!("saving contacts and calendars: {e}");
+        }
+    }
+
     fn notify(&self) {
-        self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.dirty.store(true, SeqCst);
         self.changed.send_modify(|v| *v += 1);
     }
 
@@ -370,7 +459,7 @@ impl Account {
                 if m.header.is_none() {
                     m.header = Some(header);
                     m.raw_size = Some(raw.len() as u64);
-                    self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.dirty.store(true, SeqCst);
                 }
                 break;
             }
@@ -396,6 +485,12 @@ impl Account {
         }
     }
 
+    async fn follow_dav(&self) {
+        if let Err(e) = self.sync_dav().await {
+            tracing::warn!(account = self.address(), "contacts and calendars: {e}");
+        }
+    }
+
     /// Background task: follow the server's event stream, syncing on change.
     pub async fn run_sync_loop(self: Arc<Self>) {
         let me = self.clone();
@@ -406,6 +501,7 @@ impl Account {
                     tracing::warn!(account = me.address(), "periodic sync failed: {e}");
                 }
                 me.apply_rules().await;
+                me.follow_dav().await;
                 me.save_snapshot().await;
             }
         });
@@ -435,7 +531,10 @@ impl Account {
                             }
                             if saw_event {
                                 match self.sync().await {
-                                    Ok(()) => self.apply_rules().await,
+                                    Ok(()) => {
+                                        self.apply_rules().await;
+                                        self.follow_dav().await;
+                                    }
                                     Err(e) => {
                                         tracing::warn!(account = self.address(), "sync failed: {e}")
                                     }

@@ -129,6 +129,12 @@ pub enum Part {
 /// Property for [`Event::home`].
 const HOME: &str = "X-ONYX-HOME";
 
+/// What a calendar app calls the file of this event, with the UID it is for
+/// (a copy of the event under another UID is another file).
+const HREF: &str = "X-ONYX-HREF";
+/// Properties of our own, which never leave the calendar.
+const OWN: &str = "X-ONYX-";
+
 /// Longest title and other texts accepted, in characters.
 const MAX_TEXT: usize = 64 * 1024;
 
@@ -167,6 +173,22 @@ impl Event {
             Some(w) => When::utc(w.unix("UTC")).format(),
         };
         format!("{}{r}", uid_prefix(&self.uid))
+    }
+
+    /// The file name given by [`Event::set_href`].
+    pub fn href(&self) -> Option<String> {
+        let mut own = self.extra.iter().filter(|p| p.name == HREF);
+        own.find(|p| p.param("UID") == Some(&self.uid))
+            .map(Prop::as_text)
+    }
+
+    /// Remember a file name; `None` forgets it.
+    pub fn set_href(&mut self, name: Option<&str>) {
+        self.extra.retain(|p| p.name != HREF);
+        if let Some(n) = name {
+            self.extra
+                .push(Prop::text(HREF, n).with("UID", self.uid.as_str()));
+        }
     }
 
     pub fn is_recurring(&self) -> bool {
@@ -238,7 +260,8 @@ impl Event {
             if self.free {
                 p.push(Prop::new("TRANSP", "TRANSPARENT"));
             }
-            p.extend(self.extra.iter().cloned());
+            let own = |x: &&Prop| part != Part::All || !x.name.starts_with(OWN);
+            p.extend(self.extra.iter().filter(own).cloned());
             c.children.extend(self.extra_components.iter().cloned());
         }
         if part == Part::Reminders && !self.home.is_empty() {

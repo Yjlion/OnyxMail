@@ -137,6 +137,13 @@ impl Vault {
             .join(format!("{}.sealed", sanitize(address)))
     }
 
+    /// Contacts and calendars, for address book and calendar apps.
+    pub fn dav_path(&self, address: &str) -> PathBuf {
+        self.dir
+            .join("cache")
+            .join(format!("{}.dav.sealed", sanitize(address)))
+    }
+
     pub fn seal(&self, data: &[u8], label: &str) -> Vec<u8> {
         onyx_crypto::lock::seal(&self.key, data, label.as_bytes())
     }
@@ -177,6 +184,7 @@ impl Vault {
     pub fn remove_account(&self, address: &str) -> anyhow::Result<()> {
         let _ = std::fs::remove_file(self.account_path(address));
         let _ = std::fs::remove_file(self.cache_path(address));
+        let _ = std::fs::remove_file(self.dav_path(address));
         Ok(())
     }
 

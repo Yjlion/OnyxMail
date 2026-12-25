@@ -150,6 +150,24 @@ impl Session {
 
     pub async fn create_calendar(&self, info: &CalendarInfo) -> Result<Calendar> {
         let id = format!("{:032x}", rand::random::<u128>());
+        self.create_calendar_as(id, info).await
+    }
+
+    /// The id for a calendar that an app calls `name`. Says nothing about
+    /// the name to others.
+    pub fn calendar_id(&self, name: &str) -> Result<String> {
+        let id: String = name.chars().filter(|c| *c != '-').collect();
+        let id = id.to_lowercase();
+        if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Ok(id);
+        }
+        let mut id = self.private_tag("onyx-calendar-id", name)?;
+        id.truncate(32);
+        Ok(id)
+    }
+
+    /// Create a calendar with an id of 32 hexadecimal digits.
+    pub async fn create_calendar_as(&self, id: String, info: &CalendarInfo) -> Result<Calendar> {
         let (key, locked) = CalendarKey::generate(&id)?;
         let m = key.member(
             &id,

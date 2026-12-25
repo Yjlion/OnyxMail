@@ -128,9 +128,15 @@ fn merge(addr: &str, old: Option<&PeerKey>, seen: &Seen) -> Option<(PeerKey, Opt
 
 impl Session {
     fn peer_tag(&self, addr: &str) -> Result<String> {
-        let secret = self.private_key().derive_secret("onyx-peer-key-tag")?;
+        self.private_tag("onyx-peer-key-tag", &addr.trim().to_lowercase())
+    }
+
+    /// A name for `text` that only this account can work out, in
+    /// hexadecimal.
+    pub(crate) fn private_tag(&self, purpose: &str, text: &str) -> Result<String> {
+        let secret = self.private_key().derive_secret(purpose)?;
         let mut mac = Hmac::<Sha256>::new_from_slice(&secret).expect("any key length works");
-        mac.update(addr.trim().to_lowercase().as_bytes());
+        mac.update(text.as_bytes());
         Ok(mac
             .finalize()
             .into_bytes()
