@@ -2,7 +2,7 @@
 
 The web client is a Rust program compiled to WebAssembly and served by your OnyxMail server. All cryptography runs in your browser: your password, your private key and your decrypted mail never leave it.
 
-![Inbox](../screenshot/inbox.png)
+![Inbox](../screenshots/inbox.png)
 
 ## Signing up
 
@@ -16,7 +16,7 @@ Enter your address (or just the name before `@`) and password. Deriving your key
 
 Users with two-factor authentication then enter the 6-digit code from their authenticator app, or one of their recovery codes. Users with a passkey click **Use passkey** and confirm on their phone, computer or security key.
 
-![Two-factor sign-in](../screenshot/login-2fa.png)
+![Two-factor sign-in](../screenshots/login-2fa.png)
 
 ## Reading
 
@@ -31,7 +31,7 @@ Users with two-factor authentication then enter the 6-digit code from their auth
 - **Select** messages with their check boxes (Shift-click selects a range). The list toolbar then archives, deletes, marks spam, marks read or unread, stars or moves all of them, and the context menu acts on all of them.
 - **Drag** messages onto a folder in the sidebar to move them; hold Ctrl (or Alt / ⌘) to copy instead. Dragging a selected message drags the whole selection.
 
-![HTML mail with remote images blocked](../screenshot/reader-html.png)
+![HTML mail with remote images blocked](../screenshots/reader-html.png)
 
 ## Searching
 
@@ -55,7 +55,7 @@ Matching ignores case and accents: `creme` finds *crème*.
 
 ## Writing
 
-![Composer with end-to-end recipient](../screenshot/compose-e2e.png)
+![Composer with end-to-end recipient](../screenshots/compose-e2e.png)
 
 As you type recipients, the composer shows how the message will travel:
 
@@ -124,12 +124,12 @@ Replying to a message that came in on a masked address sends from that address, 
 
 ## Settings
 
-![Settings](../screenshot/settings.png)
+![Settings](../screenshots/settings.png)
 
 - **Storage**: how much encrypted mail you keep and, if the administrator set a quota, how much of it you use. Trash and Spam count too, so empty them to free space. When the mailbox is full, new mail is refused (senders get a temporary error, and a message larger than the space left is refused) and you cannot save drafts or send with a copy in Sent.
 - **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
-![Two-factor setup](../screenshot/settings-2fa.png)
+![Two-factor setup](../screenshots/settings-2fa.png)
 
 - **Passkeys**: add a passkey on this device, your phone or a security key as a second sign-in step, instead of or next to the authenticator app. Your password is still needed. Your first second factor comes with 10 recovery codes. Removing a passkey asks you to confirm with a passkey or a code. Passkeys need an HTTPS address. The bridge cannot use them, so sign in there with a recovery code.
 
@@ -143,9 +143,9 @@ Replying to a message that came in on a masked address sends from that address, 
 
 The web client is available in English, Nederlands, Deutsch, Français, Español, Português, Italiano, Polski, Svenska, עברית (Hebrew), ייִדיש (Yiddish), 中文 and 日本語. It starts in the browser's language and can be changed on the sign-in page or in *Settings → Appearance*. Hebrew and Yiddish use a right-to-left layout.
 
-![Hebrew, dark theme with the teal accent](../screenshot/settings-he.png)
+![Hebrew, dark theme with the teal accent](../screenshots/settings-he.png)
 
-![Replying in Hebrew to an English message](../screenshot/compose-he.png)
+![Replying in Hebrew to an English message](../screenshots/compose-he.png)
 
 Translations live in [`crates/onyx-web/locales/`](../crates/onyx-web/locales/), one flat JSON file per language; `en.json` is the source. The non-English files were machine-assisted and **would benefit from review by native speakers**: corrections are welcome. A test checks that every file has every key and the same `{placeholders}`.
 
@@ -154,8 +154,8 @@ Translations live in [`crates/onyx-web/locales/`](../crates/onyx-web/locales/), 
 The layout adapts to small screens. It follows the system's dark mode unless you pick light or dark in Settings.
 
 <p>
-<img src="../screenshot/mobile-inbox.png" width="260" alt="Phone inbox">
-<img src="../screenshot/mobile-reader.png" width="260" alt="Phone reader">
+<img src="../screenshots/mobile-inbox.png" width="260" alt="Phone inbox">
+<img src="../screenshots/mobile-reader.png" width="260" alt="Phone reader">
 </p>
 
-![Dark mode](../screenshot/inbox-dark.png)
+![Dark mode](../screenshots/inbox-dark.png)

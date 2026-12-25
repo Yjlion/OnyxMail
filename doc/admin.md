@@ -6,7 +6,7 @@ Administrators manage accounts and the mail system, either in the **web admin po
 
 Sign in as an administrator and choose **Administration** in the sidebar.
 
-![Admin overview](../screenshot/admin-overview.png)
+![Admin overview](../screenshots/admin-overview.png)
 
 | Tab | What you can do |
 |---|---|
@@ -16,7 +16,7 @@ Sign in as an administrator and choose **Administration** in the sidebar.
 | **DNS records** | Every record to publish, with a *Copy* button per value. **Catch-all addresses**: per domain, the user that receives mail for addresses that do not exist (see [sub-addresses and catch-all](configuration.md#addressing-sub-addresses)). |
 | **DMARC** | Reports other providers send about mail using your domains, if [`[dmarc_reports]`](configuration.md#dmarc_reports-receive-dmarc-reports) is set: per domain, messages that passed and failed, how many the receivers quarantined or rejected, a chart per day (with a table view), the sources that fail most (spoofers, or your own services missing SPF or DKIM), each aggregate report with its rows, and failure reports with the failing message's headers. Choose a domain and a period of 7 to 365 days. |
 
-![User management](../screenshot/admin-users.png)
+![User management](../screenshots/admin-users.png)
 
 You cannot disable, reset or delete your own account from the portal, which prevents locking yourself out. Use the command line for that.
 

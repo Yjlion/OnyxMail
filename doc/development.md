@@ -78,7 +78,7 @@ The end-to-end tests start real listeners on random ports:
 7. Two-factor enrolment, sign-in with a code and with a recovery code.
 8. Hebrew (right to left) with a dark theme and accent, and an HTML reply.
 
-It asserts that remote images in HTML mail never reach a (reachable) tracking server. The screenshots in `screenshot/` come from this run.
+It asserts that remote images in HTML mail never reach a (reachable) tracking server. The screenshots in `screenshots/` come from this run.
 
 ## Releases
 

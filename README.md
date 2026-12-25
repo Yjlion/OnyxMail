@@ -6,7 +6,7 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 
 [Website](https://yjlion.github.io/OnyxMail/) · [Documentation](doc/README.md) · [Releases](https://github.com/Yjlion/OnyxMail/releases)
 
-![OnyxMail inbox](screenshot/inbox.png)
+![OnyxMail inbox](screenshots/inbox.png)
 
 ## Features
 
@@ -33,8 +33,8 @@ OnyxMail is a mail server written in Rust for a handful of users. Every message 
 
 | | |
 |---|---|
-| ![Composer](screenshot/compose-e2e.png) | ![Admin portal](screenshot/admin-users.png) |
-| ![HTML mail, remote images blocked](screenshot/reader-html.png) | ![Dark mode](screenshot/inbox-dark.png) |
+| ![Composer](screenshots/compose-e2e.png) | ![Admin portal](screenshots/admin-users.png) |
+| ![HTML mail, remote images blocked](screenshots/reader-html.png) | ![Dark mode](screenshots/inbox-dark.png) |
 
 ## Quick start (Debian / Ubuntu / Raspberry Pi OS)
 
@@ -79,7 +79,7 @@ The server can read mail from outside senders only while receiving it, because S
 | `crates/onyx-client`, `onyx-crypto`, `onyx-proto`, `onyx-smtpd` | Client library, cryptography, API types, SMTP/LMTP engine |
 | `deploy/` | systemd unit, Debian packaging, Dockerfile |
 | `doc/`, `site/` | Documentation and the GitHub Pages website |
-| `tools/screenshots` | Real-browser end-to-end test that produces `screenshot/` |
+| `tools/screenshots` | Real-browser end-to-end test that produces `screenshots/` |
 
 ## License
 
