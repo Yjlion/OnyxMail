@@ -24,6 +24,7 @@ const ORDER: &[&str] = &[
     "backup",
     "lmtp",
     "web-client",
+    "calendar",
     "bridge",
     "security",
     "architecture",

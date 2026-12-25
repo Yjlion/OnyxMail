@@ -111,6 +111,14 @@ Scheduled messages are held sealed with the server's queue key, like outgoing ma
 - Right-click a message to **add its sender to your contacts**, or to **always accept mail** from that address or its whole domain.
 - **Always-accepted senders** (on the Contacts page) lists those addresses and domains. Mail from your contacts and from this list is accepted even when it fails the sender check (DMARC), which the server otherwise refuses or files as spam.
 
+- An app's **extra details** (a photo, "work" or "home" on a number) are kept when you edit a contact here. To use the address book in other programs and on your phone, see [onyx-bridge](bridge.md#contacts-and-calendars).
+
+## Calendar
+
+*Calendar* (in the sidebar) keeps encrypted appointments, with reminders, recurring events and invitations by mail. It has [its own page](calendar.md).
+
+![Calendar](../screenshots/calendar.png)
+
 ## Masked email
 
 *Settings → Masked email* makes a separate address (like `maple.otter4821@your.domain`) for each website or service, as Fastmail does. Write down what it is for (the website and a note: both are stored encrypted) and the new address is copied to the clipboard.
@@ -131,7 +139,7 @@ Replying to a message that came in on a masked address sends from that address, 
 - **Storage**: how much encrypted mail you keep and, if the administrator set a quota, how much of it you use. Trash and Spam count too, so empty them to free space. When the mailbox is full, new mail is refused (senders get a temporary error, and a message larger than the space left is refused) and you cannot save drafts or send with a copy in Sent.
 - **Appearance**: the language, light/dark/system theme and an accent colour. These are saved with your account and also remembered by the browser, so the sign-in page already uses them.
 - **Attach my public key** (under Appearance): adds your key as a file to mail for outside recipients, for programs that do not support Autocrypt. Never added to mail from a masked address.
-- **Notifications**: switch them on for each browser you want them in. You choose whether they show the sender's address; subject and text are never included. Several messages at once make one notification. The list shows every browser that gets them, and you can remove any of them. Signing out ends them for that browser, and changing your password ends them for all others until you sign in there again. A browser in which you did not open OnyxMail for 90 days is forgotten. On iPhone and iPad, first add OnyxMail to the Home Screen and open it from there.
+- **Notifications**: switch them on for each browser you want them in. You choose whether they show the sender's address; subject and text are never included. Reminders of events show only the time. Several messages at once make one notification. The list shows every browser that gets them, and you can remove any of them. Signing out ends them for that browser, and changing your password ends them for all others until you sign in there again. A browser in which you did not open OnyxMail for 90 days is forgotten. On iPhone and iPad, first add OnyxMail to the Home Screen and open it from there.
 - **Two-factor authentication**: scan the QR code with an authenticator app (Aegis, Google Authenticator, 1Password, Bitwarden...), confirm a code, and store the 10 recovery codes it shows once. Each recovery code signs you in once if you lose the phone. You can make new codes or turn 2FA off with a current code.
 ![Two-factor setup](../screenshots/settings-2fa.png)
 
@@ -141,7 +149,7 @@ Replying to a message that came in on a masked address sends from that address, 
 - **Change password**: re-encrypts your private key with the new password on your device and signs out other sessions.
 - **Aliases**: extra addresses that deliver to your inbox and that you can send from.
 - **Folders**: create, rename, delete.
-- **Import and export**: save your mail and contacts to files encrypted with a password, or bring them in from another server, Thunderbird, Gmail (Google Takeout) and others. See [Your own backups](backup.md#your-own-backups).
+- **Import and export**: save your mail, contacts and calendars to files encrypted with a password, or bring them in from another server, Thunderbird, Gmail (Google Takeout) and others. See [Your own backups](backup.md#your-own-backups).
 - **Keys**: your fingerprint (give it to correspondents so they can verify your key), and export of your public key, or of your private key (as an armored, unencrypted file; keep it safe).
 
 ## Languages

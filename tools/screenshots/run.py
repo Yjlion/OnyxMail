@@ -3,7 +3,7 @@
 Runs inside the Playwright container with --network host.
 Usage: python run.py <alice-signup-url> <out-dir>
 """
-import base64, hashlib, hmac, re, struct, subprocess, sys, time
+import base64, datetime, hashlib, hmac, re, struct, subprocess, sys, time
 from playwright.sync_api import sync_playwright, expect
 
 BASE = "http://127.0.0.1:18080"
@@ -65,6 +65,30 @@ def signup(page, url, name, pw):
     pw_inputs.nth(0).fill(pw)
     pw_inputs.nth(1).fill(pw)
 
+def event(page, title, date, start=None, last=None, repeat=None, place=None, guests=None):
+    """Add an event. With `last` it takes whole days."""
+    form = page.locator(".cal-form")
+    page.click(".cal-head button.primary")
+    page.fill(".cal-title", title)
+    if last:
+        form.locator("label:has-text('All day') input").check()
+    first = form.locator("input[type=date]").first
+    first.fill(date)
+    first.blur()
+    if last:
+        form.locator("input[type=date]").nth(1).fill(last)
+    if start:
+        page.fill("[aria-label=Start]", start)
+        page.locator("[aria-label=Start]").blur()
+    if repeat:
+        form.locator("label:has-text('Repeat') select").select_option(repeat)
+    if place:
+        form.locator("label:has-text('Place') input").fill(place)
+    if guests:
+        form.locator("label:has-text('Guests') textarea").fill(guests)
+    form.locator("button[type=submit]").click()
+    page.wait_for_selector(".cal-dialog", state="detached", timeout=T)
+
 import http.server, threading
 pixel_hits = []
 class Pixel(http.server.BaseHTTPRequestHandler):
@@ -87,7 +111,7 @@ with sync_playwright() as p:
     page.wait_for_selector("text=No messages here.", timeout=T)
 
     # --- mail arrives from the outside world (SMTP + LMTP) ---
-    subprocess.run([sys.executable, "/work/mail.py", "alice@onyx.example"], check=True)
+    subprocess.run([sys.executable, f"{sys.path[0]}/mail.py", "alice@onyx.example"], check=True)
     page.locator(".rows .row").nth(4).wait_for(timeout=T)
 
     # --- Admin: create Bob through the portal ---
@@ -237,6 +261,25 @@ with sync_playwright() as p:
     bpage.click("button[type=submit]")
     bpage.wait_for_selector(".sidebar", timeout=T)
 
+    # --- Alice's calendar, with an invitation for Bob ---
+    today = datetime.date.today()
+    def on(day):
+        return today.replace(day=day).isoformat()
+    page.click("a[href='#/calendar']")
+    page.wait_for_selector(".cal-side li", timeout=T)
+    event(page, "Stand-up", on(1), start="09:30", repeat="weekdays")
+    event(page, "Choir", on(3), start="19:30", repeat="weekly")
+    event(page, "Cabin trip", on(18), last=on(21))
+    event(page, "Dentist", on(9), start="14:15")
+    event(page, "Rent due", on(28), last=on(28))
+    event(page, "Dinner with Bob", on(12), start="18:30", place="Café Zuid", guests="bob@onyx.example")
+    page.wait_for_selector(".cal-ev:has-text('Dinner')", timeout=T)
+    shot(page, "calendar")
+    bpage.click("a.mbox.role-inbox")
+    bpage.click(".rows .row:has-text('Dinner with Bob')", timeout=T)
+    bpage.wait_for_selector(".invite button:has-text('Accept')", timeout=T)
+    shot(bpage, "invitation")
+
     # --- Hebrew (right to left), dark theme with the teal accent ---
     hctx = browser.new_context(viewport={"width": 1440, "height": 900}, device_scale_factor=2)
     hpage = hctx.new_page()
@@ -257,7 +300,7 @@ with sync_playwright() as p:
     hpage.click(".rows .row:has-text('Recipe you asked for')")
     hpage.wait_for_selector("text=Apple crumble", timeout=T)
     shot(hpage, "inbox-he")
-    hpage.click("button:has-text('תשובה')")
+    hpage.click("button[aria-label='תשובה']")
     hpage.wait_for_selector(".editor blockquote", timeout=T)
     hpage.click(".editor")
     hpage.keyboard.press("Control+Home")

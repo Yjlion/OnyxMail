@@ -148,6 +148,8 @@ The server connects to the push services directly over HTTPS (port 443), for exa
 | `retry_days` | `5` | How long undeliverable outbound mail is retried before it bounces. |
 | `max_schedule_days` | `365` | How far ahead a message can be scheduled. |
 | `max_scheduled` | `100` | Messages a user can have waiting to be sent (scheduled, or in the undo delay). |
+| `max_contacts` | `10000` | Contacts per user. |
+| `max_events` | `50000` | Calendar events per user, in all calendars. |
 | `default_quota` | `0` (unlimited) | Storage per user, counting encrypted mail in every folder: a number of bytes or a size such as `"5G"` or `"500M"`. Administrators can give a user their own quota (*Administration → Users*, click the quota under the storage, or `onyx-server user quota ADDR 10G`). |
 
 When a user's quota is used up, the MX and LMTP listeners answer `452 4.2.2 Mailbox full` at `RCPT`, so senders retry for a while (`retry_days` on their side). A message larger than the space left is refused after `DATA` with `552 5.2.2`; over SMTP that refuses it for every recipient of that message, over LMTP only for the full mailbox. The API answers `507 quota_exceeded` to uploads, copies, and sends whose copy would not fit (yours in Sent, or an internal recipient's). Bounces and other notices from the server itself are always delivered.

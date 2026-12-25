@@ -40,12 +40,14 @@
   <div class="grid">
     <article><h3>🔐 Zero-access storage</h3><p>Incoming mail is encrypted to the recipient's public key the moment it arrives. Only ciphertext reaches the disk, including subjects and senders.</p></article>
     <article><h3>🧩 Rust + WebAssembly client</h3><p>Your password is stretched with Argon2id and your key unlocked <strong>in the browser</strong>. The server never sees either.</p></article>
-    <article><h3>✉️ End-to-end between users</h3><p>Mail between users is encrypted by the sender's client. External contacts with a published key get PGP/MIME automatically.</p></article>
+    <article><h3>✉️ End-to-end between users</h3><p>Mail between users is encrypted by the sender's client. Outside contacts with a known key (published, at Proton, or learned from their mail) get PGP/MIME automatically.</p></article>
+    <article><h3>📅 Calendar and contacts</h3><p>An encrypted calendar with recurring events, reminders and invitations by mail, and an encrypted address book. The server sees when an event is, never what it is.</p></article>
     <article><h3>🛡️ Tracker-proof reading</h3><p>HTML mail renders in a script-less sandbox, and remote images and pixels are blocked, so senders can't tell when you read.</p></article>
     <article><h3>🔏 Password-protected mail</h3><p>Write to anyone: people outside OnyxMail get a link and open the message with a password you give them separately. It is encrypted before it leaves your device, expires, and can be revoked.</p></article>
     <article><h3>🗂️ Filters, vacation, send later</h3><p>Rules that run on the server or in your browser, a vacation reply that leaves lists alone, scheduled sending and undo send.</p></article>
     <article><h3>🗝️ Passkeys and 2FA</h3><p>Sign in with your password plus an authenticator code or a passkey on your phone, computer or security key.</p></article>
-    <article><h3>🖥️ Any desktop client</h3><p><code>onyx-bridge</code> serves IMAP and SMTP on localhost and decrypts on your machine. Thunderbird, Apple Mail and mutt just work, with IDLE push.</p></article>
+    <article><h3>🖥️ Your own apps</h3><p><code>onyx-bridge</code> serves IMAP, SMTP, CardDAV and CalDAV on localhost and decrypts on your machine: mail, contacts and calendars in Thunderbird, Apple's apps and, over TLS, on your phone.</p></article>
+    <article><h3>📦 Backups you own</h3><p>Export everything to password-encrypted files (mbox or EML inside), restore it, or move to another server. Browser notifications say who wrote, never what.</p></article>
     <article><h3>🔑 Automatic HTTPS</h3><p>Built-in Let's Encrypt: certificates are issued and renewed by themselves and applied live to HTTPS and SMTP STARTTLS.</p></article>
     <article><h3>🧭 Admin portal</h3><p>Invite users with one-time links, set storage quotas, disable or reset accounts, watch the outbound queue, check certificate expiry, and copy your DNS records. Prometheus metrics too.</p></article>
     <article><h3>📮 A real MTA</h3><p>SPF, DKIM and DMARC checks, DKIM signing (RSA + Ed25519), direct delivery or a relay, retries and bounces, DNSBL, rate limits, and LMTP for Postfix or Exim.</p></article>

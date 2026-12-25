@@ -34,7 +34,7 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | PUT | `/account/prefs` | Web client preferences: `lang`, `theme` (`system`/`light`/`dark`), `accent`, `compose_html`, `undo_send` (seconds: 0, 5, 10, 20 or 30). |
 | GET/POST | `/aliases` | List / add an alias. |
 | DELETE | `/aliases/{address}` | Remove an alias. |
-| GET/POST | `/contacts` | List contacts (`?email=` for those with an address) / add one (`signed_card`, `signed_sig`, `encrypted_card`, `encrypted_sig`; see `onyx_crypto::contact`). The signed card must carry a `UID` and a valid detached signature by the account's key; adding a card whose `UID` already exists replaces that contact. |
+| GET/POST | `/contacts` | List contacts (`?email=` for those with an address; has an `ETag` and answers 304 to `If-None-Match`) / add one (`signed_card`, `signed_sig`, `encrypted_card`, `encrypted_sig`; see `onyx_crypto::contact`). The signed card must carry a `UID` and a valid detached signature by the account's key; adding a card whose `UID` already exists replaces that contact. |
 | GET/PUT/DELETE | `/contacts/{id}` | Read, replace or delete a contact. |
 | GET/POST | `/allowlist` | Always-accepted senders: list / add `{"pattern": "name@example.com"}` or `"@example.com"` (a bare domain is taken as `@domain`). |
 | DELETE | `/allowlist/{pattern}` | Remove a pattern. |
@@ -43,6 +43,10 @@ Binary values (keys, ciphertext, salts) are base64 strings.
 | GET | `/keys/lookup?email=` | How to reach a recipient: local key, WKD key, key from Proton's key server, or none (`source`). |
 | GET | `/peer-keys` | Keys the client learned from mail: `[{tag, data}]`. `tag` is a keyed hash of the address (64 hex digits) that only the client can compute; `data` is an OpenPGP message encrypted to the account. |
 | GET/PUT/DELETE | `/peer-keys/{tag}` | Read, store (body: `data` as a base64 string) or forget one. |
+| GET | `/calendars` | Calendars: `[{id, data: {key, members, details}}]`. `key` is the calendar's locked OpenPGP key, `members` hold its passphrase encrypted to and signed by the member, `details` (name, colour) is encrypted. |
+| PUT/DELETE | `/calendars/{id}` | Create or replace (body: `data`), or delete a calendar with all its events. At most 50. `id` is 32 hex digits chosen by the client. |
+| GET | `/calendars/{id}/events` | `{events: [{id, data, modseq}], modseq}`: all events, or `?from=&to=` (Unix times) for those that may take place then, `?prefix=` for one UID, `?since=` for what changed after a `modseq` (`data` is null for deleted events, kept for 90 days). |
+| POST | `/calendars/{id}/events` | Store and delete events, all or nothing: `{put: [{id, data}], delete: [id]}`, at most 100 together. `data` has the signed `times` and `reminders` and the encrypted `details` and `notes`; the server checks the signatures and the id (see `onyx_calendar::Event::id`). |
 | GET | `/push/key` | The server's public key for push subscriptions (`{"key": null}` when notifications are off). |
 | GET/POST | `/push/subscriptions` | Browsers that get notifications: `[{id, label, show_sender, created_at}]` / add or renew one (`{endpoint, p256dh, auth, show_sender, label}`). |
 | DELETE | `/push/subscriptions/{id}` | Remove one. `id` is the SHA-256 of the endpoint, in hex. |

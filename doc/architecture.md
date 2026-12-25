@@ -19,7 +19,8 @@
 |---|---|
 | `onyx-server` | The server binary: listeners, API, storage, outbound queue, ACME, admin CLI. |
 | `onyx-web` | Leptos (Rust) web client compiled to WebAssembly, embedded in the server binary. |
-| `onyx-bridge` | Local IMAP/SMTP server for desktop clients. |
+| `onyx-bridge` | Local IMAP, SMTP, CardDAV and CalDAV server for other apps. |
+| `onyx-calendar` | iCalendar files, time zones, recurring events and invitations. Shared by the server, the web client and the bridge; no network or cryptography. |
 | `onyx-client` | HTTP client that does all the cryptography (login, decrypting, encrypting, sending). Shared by the web client (wasm32) and the bridge (native). |
 | `onyx-crypto` | OpenPGP via rPGP, Argon2id/HKDF key derivation, key sealing, encrypted message summaries, MIME helpers. Compiles for wasm32. |
 | `onyx-proto` | API request/response types (serde). |
