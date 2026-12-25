@@ -3438,7 +3438,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onyx-bridge"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3477,7 +3477,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-calendar"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "jiff",
  "sha2 0.10.9",
@@ -3486,7 +3486,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-client"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
@@ -3511,7 +3511,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-crypto"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "argon2",
  "base64 0.22.1",
@@ -3531,7 +3531,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-proto"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3540,7 +3540,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-server"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -3594,7 +3594,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-sitegen"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "pulldown-cmark",
@@ -3602,7 +3602,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-smtpd"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "tokio",
@@ -3611,7 +3611,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-web"
-version = "0.4.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
