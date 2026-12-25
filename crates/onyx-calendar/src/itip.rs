@@ -272,6 +272,93 @@ pub fn record_cancel(stored: &[Event], cancel: &Message, sender: &str) -> Vec<Ev
     out
 }
 
+/// A message to attendees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub to: Vec<String>,
+    pub message: Message,
+}
+
+/// Number the versions of events that are about to be stored, and find who
+/// must hear about it. `old` is what was stored; `mine` tells whether an
+/// address is the user's: only the organizer sends invitations.
+pub fn prepare(
+    old: &[Event],
+    changes: &mut crate::edit::Changes,
+    now: i64,
+    mine: impl Fn(&str) -> bool,
+) -> Vec<Notice> {
+    let organizes =
+        |e: &Event| !e.attendees.is_empty() && e.organizer.as_ref().is_some_and(|o| mine(&o.email));
+    let people = |e: &Event| -> Vec<String> {
+        e.attendees
+            .iter()
+            .map(|a| a.who.email.clone())
+            .filter(|a| !mine(a))
+            .collect()
+    };
+    let mut out: Vec<Notice> = Vec::new();
+    for e in &mut changes.save {
+        let before = old.iter().find(|o| o.id() == e.id());
+        // A changed occurrence starts from the version of the series.
+        let base = before.or_else(|| old.iter().find(|o| o.uid == e.uid));
+        e.stamp = base.map_or(now, |b| now.max(b.stamp + 1));
+        e.sequence = base.map_or(0, |b| b.sequence);
+        if before.is_some_and(|b| !matters(b, e)) || !organizes(e) && !base.is_some_and(organizes) {
+            continue;
+        }
+        if let Some(b) = base {
+            e.sequence += 1;
+            if (&b.start, &b.end, &b.rule) != (&e.start, &e.end, &e.rule) {
+                for a in &mut e.attendees {
+                    a.status = PartStat::NeedsAction;
+                }
+            }
+            let mut gone = people(b);
+            gone.retain(|p| e.attendee(p).is_none());
+            if !gone.is_empty() {
+                let mut c = b.clone();
+                c.attendees.retain(|a| gone.contains(&a.who.email));
+                out.push(Notice {
+                    to: gone,
+                    message: cancel(&c, now),
+                });
+            }
+        }
+        if !organizes(e) {
+            continue;
+        }
+        let to = people(e);
+        // Changes to one series travel together.
+        let same = |n: &&mut Notice| {
+            n.message.method == Method::Request && n.to == to && n.message.event().uid == e.uid
+        };
+        match out.iter_mut().find(same) {
+            Some(n) => n
+                .message
+                .events
+                .extend(request(std::slice::from_ref(e)).events),
+            None if to.is_empty() => {}
+            None => out.push(Notice {
+                to,
+                message: request(std::slice::from_ref(e)),
+            }),
+        }
+    }
+    let all = changes.delete.iter().find(|e| e.recurrence_id.is_none());
+    for e in &changes.delete {
+        // Cancelling the series cancels its changed occurrences.
+        if organizes(e) && !e.cancelled && (all.is_none() || e.recurrence_id.is_none()) {
+            out.push(Notice {
+                to: people(e),
+                message: cancel(e, now),
+            });
+        }
+    }
+    out.retain(|n| !n.to.is_empty());
+    out
+}
+
 /// Whether attendees must hear about a change from `old` to `new`.
 pub fn matters(old: &Event, new: &Event) -> bool {
     let people = |e: &Event| -> Vec<String> {
@@ -371,6 +458,49 @@ mod tests {
         assert!(record_cancel(&[mine.clone()], &c, "eve@y.test").is_empty());
         assert!(record_cancel(&[mine.clone()], &c, "ann@x.test")[0].cancelled);
         assert!(matters(&mine, &up[0]) && !matters(&mine, &event()));
+    }
+
+    #[test]
+    fn who_must_know() {
+        use crate::edit::Changes;
+        let mine = |a: &str| a == "ann@x.test";
+        let go = |old: &[Event], save: &[Event], delete: &[Event]| {
+            let mut c = Changes {
+                save: save.to_vec(),
+                delete: delete.to_vec(),
+            };
+            let n = prepare(old, &mut c, 500, mine);
+            let n: Vec<_> = n
+                .iter()
+                .map(|n| (n.message.method, n.to.len(), n.message.events.len()))
+                .collect();
+            (c.save, n)
+        };
+        let e = event();
+        let (s, n) = go(&[], std::slice::from_ref(&e), &[]);
+        assert_eq!(n, [(Method::Request, 2, 1)]);
+        assert_eq!((s[0].sequence, s[0].stamp), (0, 500));
+        // Only a reminder: nobody needs to know.
+        let mut x = s[0].clone();
+        x.reminders = vec![5];
+        let (s2, n) = go(&s, &[x], &[]);
+        assert!(n.is_empty() && s2[0].sequence == 0 && s2[0].stamp == 501);
+        // Somebody left out, at another time.
+        let mut x = s[0].clone();
+        x.attendees[0].status = PartStat::Accepted;
+        x.attendees.pop();
+        x.start = When::utc(1_800_000_060);
+        let (s2, n) = go(&s, &[x], &[]);
+        assert_eq!(n, [(Method::Cancel, 1, 1), (Method::Request, 1, 1)]);
+        assert_eq!(s2[0].sequence, 1);
+        assert_eq!(s2[0].attendees[0].status, PartStat::NeedsAction);
+        let (_, n) = go(&s, &[], &s);
+        assert_eq!(n, [(Method::Cancel, 2, 1)]);
+        // Somebody else's event.
+        let mut o = e;
+        o.organizer.as_mut().unwrap().email = "eve@y.test".into();
+        assert!(go(&[], &[o.clone()], &[]).1.is_empty());
+        assert!(go(&[o.clone()], &[], &[o]).1.is_empty());
     }
 
     #[test]

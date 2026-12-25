@@ -19,12 +19,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, Read, Seek, Write};
 
 use futures_util::StreamExt;
+use onyx_calendar::Event;
+use onyx_calendar::event::{name_and_color, to_ics_named};
 use onyx_crypto::message::{self, Summary};
 use onyx_crypto::mime;
 use onyx_proto::{Mailbox, flag, role};
 use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 
+use crate::calendar::CalendarInfo;
 use crate::{Contact, Error, Result, Session};
 
 /// Messages fetched or stored at the same time.
@@ -391,6 +394,7 @@ pub struct ExportOptions {
     /// Only these folders; all when `None`.
     pub folders: Option<Vec<i64>>,
     pub contacts: bool,
+    pub calendars: bool,
     /// Encrypt the files with this password.
     pub password: Option<String>,
     /// Start a new file after about this many bytes of mail.
@@ -410,6 +414,7 @@ pub type Progress<'a> = &'a dyn Fn(u64, u64) -> bool;
 pub struct ExportReport {
     pub messages: u64,
     pub contacts: u64,
+    pub events: u64,
     /// Messages that could not be read, with the reason.
     pub failed: Vec<String>,
     /// Stopped by the user before the end.
@@ -491,7 +496,6 @@ impl Session {
     pub async fn export(
         &self,
         opts: &ExportOptions,
-        extra: &[(String, Vec<u8>)],
         progress: Progress<'_>,
         mut sink: impl FnMut(Volume) -> Result<()>,
     ) -> Result<ExportReport> {
@@ -510,8 +514,24 @@ impl Session {
             iso_day(crate::now_secs())
         );
         let mut vol = Building::new(&account, 1);
-        for (path, data) in extra {
-            vol.file(path, data)?;
+        if opts.calendars {
+            let mut names = HashSet::new();
+            for c in self.calendars().await?.list {
+                let events = self.all_events(&c).await?;
+                report.events += events.list.len() as u64;
+                let base = file_name(&c.info.name);
+                let mut name = base.clone();
+                let mut n = 1;
+                while !names.insert(name.to_lowercase()) {
+                    n += 1;
+                    name = format!("{base} ({n})");
+                }
+                let text = to_ics_named(&events.list, &c.info.name, &c.info.color);
+                vol.file(&format!("calendars/{name}.ics"), text.as_bytes())?;
+                for _ in 0..events.refused {
+                    report.failed.push(format!("{}: an event", c.info.name));
+                }
+            }
         }
         if opts.contacts {
             let all = self.contacts().await?;
@@ -710,8 +730,6 @@ pub struct Importer<'a> {
     known: HashMap<i64, HashSet<String>>,
     batch: Vec<(i64, Loose)>,
     pub report: ImportReport,
-    /// Calendar files found (path in the archive, contents).
-    pub calendars: Vec<(String, String)>,
 }
 
 impl<'a> Importer<'a> {
@@ -723,7 +741,6 @@ impl<'a> Importer<'a> {
             known: HashMap::new(),
             batch: Vec::new(),
             report: ImportReport::default(),
-            calendars: Vec::new(),
         })
     }
 
@@ -840,6 +857,42 @@ impl<'a> Importer<'a> {
         Ok(())
     }
 
+    /// Add the events of an iCalendar file to the calendar of that name,
+    /// which is made if there is none.
+    pub async fn add_calendar(&mut self, file: &str, text: &str) -> Result<()> {
+        let (events, bad) = match Event::from_ics(text) {
+            Ok(r) => r,
+            Err(e) => {
+                self.report.failed.push(format!("{file}: {e}"));
+                return Ok(());
+            }
+        };
+        for _ in 0..bad {
+            self.report
+                .failed
+                .push(format!("{file}: an event that cannot be read"));
+        }
+        let (name, color) = name_and_color(text);
+        let stem = file.rsplit('/').next().unwrap_or(file);
+        let name = name.unwrap_or_else(|| {
+            let s = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
+            if s.is_empty() { "Calendar" } else { s }.to_string()
+        });
+        let all = self.session.calendars().await?.list;
+        let cal = match all.into_iter().find(|c| c.info.name == name) {
+            Some(c) => c,
+            None => {
+                let info = CalendarInfo {
+                    name,
+                    color: color.unwrap_or_else(|| "#5b4bdb".into()),
+                };
+                self.session.create_calendar(&info).await?
+            }
+        };
+        self.report.events += self.session.import_events(&cal, events).await? as u64;
+        Ok(())
+    }
+
     /// Import vCards.
     pub async fn add_contacts(&mut self, text: &str) -> Result<()> {
         for c in Contact::from_vcf(text) {
@@ -870,9 +923,8 @@ impl<'a> Importer<'a> {
             }
             FileKind::Contacts => self.add_contacts(&String::from_utf8_lossy(data)).await,
             FileKind::Calendar => {
-                self.calendars
-                    .push((name.into(), String::from_utf8_lossy(data).into_owned()));
-                Ok(())
+                self.add_calendar(name, &String::from_utf8_lossy(data))
+                    .await
             }
             FileKind::Eml => {
                 let inbox = FolderRef::Role(role::INBOX.into());
@@ -977,9 +1029,10 @@ impl<'a> Importer<'a> {
             drop(f);
             match ext.as_str() {
                 "vcf" => self.add_contacts(&String::from_utf8_lossy(&data)).await?,
-                "ics" => self
-                    .calendars
-                    .push((path, String::from_utf8_lossy(&data).into_owned())),
+                "ics" => {
+                    self.add_calendar(&path, &String::from_utf8_lossy(&data))
+                        .await?
+                }
                 _ => {
                     let (dir, file) = path.rsplit_once('/').unwrap_or(("", &path));
                     let meta = manifest.folders.get(dir).and_then(|m| m.messages.get(file));

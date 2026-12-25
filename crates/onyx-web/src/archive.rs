@@ -75,6 +75,7 @@ fn Export() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let format = RwSignal::new(Format::Mbox);
     let contacts = RwSignal::new(true);
+    let calendars = RwSignal::new(true);
     let skip = RwSignal::new(Vec::<i64>::new());
     let plain = RwSignal::new(false);
     let password = RwSignal::new(String::new());
@@ -109,6 +110,7 @@ fn Export() -> impl IntoView {
                     .collect()
             })),
             contacts: contacts.get_untracked(),
+            calendars: calendars.get_untracked(),
             password: (!plain.get_untracked()).then_some(pw),
             volume_size: VOLUME,
         };
@@ -120,7 +122,7 @@ fn Export() -> impl IntoView {
         state.set(Some((0, 0)));
         spawn_local(async move {
             let r = s
-                .export(&opts, &[], &|a, b| job.step(a, b), |v| {
+                .export(&opts, &|a, b| job.step(a, b), |v| {
                     let ctype = match opts.password {
                         Some(_) => "application/octet-stream",
                         None => "application/zip",
@@ -169,6 +171,7 @@ fn Export() -> impl IntoView {
                 }).collect_view()}
             </details>
             <label class="check"><input type="checkbox" bind:checked=contacts /> {t("archive.contacts")}</label>
+            <label class="check"><input type="checkbox" bind:checked=calendars /> {t("archive.calendars")}</label>
             <label class="field">{t("archive.format")}
                 <select on:change=move |ev| format.set(if event_target_value(&ev) == "eml" { Format::Eml } else { Format::Mbox })>
                     <option value="mbox">{t("archive.format_mbox")}</option>
@@ -350,7 +353,7 @@ fn Import() -> impl IntoView {
         <form class="archive-part" on:submit=run>
             <h4>{t("archive.import")}</h4>
             <p class="muted small">{t("archive.import_hint")}</p>
-            <input type="file" multiple aria-label=t("archive.import") accept=".pgp,.zip,.mbox,.mbx,.eml,.vcf" node_ref=input on:change=picked />
+            <input type="file" multiple aria-label=t("archive.import") accept=".pgp,.zip,.mbox,.mbx,.eml,.vcf,.ics" node_ref=input on:change=picked />
             <Show when=move || encrypted.get()>
                 <label class="field">{t("archive.password")}
                     <input type="password" autocomplete="off" bind:value=password />
@@ -371,6 +374,7 @@ fn Import() -> impl IntoView {
                     <p>{tf("archive.imported", &[
                         ("n", &r.messages.to_string()),
                         ("contacts", &r.contacts.to_string()),
+                        ("events", &r.events.to_string()),
                         ("dup", &r.duplicates.to_string()),
                     ])}</p>
                     {r.stopped.is_some().then(|| view! { <p class="warn">{t("archive.full")}</p> })}

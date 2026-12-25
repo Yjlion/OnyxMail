@@ -32,7 +32,9 @@ async function show(e) {
   const at = new Date((d.at || Date.now() / 1000) * 1000);
   const common = { icon: "/icon-192.png", badge: "/badge-96.png", lang: t.lang, timestamp: +at };
   if (d.t === "reminder") {
-    const time = at.toLocaleTimeString(t.lang, { hour: "2-digit", minute: "2-digit" });
+    const time = d.day
+      ? at.toLocaleDateString(t.lang, { weekday: "long", day: "numeric", month: "long" })
+      : at.toLocaleTimeString(t.lang, { hour: "2-digit", minute: "2-digit" });
     await self.registration.showNotification("OnyxMail", {
       ...common,
       body: t.reminder.replace("{time}", () => time),

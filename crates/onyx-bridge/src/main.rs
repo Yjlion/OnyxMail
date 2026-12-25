@@ -69,7 +69,7 @@ enum Cmd {
         #[arg(long)]
         allow_remote: bool,
     },
-    /// Save all mail and contacts to files, encrypted with a password.
+    /// Save all mail, contacts and calendars to files, encrypted with a password.
     Export {
         /// Directory to put the files in.
         #[arg(long)]
@@ -86,6 +86,9 @@ enum Cmd {
         /// Leave out the contacts.
         #[arg(long)]
         no_contacts: bool,
+        /// Leave out the calendars.
+        #[arg(long)]
+        no_calendars: bool,
         /// Read the backup password from this environment variable instead of prompting.
         #[arg(long, conflicts_with = "plain")]
         password_env: Option<String>,
@@ -96,7 +99,7 @@ enum Cmd {
         #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u32).range(1..=2000))]
         volume_size: u32,
     },
-    /// Import mail and contacts from an export, or from mbox, .eml, .vcf and zip files.
+    /// Import mail, contacts and calendars from an export, or from mbox, .eml, .vcf, .ics and zip files.
     Import {
         #[arg(required = true)]
         files: Vec<std::path::PathBuf>,
@@ -263,6 +266,7 @@ async fn main() -> anyhow::Result<()> {
             format,
             folders,
             no_contacts,
+            no_calendars,
             password_env,
             plain,
             volume_size,
@@ -280,6 +284,7 @@ async fn main() -> anyhow::Result<()> {
                 },
                 folders,
                 contacts: !no_contacts,
+                calendars: !no_calendars,
                 password,
                 volume_size: volume_size as usize * 1024 * 1024,
             };

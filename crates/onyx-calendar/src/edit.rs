@@ -132,6 +132,68 @@ pub fn moved(events: &[Event], new: &Event) -> Changes {
     c
 }
 
+/// Which occurrences of a series a change is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    This,
+    Following,
+    All,
+}
+
+/// Store `new`, the edited form of the occurrence `id` of the series
+/// `events` (or of the only event there).
+pub fn save(events: &[Event], id: Option<&When>, scope: Scope, new: Event, home: &str) -> Changes {
+    let series = events.iter().find(|e| e.recurrence_id.is_none());
+    let (Some(old), Some(id)) = (series.filter(|e| e.is_recurring()), id) else {
+        return Changes {
+            save: vec![new],
+            delete: Vec::new(),
+        };
+    };
+    let mut new = new;
+    match scope {
+        Scope::This => {
+            new.recurrence_id = Some(id.clone());
+            new.rule = None;
+            new.rdates.clear();
+            new.exdates.clear();
+            Changes {
+                save: vec![new],
+                delete: Vec::new(),
+            }
+        }
+        Scope::Following if id.unix(home) > old.start.unix(home) => {
+            change_following(events, id, new, home)
+        }
+        _ => {
+            // Move the first occurrence as far as this one was moved.
+            new.uid.clone_from(&old.uid);
+            let days = crate::time::days_between(id.datetime().date(), old.start.datetime().date());
+            for w in [Some(&mut new.start), new.end.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                let t = w.datetime();
+                *w = w.at(crate::time::add_days(t.date(), days).to_datetime(t.time()));
+            }
+            new.recurrence_id = None;
+            moved(events, &new)
+        }
+    }
+}
+
+/// Delete the occurrence `id`, it and those after it, or all.
+pub fn remove(events: &[Event], id: Option<&When>, scope: Scope, home: &str) -> Changes {
+    match (id, scope) {
+        (Some(id), Scope::This) => remove_one(events, id, home),
+        (Some(id), Scope::Following) => remove_following(events, id, home),
+        _ => Changes {
+            save: Vec::new(),
+            delete: events.to_vec(),
+        },
+    }
+}
+
 /// Give floating times a zone, so that they mean the same everywhere.
 pub fn anchor(e: &mut Event, home: &str) {
     let zone = Zone::Named(home.to_string());
@@ -216,8 +278,16 @@ mod tests {
         let mut n = e.clone();
         n.start = n.start.at_unix(n.start.unix(H) + 3600, H);
         n.end = Some(n.start.at_unix(n.start.unix(H) + 60, H));
-        let c = moved(&[e, x], &n);
+        let c = moved(&[e.clone(), x], &n);
         assert_eq!((c.save.len(), c.delete.len()), (2, 1));
         assert_eq!(days(&c.save), [20, 21, 23, 24, 27]);
+        // The third moved a day and an hour, for all of them.
+        let mut n = e.clone();
+        n.start = id.at_unix(id.unix(H) + 90000, H);
+        n.end = Some(id.at_unix(id.unix(H) + 93600, H));
+        let c = save(std::slice::from_ref(&e), Some(&id), Scope::All, n, H);
+        assert_eq!(days(&c.save), [21, 22, 23, 24, 25]);
+        assert_eq!(c.save[0].start.datetime().hour(), 11);
+        assert_eq!(c.save[0].length(H), 3600);
     }
 }

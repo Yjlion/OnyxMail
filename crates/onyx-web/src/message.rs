@@ -97,6 +97,8 @@ pub fn parse(raw: Vec<u8>, received_at: i64, opened: Opened) -> Parsed {
             let name = a.attachment_name().map(str::to_string).unwrap_or_else(|| {
                 if ctype == "message/rfc822" {
                     "message.eml".into()
+                } else if ctype == "text/calendar" {
+                    "invite.ics".into()
                 } else {
                     "attachment".into()
                 }
@@ -106,6 +108,11 @@ pub fn parse(raw: Vec<u8>, received_at: i64, opened: Opened) -> Parsed {
             } else {
                 a.decoded().into_owned()
             };
+            // Invitations are often there twice, for different programs.
+            let same = |a: &Attachment| a.name == name && *a.data == data;
+            if name.ends_with(".ics") && attachments.iter().any(same) {
+                continue;
+            }
             attachments.push(Attachment {
                 name,
                 ctype,

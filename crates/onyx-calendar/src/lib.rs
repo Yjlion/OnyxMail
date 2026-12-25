@@ -8,7 +8,10 @@ pub mod ical;
 pub mod itip;
 pub mod recur;
 pub mod time;
+pub mod view;
 mod windows;
+
+pub use jiff::civil;
 
 pub use event::{Attendee, Event, Part, PartStat, Person};
 pub use recur::{Occurrence, Rule};

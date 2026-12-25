@@ -3611,6 +3611,7 @@ dependencies = [
  "js-sys",
  "leptos",
  "mail-parser",
+ "onyx-calendar",
  "onyx-client",
  "onyx-crypto",
  "onyx-proto",

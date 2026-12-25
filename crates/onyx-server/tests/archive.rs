@@ -4,7 +4,10 @@ mod common;
 
 use std::cell::{Cell, RefCell};
 
+use onyx_calendar::Event;
+use onyx_calendar::event::to_ics;
 use onyx_client::archive::{ExportOptions, Format, Importer, Volume, open_backup};
+use onyx_client::calendar::CalendarInfo;
 use onyx_client::{Contact, Session};
 use onyx_proto::*;
 
@@ -12,6 +15,7 @@ fn options(format: Format, password: Option<&str>) -> ExportOptions {
     ExportOptions {
         format,
         folders: None,
+        calendars: true,
         contacts: true,
         password: password.map(str::to_string),
         volume_size: 3000,
@@ -40,7 +44,7 @@ async fn contents(s: &Session) -> Vec<(String, i64, Vec<String>, String)> {
 async fn export(s: &Session, o: &ExportOptions) -> Vec<Volume> {
     let out = RefCell::new(Vec::new());
     let r = s
-        .export(o, &[], &go_on, |v| {
+        .export(o, &go_on, |v| {
             out.borrow_mut().push(v);
             Ok(())
         })
@@ -77,6 +81,28 @@ async fn fill(s: &Session) {
     let mut c = Contact::new("Zoë", vec!["zoe@ext.test".into()]);
     c.note = "secret note".into();
     s.save_contact(None, &c).await.unwrap();
+    let info = CalendarInfo {
+        name: "Home/work".into(),
+        color: "#0a7a5c".into(),
+    };
+    let cal = s.create_calendar(&info).await.unwrap();
+    s.import_events(&cal, Event::from_ics(EVENTS).unwrap().0)
+        .await
+        .unwrap();
+}
+
+/// A weekly event with one moved occurrence.
+const EVENTS: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a@x\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=Europe/Amsterdam:20260302T090000\r\nDTEND;TZID=Europe/Amsterdam:20260302T100000\r\nRRULE:FREQ=WEEKLY;COUNT=5\r\nSUMMARY:Choir\r\nX-KEEP:this\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a@x\r\nDTSTAMP:20260101T000000Z\r\nRECURRENCE-ID;TZID=Europe/Amsterdam:20260309T090000\r\nDTSTART;TZID=Europe/Amsterdam:20260309T110000\r\nDTEND;TZID=Europe/Amsterdam:20260309T120000\r\nSUMMARY:Choir (later)\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+/// Calendars as (name, colour, events).
+async fn calendars(s: &Session) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for c in s.calendars().await.unwrap().list {
+        let mut e = s.all_events(&c).await.unwrap().list;
+        e.sort_by_key(Event::id);
+        out.push((c.info.name, c.info.color, to_ics(&e)));
+    }
+    out
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -109,8 +135,12 @@ async fn moving_to_another_server() {
             assert_eq!(im.report.failed, Vec::<String>::new());
             let (added, dup) = if round == 0 { (12, 0) } else { (0, 12) };
             assert_eq!((im.report.messages, im.report.duplicates), (added, dup));
+            assert_eq!(im.report.events, if round == 0 { 2 } else { 0 });
         }
         assert_eq!(contents(&new).await, before);
+        let cals = calendars(&new).await;
+        assert!(cals[0].2.contains("X-KEEP:this"), "{cals:?}");
+        assert_eq!(cals, calendars(&ann).await);
         let book = new.contacts().await.unwrap();
         assert_eq!(book.len(), 1);
         assert_eq!(book[0].contact.note, "secret note");
@@ -129,7 +159,9 @@ async fn stops_when_full_and_continues() {
             .bind(q)
             .execute(&h.st.db)
     };
-    set(6000).await.unwrap();
+    // Less than one round of parallel uploads, which may all start before
+    // the first of them counts.
+    set(4000).await.unwrap();
     let import = async || {
         let mut im = Importer::new(&bob, None).await.unwrap();
         for v in &vols {
@@ -139,7 +171,7 @@ async fn stops_when_full_and_continues() {
         im.report
     };
     let first = import().await;
-    assert!(first.stopped.is_some());
+    assert!(first.stopped.is_some(), "{first:?}");
     assert!(first.messages > 0 && first.messages < 12, "{first:?}");
     set(0).await.unwrap();
     let rest = import().await;
@@ -157,7 +189,6 @@ async fn cancel_and_choose() {
     let r = ann
         .export(
             &options(Format::Mbox, None),
-            &[],
             &|_, _| {
                 calls.set(calls.get() + 1);
                 calls.get() < 3

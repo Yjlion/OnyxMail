@@ -406,6 +406,26 @@ pub fn to_ics(events: &[Event]) -> String {
     calendar(events, None).to_string()
 }
 
+/// The same, with the name and colour of the calendar.
+pub fn to_ics_named(events: &[Event], name: &str, color: &str) -> String {
+    let mut c = calendar(events, None);
+    c.props.push(Prop::text("X-WR-CALNAME", name));
+    c.props.push(Prop::text("X-APPLE-CALENDAR-COLOR", color));
+    c.to_string()
+}
+
+/// Name and colour in a file, if it has them.
+pub fn name_and_color(text: &str) -> (Option<String>, Option<String>) {
+    let cals = crate::ical::parse(text).unwrap_or_default();
+    let get = |n: &str| {
+        let v = cals.iter().find_map(|c| c.prop(n))?.as_text();
+        Some(v.trim().to_string()).filter(|v| !v.is_empty())
+    };
+    // Some programs add transparency to the colour.
+    let color = get("X-APPLE-CALENDAR-COLOR").and_then(|c| c.get(..7).map(str::to_lowercase));
+    (get("X-WR-CALNAME"), color)
+}
+
 pub(crate) fn calendar(events: &[Event], method: Option<&str>) -> Component {
     let mut zones: Vec<(String, i64)> = Vec::new();
     for e in events {

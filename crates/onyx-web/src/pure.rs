@@ -12,6 +12,7 @@ pub enum Route {
     Settings,
     Admin,
     Contacts,
+    Calendar,
     Scheduled,
     /// A password-protected message for someone outside OnyxMail.
     Secure(String),
@@ -32,6 +33,7 @@ impl Route {
             ["admin"] => Route::Admin,
             ["scheduled"] => Route::Scheduled,
             ["contacts", ..] => Route::Contacts,
+            ["calendar", ..] => Route::Calendar,
             ["mail", mb, rest @ ..] => Route::Mail {
                 mailbox: mb.parse().ok(),
                 msg: rest.first().and_then(|m| m.parse().ok()),

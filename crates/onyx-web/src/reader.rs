@@ -25,7 +25,7 @@ enum State {
 }
 
 /// Turn bare http(s) links in plain text into anchors.
-fn linkify(text: &str) -> impl IntoView + use<> {
+pub(crate) fn linkify(text: &str) -> impl IntoView + use<> {
     link_spans(text)
         .into_iter()
         .map(|(is_link, t)| {
@@ -50,6 +50,7 @@ pub fn Reader(id: i64) -> impl IntoView {
         .with_untracked(|rows| rows.iter().find(|r| r.meta.id == id).cloned());
     let received_at = row.as_ref().map(|r| r.sum.date).unwrap_or(0);
     let auth = row.as_ref().and_then(|r| r.sum.auth_results.clone());
+    let meta = row.as_ref().map(|r| r.meta.clone());
     let flagged = RwSignal::new(row.as_ref().is_some_and(|r| r.flagged()));
     // Only mail whose sender the server checked may teach us a key.
     let checked = row.as_ref().is_some_and(|r| {
@@ -196,7 +197,9 @@ pub fn Reader(id: i64) -> impl IntoView {
             State::Ready(p) => {
                 let auth = auth.clone();
                 let ext = onyx_client::external_id(p.inner_raw.as_deref().map_or(&p.raw[..], |r| &r[..]));
+                let invite = crate::invite::card(&p, meta.clone(), auth.clone());
                 view! {
+                    {invite}
                     {ext.map(|id| view! { <crate::secure::ExternalBanner id /> })}
                     <MessageBody p auth />
                 }.into_any()

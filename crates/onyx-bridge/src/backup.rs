@@ -69,6 +69,7 @@ pub struct Export {
     /// Folder names; empty for all.
     pub folders: Vec<String>,
     pub contacts: bool,
+    pub calendars: bool,
     pub password: Option<String>,
     pub volume_size: usize,
 }
@@ -90,12 +91,13 @@ pub async fn export(s: &Session, e: Export) -> anyhow::Result<()> {
         format: e.format,
         folders,
         contacts: e.contacts,
+        calendars: e.calendars,
         password: e.password,
         volume_size: e.volume_size,
     };
     let mut written = Vec::new();
     let report = s
-        .export(&opts, &[], &progress, |v| {
+        .export(&opts, &progress, |v| {
             let path = e.out.join(&v.name);
             create_private(&path)
                 .and_then(|mut f| Ok(f.write_all(&v.data).and_then(|()| f.sync_all())?))
@@ -108,8 +110,8 @@ pub async fn export(s: &Session, e: Export) -> anyhow::Result<()> {
         eprintln!();
     }
     println!(
-        "Exported {} messages and {} contacts to:",
-        report.messages, report.contacts
+        "Exported {} messages, {} contacts and {} events to:",
+        report.messages, report.contacts, report.events
     );
     for p in written {
         println!("  {}", p.display());
@@ -118,7 +120,7 @@ pub async fn export(s: &Session, e: Export) -> anyhow::Result<()> {
         for f in &report.failed {
             eprintln!("not exported: {f}");
         }
-        bail!("{} messages could not be read", report.failed.len());
+        bail!("{} items could not be read", report.failed.len());
     }
     Ok(())
 }
@@ -184,8 +186,8 @@ pub async fn import(
     }
     let r = &im.report;
     println!(
-        "Imported {} messages and {} contacts; {} messages were already there.",
-        r.messages, r.contacts, r.duplicates
+        "Imported {} messages, {} contacts and {} events; {} messages were already there.",
+        r.messages, r.contacts, r.events, r.duplicates
     );
     for f in &r.failed {
         eprintln!("not imported: {f}");
