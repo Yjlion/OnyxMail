@@ -443,6 +443,11 @@ pub async fn run(st: State) -> anyhow::Result<()> {
     });
     let st2 = st.clone();
     tasks.spawn(async move {
+        crate::reminders::run(st2).await;
+        Ok(())
+    });
+    let st2 = st.clone();
+    tasks.spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
             if let Err(e) = crate::store::prune_tombstones(&st2.db, 90).await {

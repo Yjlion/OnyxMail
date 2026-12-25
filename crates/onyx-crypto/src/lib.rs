@@ -9,7 +9,9 @@
 //! * [`keys`]  – OpenPGP key generation / parsing.
 //! * [`message`] – OpenPGP encryption / decryption of mail and summaries.
 //! * [`contact`] – address-book cards: signed public part, encrypted private part.
+//! * [`calendar`] – calendar keys and event cards.
 
+pub mod calendar;
 pub mod contact;
 pub mod kdf;
 pub mod keys;

@@ -492,6 +492,24 @@ async fn contacts_masked_and_allowed_senders_replicate() {
     sync_both(a, b).await;
     assert_eq!(dana_b.peer_keys().await.unwrap().len(), 1);
 
+    // Calendars and events, and a deleted event.
+    use onyx_calendar::{Event, When};
+    let info = onyx_client::calendar::CalendarInfo::default();
+    let cal = dana_a.create_calendar(&info).await.unwrap();
+    let at = |uid: &str| Event::new(uid, When::utc(1_800_000_000), When::utc(1_800_000_060));
+    let two = [at("one"), at("two")];
+    dana_a.change_events(&cal, &two, &[]).await.unwrap();
+    sync_both(a, b).await;
+    let on_b = dana_b.calendars().await.unwrap().list.remove(0);
+    assert_eq!(dana_b.all_events(&on_b).await.unwrap().list.len(), 2);
+    dana_b.change_events(&on_b, &[], &two[..1]).await.unwrap();
+    sync_both(a, b).await;
+    let left = dana_a
+        .events(&cal, 1_799_999_000, 1_800_000_010)
+        .await
+        .unwrap();
+    assert_eq!(left.list, two[1..]);
+
     // A full resync onto a new node carries contacts too.
     let mut w = nodes(&["b"]).await;
     let n = w.pop().unwrap();
@@ -519,6 +537,8 @@ async fn contacts_masked_and_allowed_senders_replicate() {
     let mut conn = c_st.db.acquire().await.unwrap();
     let keys = onyx_server::items::count(&mut conn, uid, "peer-key").await;
     assert_eq!(keys.unwrap(), 1);
+    let events = onyx_server::items::count(&mut conn, uid, "event").await;
+    assert_eq!(events.unwrap(), 1);
     drop(conn);
 
     // Deleted on A, gone on B.

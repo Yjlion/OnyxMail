@@ -13,6 +13,7 @@ use onyx_proto::*;
 use serde::{Deserialize, Serialize};
 
 pub mod archive;
+pub mod calendar;
 pub mod html;
 pub mod peers;
 pub mod pgpmime;
@@ -654,6 +655,37 @@ impl Session {
 
     /// Download and decrypt the raw RFC 5322 message.
     pub async fn fetch_raw(&self, id: i64) -> Result<Vec<u8>> {
+        Ok(message::decrypt(&self.key, &self.fetch_sealed(id).await?)?)
+    }
+
+    /// The address a message really comes from, or `None` if that is not
+    /// certain. For mail from outside this is what the server's DMARC check
+    /// says; mail from users of this server is signed by their client.
+    pub async fn verified_sender(
+        &self,
+        meta: &MessageMeta,
+        auth_results: Option<&str>,
+        raw: &[u8],
+    ) -> Result<Option<String>> {
+        let from = mime::from_addresses(raw);
+        let [from] = from.as_slice() else {
+            return Ok(None);
+        };
+        let from = from.trim().to_lowercase();
+        if !meta.flags.iter().any(|f| f == flag::INTERNAL) {
+            return Ok((auth_results == Some("pass")).then_some(from));
+        }
+        let found = self.lookup_key(&from).await?;
+        let Some(key) = found.public_key.filter(|_| found.internal) else {
+            return Ok(None);
+        };
+        let key = PublicKey::from_bytes(&key.0)?;
+        let sealed = self.fetch_sealed(meta.id).await?;
+        let (_, verdict) = message::decrypt_verify(&self.key, &sealed, &[key])?;
+        Ok(matches!(verdict, message::Verdict::Valid(_)).then_some(from))
+    }
+
+    async fn fetch_sealed(&self, id: i64) -> Result<Vec<u8>> {
         let resp = Client::check(
             self.client
                 .req(reqwest::Method::GET, &format!("/messages/{id}/body"))
@@ -661,8 +693,7 @@ impl Session {
                 .await?,
         )
         .await?;
-        let ct = resp.bytes().await?;
-        Ok(message::decrypt(&self.key, &ct)?)
+        Ok(resp.bytes().await?.to_vec())
     }
 
     pub async fn update_message(&self, id: i64, req: &UpdateMessageRequest) -> Result<MessageMeta> {
@@ -702,8 +733,9 @@ impl Session {
         let raw = mime::to_crlf(raw);
         let copy = self.encrypt_copy(
             &raw,
-            &[&self.public_key()],
+            &self.public_key(),
             received_at.unwrap_or_else(now_secs),
+            None,
         )?;
         self.client
             .post(
@@ -1070,13 +1102,18 @@ impl Session {
     fn encrypt_copy(
         &self,
         raw: &[u8],
-        to: &[&PublicKey],
+        to: &PublicKey,
         received_at: i64,
+        signer: Option<&PrivateKey>,
     ) -> Result<EncryptedCopy> {
         let summary = mime::summarize(raw, received_at);
+        let body = match signer {
+            Some(k) => message::encrypt_signed(to, k, raw)?,
+            None => message::encrypt(&[to], raw)?,
+        };
         Ok(EncryptedCopy {
-            body: B64(message::encrypt(to, raw)?),
-            summary: B64(summary.encrypt(to)?),
+            body: B64(body),
+            summary: B64(summary.encrypt(&[to])?),
         })
     }
 
@@ -1186,11 +1223,13 @@ impl Session {
         let public_raw = mime::strip_bcc(&raw);
         let now = send_at.unwrap_or_else(now_secs);
 
+        // Signed, so that the recipient can tell which user wrote it.
+        let signer = self.is_own_address(from).then_some(&self.key);
         let mut internal = Vec::new();
         for (rcpt, key) in &plan.internal {
             internal.push(InternalDelivery {
                 rcpt: rcpt.clone(),
-                copy: self.encrypt_copy(&public_raw, &[key], now)?,
+                copy: self.encrypt_copy(&public_raw, key, now, signer)?,
             });
         }
 
@@ -1202,7 +1241,6 @@ impl Session {
             false => self.outside_form(from, &public_raw)?,
         };
         if !plan.external_encrypted.is_empty() {
-            let signer = self.is_own_address(from).then_some(&self.key);
             let raw = encrypt_external(&out, &plan.external_encrypted, signer)?;
             external_encrypted = Some(ExternalDelivery {
                 rcpts: plan.external_encrypted.into_iter().map(|k| k.0).collect(),
@@ -1232,7 +1270,7 @@ impl Session {
         }
 
         // Our Sent copy keeps the Bcc header so we remember who got it.
-        let sent_copy = Some(self.encrypt_copy(&raw, &[&self.public_key()], now)?);
+        let sent_copy = Some(self.encrypt_copy(&raw, &self.public_key(), now, None)?);
         let r = self
             .client
             .post(

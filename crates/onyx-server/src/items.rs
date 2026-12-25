@@ -21,6 +21,9 @@ pub mod kind {
     pub const PEER_KEY: &str = "peer-key";
     /// A browser that gets notifications.
     pub const PUSH: &str = "push";
+    pub const CALENDAR: &str = "calendar";
+    /// `parent` is the tag of the calendar.
+    pub const EVENT: &str = "event";
 }
 
 /// How long the row of a deleted item is kept.
@@ -123,6 +126,72 @@ pub async fn list(db: &SqlitePool, user_id: i64, kind: &str, parent: &str) -> Re
     .await?)
 }
 
+/// Live items below `parent` that touch the time from `from` to `to`.
+pub async fn in_range(
+    db: &SqlitePool,
+    user_id: i64,
+    kind: &str,
+    parent: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "SELECT kind, tag, parent, data, starts_at, ends_at, modseq, updated_at, hlc FROM items
+         WHERE user_id = ? AND kind = ? AND parent = ? AND length(data) > 0
+           AND starts_at < ? AND (ends_at IS NULL OR ends_at >= ?) ORDER BY id",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(parent)
+    .bind(to)
+    .bind(from)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Live items below `parent` whose tag starts with `prefix` (letters,
+/// digits and "-").
+pub async fn with_prefix(
+    db: &SqlitePool,
+    user_id: i64,
+    kind: &str,
+    parent: &str,
+    prefix: &str,
+) -> Result<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "SELECT kind, tag, parent, data, starts_at, ends_at, modseq, updated_at, hlc FROM items
+         WHERE user_id = ? AND kind = ? AND parent = ? AND length(data) > 0
+           AND tag >= ? AND tag < ? || '~' ORDER BY id",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(parent)
+    .bind(prefix)
+    .bind(prefix)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Items below `parent` changed after `since`, deleted ones too.
+pub async fn changed(
+    db: &SqlitePool,
+    user_id: i64,
+    kind: &str,
+    parent: &str,
+    since: i64,
+) -> Result<Vec<Item>> {
+    Ok(sqlx::query_as(
+        "SELECT kind, tag, parent, data, starts_at, ends_at, modseq, updated_at, hlc FROM items
+         WHERE user_id = ? AND kind = ? AND parent = ? AND modseq > ? ORDER BY modseq",
+    )
+    .bind(user_id)
+    .bind(kind)
+    .bind(parent)
+    .bind(since)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Number of live items of a kind, over all parents.
 pub async fn count(conn: &mut SqliteConnection, user_id: i64, kind: &str) -> Result<i64> {
     Ok(sqlx::query_scalar(
@@ -137,12 +206,16 @@ pub async fn count(conn: &mut SqliteConnection, user_id: i64, kind: &str) -> Res
 /// Write the row as given, under a new change number.
 async fn write(conn: &mut SqliteConnection, user_id: i64, it: &Item) -> Result<i64> {
     let modseq = store::bump_modseq(conn, user_id).await?;
+    let remind_at = match it.kind.as_str() {
+        kind::EVENT => crate::reminders::next(&it.data, now()).map(|(at, _)| at),
+        _ => None,
+    };
     sqlx::query(
-        "INSERT INTO items (user_id, kind, tag, parent, data, starts_at, ends_at, modseq, updated_at, hlc)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        "INSERT INTO items (user_id, kind, tag, parent, data, starts_at, ends_at, modseq, updated_at, hlc, remind_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(user_id, kind, parent, tag) DO UPDATE SET data = excluded.data,
             starts_at = excluded.starts_at, ends_at = excluded.ends_at, modseq = excluded.modseq,
-            updated_at = excluded.updated_at, hlc = excluded.hlc",
+            updated_at = excluded.updated_at, hlc = excluded.hlc, remind_at = excluded.remind_at",
     )
     .bind(user_id)
     .bind(&it.kind)
@@ -154,6 +227,7 @@ async fn write(conn: &mut SqliteConnection, user_id: i64, it: &Item) -> Result<i
     .bind(modseq)
     .bind(it.updated_at)
     .bind(it.hlc)
+    .bind(remind_at)
     .execute(conn)
     .await?;
     Ok(modseq)
@@ -216,7 +290,7 @@ pub async fn apply(conn: &mut SqliteConnection, user_id: i64, it: &Item) -> Resu
 pub async fn wipe(conn: &mut SqliteConnection, user_id: i64, hlc: i64) -> Result<()> {
     let modseq = store::bump_modseq(conn, user_id).await?;
     sqlx::query(
-        "UPDATE items SET data = x'', starts_at = NULL, ends_at = NULL, modseq = ?, updated_at = ?, hlc = max(hlc, ?)
+        "UPDATE items SET data = x'', remind_at = NULL, starts_at = NULL, ends_at = NULL, modseq = ?, updated_at = ?, hlc = max(hlc, ?)
          WHERE user_id = ?",
     )
     .bind(modseq)

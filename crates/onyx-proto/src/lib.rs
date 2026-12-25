@@ -415,6 +415,96 @@ pub struct PeerKeyItem {
     pub data: B64,
 }
 
+// ---------- calendars ----------
+
+/// Text the server may read, signed by the user's key (detached).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedCard {
+    pub text: String,
+    pub signature: B64,
+}
+
+/// Text only the calendar's members can read, signed by the author inside
+/// the encryption. The packet holding the session key is separate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedCard {
+    pub key_packet: B64,
+    pub data: B64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarMember {
+    pub email: String,
+    pub permissions: u32,
+    /// The passphrase of the calendar key, encrypted to the member.
+    pub passphrase: B64,
+    /// Signature of the owner over the passphrase and this membership.
+    pub signature: B64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarData {
+    /// The calendar's OpenPGP key, locked with the passphrase.
+    pub key: B64,
+    pub members: Vec<CalendarMember>,
+    /// Name and colour.
+    pub details: SealedCard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredCalendar {
+    /// 32 hex digits, chosen by the client.
+    pub id: String,
+    pub data: CalendarData,
+}
+
+/// An event, as `VEVENT` components that together make up the whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventData {
+    /// When it takes place, and how it recurs.
+    pub times: SignedCard,
+    /// Title, description, location, organizer and attendees.
+    pub details: SealedCard,
+    /// Status, and what other programs added.
+    pub notes: SealedCard,
+    /// When to remind the user.
+    pub reminders: SignedCard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredEvent {
+    pub id: String,
+    /// None once deleted (only when asking for changes).
+    pub data: Option<EventData>,
+    /// Goes up with each change.
+    pub modseq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventsResponse {
+    pub events: Vec<StoredEvent>,
+    /// Pass this as `since` to get later changes.
+    pub modseq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPut {
+    pub id: String,
+    pub data: EventData,
+}
+
+/// Changes that belong together.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventsRequest {
+    #[serde(default)]
+    pub put: Vec<EventPut>,
+    #[serde(default)]
+    pub delete: Vec<String>,
+}
+
+/// Most events in one [`EventsRequest`].
+pub const EVENTS_PER_REQUEST: usize = 100;
+
 // ---------- notifications ----------
 
 /// The key a browser needs to subscribe to notifications.

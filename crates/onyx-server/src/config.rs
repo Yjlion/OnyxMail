@@ -430,6 +430,9 @@ pub struct Limits {
     /// Address-book contacts a user may keep.
     #[serde(default = "default_contacts")]
     pub max_contacts: u32,
+    /// Calendar events per user.
+    #[serde(default = "default_events")]
+    pub max_events: u32,
     /// Entries in a user's list of always-accepted senders.
     #[serde(default = "default_allow")]
     pub max_allowed_senders: u32,
@@ -481,6 +484,7 @@ impl Default for Limits {
             max_aliases: default_aliases(),
             retry_days: default_retry_days(),
             max_contacts: default_contacts(),
+            max_events: default_events(),
             max_allowed_senders: default_allow(),
             max_masked: default_masked(),
             default_quota: 0,
@@ -496,6 +500,10 @@ fn addr_or_off<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SocketAd
         "" | "off" | "none" | "false" => Ok(None),
         a => a.parse().map(Some).map_err(serde::de::Error::custom),
     }
+}
+
+fn default_events() -> u32 {
+    50_000
 }
 
 fn default_contacts() -> u32 {
@@ -760,6 +768,7 @@ selector = "onyx"
 max_message_size = 26214400
 send_per_hour = 200
 # max_contacts = 10000          # address-book entries per user
+# max_events = 50000            # calendar events per user
 # max_allowed_senders = 1000    # always-accepted sender patterns per user
 # max_masked = 5000             # masked addresses per user
 # default_quota = "5G"          # storage per user; 0 = unlimited (default)

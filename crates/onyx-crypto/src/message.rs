@@ -95,12 +95,20 @@ pub fn encrypt_signed_armored(
 /// Encrypt `data` to `key`'s own public key and sign it, so that the owner
 /// can later tell that nobody else (the server, say) wrote it.
 pub fn seal_own(key: &PrivateKey, data: &[u8]) -> Result<Vec<u8>> {
+    encrypt_signed(&key.public_key(), key, data)
+}
+
+/// Sign `data` and encrypt it, with the signature inside.
+pub fn encrypt_signed(to: &PublicKey, signer: &PrivateKey, data: &[u8]) -> Result<Vec<u8>> {
     let mut rng = rand::thread_rng();
-    let public = key.public_key();
     let mut builder = MessageBuilder::from_bytes("", data.to_vec())
         .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
-    builder.encrypt_to_key(&mut rng, encryption_subkey(&public)?)?;
-    builder.sign(&key.0.primary_key, Password::empty(), HashAlgorithm::Sha256);
+    builder.encrypt_to_key(&mut rng, encryption_subkey(to)?)?;
+    builder.sign(
+        &signer.0.primary_key,
+        Password::empty(),
+        HashAlgorithm::Sha256,
+    );
     Ok(builder.to_vec(&mut rng)?)
 }
 

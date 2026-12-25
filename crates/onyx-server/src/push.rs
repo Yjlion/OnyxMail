@@ -53,7 +53,7 @@ pub struct Subscription {
 /// The decrypted notification, read by `sw.js`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 struct Payload<'a> {
-    /// "mail".
+    /// "mail" or "reminder".
     t: &'a str,
     /// How many messages.
     n: u32,
@@ -65,6 +65,9 @@ struct Payload<'a> {
     mailbox: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<i64>,
+    /// For a reminder: the event lasts whole days.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    day: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -193,8 +196,29 @@ impl Pusher {
             from: p.from.as_deref().filter(|_| s.show_sender),
             mailbox: (s.node == self.node).then_some(p.mailbox),
             id: (s.node == self.node).then_some(p.id),
+            day: false,
         })
         .await
+    }
+
+    /// Remind the user of an event that starts at `at`. The other replica
+    /// does the same for the browsers that use it.
+    pub async fn remind(&self, user_id: i64, at: i64, day: bool) -> anyhow::Result<()> {
+        let payload = |_: &Subscription| Payload {
+            t: "reminder",
+            n: 1,
+            at,
+            from: None,
+            mailbox: None,
+            id: None,
+            day,
+        };
+        let subs = items::list(&self.db, user_id, kind::PUSH, "").await?;
+        let own = |i: &items::Item| {
+            serde_json::from_slice::<Subscription>(&i.data).is_ok_and(|s| s.node == self.node)
+        };
+        self.send_to(user_id, subs.into_iter().filter(own).collect(), payload)
+            .await
     }
 
     /// Send every browser of the user its version of a notification.
@@ -204,6 +228,15 @@ impl Pusher {
         payload: impl Fn(&Subscription) -> Payload<'a>,
     ) -> anyhow::Result<()> {
         let subs = items::list(&self.db, user_id, kind::PUSH, "").await?;
+        self.send_to(user_id, subs, payload).await
+    }
+
+    async fn send_to<'a>(
+        &self,
+        user_id: i64,
+        subs: Vec<items::Item>,
+        payload: impl Fn(&Subscription) -> Payload<'a>,
+    ) -> anyhow::Result<()> {
         let jobs = subs.iter().map(|item| {
             let sub = serde_json::from_slice::<Subscription>(&item.data).ok();
             let body = sub.as_ref().map(|s| serde_json::to_vec(&payload(s)));

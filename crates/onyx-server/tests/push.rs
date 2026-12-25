@@ -272,3 +272,52 @@ async fn can_be_turned_off() {
     let b = Browser::new("https://push.example/x".into(), true);
     assert!(ann.push_subscribe(&b.req).await.is_err());
 }
+
+/// The next reminder is pushed with the time only, and those of changed or
+/// removed occurrences are not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn event_reminders() {
+    use onyx_calendar::{Event, Rule, When, edit};
+    let (base, got) = push_service().await;
+    let h = common::start(&[], "[push]\nallow_private_endpoints = true\n").await;
+    let ann = h.user("ann@onyx.test", false).await;
+    let b = Browser::new(format!("{base}/ann"), true);
+    ann.push_subscribe(&b.req).await.unwrap();
+    let info = onyx_client::calendar::CalendarInfo::default();
+    let cal = ann.create_calendar(&info).await.unwrap();
+
+    let start = onyx_server::util::now() + 601;
+    let mut e = Event::new("a", When::utc(start), When::utc(start + 60));
+    e.title = "Secret dinner".into();
+    e.reminders = vec![10];
+    e.rule = Some(Rule::parse("FREQ=DAILY").unwrap());
+    // Another one whose next occurrence is removed, and one that moved.
+    let mut gone = e.clone();
+    gone.uid = "b".into();
+    let gone = edit::remove_one(&[gone], &When::utc(start), "UTC").save;
+    let mut series = e.clone();
+    series.uid = "c".into();
+    let mut moved = series.clone();
+    moved.rule = None;
+    moved.recurrence_id = Some(When::utc(start));
+    moved.start = When::utc(start + 7200);
+    moved.end = None;
+    let all = [vec![e, series, moved], gone].concat();
+    ann.change_events(&cal, &all, &[]).await.unwrap();
+
+    assert_eq!(onyx_server::reminders::send_due(&h.st).await.unwrap(), 0);
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    assert_eq!(onyx_server::reminders::send_due(&h.st).await.unwrap(), 1);
+    assert_eq!(onyx_server::reminders::send_due(&h.st).await.unwrap(), 0);
+    let r = wait(&got, 1).await;
+    let p = b.open(&r[0].2);
+    assert_eq!(p, serde_json::json!({"t": "reminder", "n": 1, "at": start}));
+    // Tomorrow's is planned.
+    let next: Vec<i64> =
+        sqlx::query_scalar("SELECT remind_at FROM items WHERE kind = 'event' ORDER BY remind_at")
+            .fetch_all(&h.st.db)
+            .await
+            .unwrap();
+    let day = start - 600 + 86400;
+    assert_eq!(next, [start + 6600, day, day, day]);
+}

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 onyx-proto.workspace = true
 onyx-crypto.workspace = true
+onyx-calendar.workspace = true
 onyx-smtpd.workspace = true
 
 tokio = { version = "1", features = ["full"] }

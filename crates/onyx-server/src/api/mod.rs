@@ -6,6 +6,7 @@ use crate::state::State;
 
 pub(crate) mod account;
 mod admin;
+mod calendars;
 mod contacts;
 mod external;
 mod keys;
@@ -93,6 +94,15 @@ pub fn router(st: State) -> Router {
         .route("/masked", get(masked::list).post(masked::create))
         .route("/masked/{id}", axum::routing::patch(masked::update))
         .route("/keys/lookup", get(keys::lookup))
+        .route("/calendars", get(calendars::list))
+        .route(
+            "/calendars/{id}",
+            axum::routing::put(calendars::put).delete(calendars::delete),
+        )
+        .route(
+            "/calendars/{id}/events",
+            get(calendars::events).post(calendars::change_events),
+        )
         .route("/push/key", get(push::key))
         .route("/push/subscriptions", get(push::list).post(push::subscribe))
         .route(
