@@ -147,6 +147,50 @@ async fn moving_to_another_server() {
     }
 }
 
+/// A message without a date gets two from the clock, which may differ.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_without_a_date() {
+    let h = common::start(&[], "").await;
+    let ann = h.user("ann@onyx.test", false).await;
+    let bob = h.user("bob@onyx.test", false).await;
+    let inbox = common::mailbox(&ann, role::INBOX).await;
+    let t = 1_700_000_000;
+    let plain = "From: cron@ext.test\r\nSubject: backup done\r\n\r\nok\r\n";
+    let bad = plain.replace("Subject", "Date: yesterday\r\nSubject");
+    let dated = plain.replace(
+        "Subject",
+        "Date: Tue, 14 Nov 2023 22:13:20 +0000\r\nSubject",
+    );
+    // Equal messages: two shortly after each other, one minutes later.
+    for (raw, at) in [
+        (plain, t),
+        (plain, t + 2),
+        (plain, t + 300),
+        (&bad, t + 600),
+        (&dated, t + 900),
+    ] {
+        ann.append(inbox, raw.as_bytes(), &[], Some(at))
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE messages SET received_at = received_at - 1")
+        .execute(&h.st.db)
+        .await
+        .unwrap();
+    let vols = export(&ann, &options(Format::Mbox, None)).await;
+    let import = async |to: &Session| {
+        let mut im = Importer::new(to, None).await.unwrap();
+        for v in &vols {
+            im.add_file(&v.name, &v.data, &go_on).await.unwrap();
+        }
+        im.flush().await.unwrap();
+        (im.report.messages, im.report.duplicates)
+    };
+    assert_eq!(import(&ann).await, (0, 5));
+    assert_eq!(import(&bob).await, (5, 0));
+    assert_eq!(import(&bob).await, (0, 5));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stops_when_full_and_continues() {
     let h = common::start(&[], "").await;

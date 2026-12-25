@@ -720,14 +720,58 @@ fn identity(s: &Summary) -> String {
     )
 }
 
+/// How far apart, in seconds, the two dates of a stored message without a
+/// `Date:` header can be: the one in its summary, and when it was received.
+const CLOCK_SLACK: i64 = 5;
+
+/// What a folder holds, as [`identity`].
+#[derive(Default)]
+struct Known {
+    /// Was there before the import, and how many times.
+    stored: HashMap<String, usize>,
+    /// Came along in this import.
+    seen: HashSet<String>,
+}
+
+impl Known {
+    /// Note a message from a file. Returns whether it is already there.
+    fn note(&mut self, s: &Summary, dated: bool) -> bool {
+        let id = identity(s);
+        let there = self.seen.contains(&id)
+            || if dated {
+                self.stored.contains_key(&id)
+            } else {
+                // Each stored message answers for one in the file, so that
+                // equal messages sent shortly after each other are all kept.
+                (0..=CLOCK_SLACK).flat_map(|d| [d, -d]).any(|d| {
+                    let mut s = s.clone();
+                    s.date += d;
+                    self.take(&identity(&s))
+                })
+            };
+        self.seen.insert(id);
+        there
+    }
+
+    fn take(&mut self, id: &str) -> bool {
+        match self.stored.get_mut(id) {
+            Some(n) if *n > 1 => {
+                *n -= 1;
+                true
+            }
+            Some(_) => self.stored.remove(id).is_some(),
+            None => false,
+        }
+    }
+}
+
 /// Stores messages from files in the account.
 pub struct Importer<'a> {
     session: &'a Session,
     mailboxes: Vec<Mailbox>,
     /// Put everything here, whatever the files say.
     target: Option<i64>,
-    /// What each folder already holds.
-    known: HashMap<i64, HashSet<String>>,
+    known: HashMap<i64, Known>,
     batch: Vec<(i64, Loose)>,
     pub report: ImportReport,
 }
@@ -776,13 +820,13 @@ impl<'a> Importer<'a> {
         if self.known.contains_key(&folder) {
             return Ok(());
         }
-        let mut set = HashSet::new();
+        let mut known = Known::default();
         let mut before = None;
         loop {
             let page = self.session.list_messages(folder, before, 500).await?;
             for m in &page.messages {
                 if let Ok(s) = self.session.decrypt_summary(m) {
-                    set.insert(identity(&s));
+                    *known.stored.entry(identity(&s)).or_default() += 1;
                 }
             }
             before = page.next_before_uid;
@@ -790,7 +834,7 @@ impl<'a> Importer<'a> {
                 break;
             }
         }
-        self.known.insert(folder, set);
+        self.known.insert(folder, known);
         Ok(())
     }
 
@@ -804,7 +848,10 @@ impl<'a> Importer<'a> {
         self.load_known(id).await?;
         m.raw = mime::to_crlf(&m.raw);
         let sum = mime::summarize(&m.raw, m.date.unwrap_or(0));
-        if !self.known.entry(id).or_default().insert(identity(&sum)) {
+        // Without a (readable) date of its own, it has the one we gave.
+        let given = m.date.unwrap_or(0);
+        let dated = sum.date != given || mime::summarize(&m.raw, given - 1).date == given;
+        if self.known.entry(id).or_default().note(&sum, dated) {
             self.report.duplicates += 1;
             return Ok(());
         }
