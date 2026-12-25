@@ -45,6 +45,12 @@ pub struct Config {
     /// Sub-addressing (`user+tag@`).
     #[serde(default)]
     pub addressing: AddressingConfig,
+    /// Looking up keys of outside recipients.
+    #[serde(default)]
+    pub keys: KeysConfig,
+    /// Notifications of new mail in the browser.
+    #[serde(default)]
+    pub push: PushConfig,
     /// Prometheus metrics endpoint; off when absent.
     #[serde(default)]
     pub metrics: Option<MetricsConfig>,
@@ -106,6 +112,47 @@ pub struct MetricsConfig {
 
 fn default_metrics_listen() -> SocketAddr {
     "127.0.0.1:9469".parse().unwrap()
+}
+
+/// Where keys of outside recipients are looked up, besides their domain's
+/// Web Key Directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KeysConfig {
+    /// Ask Proton's key server for recipients whose domain's mail is
+    /// handled by Proton. Other addresses are never sent to Proton.
+    #[serde(default = "yes")]
+    pub proton_lookup: bool,
+}
+
+impl Default for KeysConfig {
+    fn default() -> Self {
+        Self {
+            proton_lookup: true,
+        }
+    }
+}
+
+/// Notifications through the browsers' push services (see `crate::push`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushConfig {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Also send to push services on private addresses or without HTTPS,
+    /// for a push service in your own network. Users choose the address,
+    /// so this lets them make the server send requests there.
+    #[serde(default)]
+    pub allow_private_endpoints: bool,
+}
+
+impl Default for PushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            allow_private_endpoints: false,
+        }
+    }
 }
 
 /// How recipient addresses are matched (see `store::resolve`).
@@ -383,6 +430,9 @@ pub struct Limits {
     /// Address-book contacts a user may keep.
     #[serde(default = "default_contacts")]
     pub max_contacts: u32,
+    /// Calendar events per user.
+    #[serde(default = "default_events")]
+    pub max_events: u32,
     /// Entries in a user's list of always-accepted senders.
     #[serde(default = "default_allow")]
     pub max_allowed_senders: u32,
@@ -434,6 +484,7 @@ impl Default for Limits {
             max_aliases: default_aliases(),
             retry_days: default_retry_days(),
             max_contacts: default_contacts(),
+            max_events: default_events(),
             max_allowed_senders: default_allow(),
             max_masked: default_masked(),
             default_quota: 0,
@@ -449,6 +500,10 @@ fn addr_or_off<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<SocketAd
         "" | "off" | "none" | "false" => Ok(None),
         a => a.parse().map(Some).map_err(serde::de::Error::custom),
     }
+}
+
+fn default_events() -> u32 {
+    50_000
 }
 
 fn default_contacts() -> u32 {
@@ -713,6 +768,7 @@ selector = "onyx"
 max_message_size = 26214400
 send_per_hour = 200
 # max_contacts = 10000          # address-book entries per user
+# max_events = 50000            # calendar events per user
 # max_allowed_senders = 1000    # always-accepted sender patterns per user
 # max_masked = 5000             # masked addresses per user
 # default_quota = "5G"          # storage per user; 0 = unlimited (default)

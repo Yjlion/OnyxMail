@@ -17,6 +17,11 @@ pub struct Checked<'a> {
     pub n_total: usize,
 }
 
+/// The deliveries over SMTP: the plain one and the PGP/MIME one.
+fn externals(req: &SendRequest) -> impl Iterator<Item = &ExternalDelivery> {
+    req.external.iter().chain(&req.external_encrypted)
+}
+
 /// Check a send request without delivering anything: the sender owns the
 /// From address, the recipients exist, sizes and quotas allow it.
 pub async fn validate<'a>(st: &AppState, user: &User, req: &'a SendRequest) -> Result<Checked<'a>> {
@@ -27,7 +32,7 @@ pub async fn validate<'a>(st: &AppState, user: &User, req: &'a SendRequest) -> R
         return Err(Error::Forbidden("you cannot send from this address".into()));
     }
     let max = st.cfg.limits.max_message_size;
-    let n_ext = req.external.as_ref().map_or(0, |e| e.rcpts.len());
+    let n_ext: usize = externals(req).map(|e| e.rcpts.len()).sum();
     let n_total = n_ext + req.internal.len();
     if n_total == 0 {
         return Err(Error::BadRequest("no recipients".into()));
@@ -45,7 +50,7 @@ pub async fn validate<'a>(st: &AppState, user: &User, req: &'a SendRequest) -> R
         store::check_quota(st, &rcpt.user, d.copy.body.0.len() as u64, Some(&d.rcpt)).await?;
         internal.push((rcpt, d));
     }
-    if let Some(ext) = &req.external {
+    for ext in externals(req) {
         if ext.raw.0.len() > max {
             return Err(Error::TooLarge);
         }
@@ -121,7 +126,7 @@ pub async fn dispatch(
             Some(masked_state::DISABLED) => role::TRASH,
             _ => role::INBOX,
         };
-        let (place, folder, flags) = if folder == role::INBOX {
+        let (place, folder, mut flags) = if folder == role::INBOX {
             crate::filters::place(&st.db, Some(&from), &rcpt).await?
         } else {
             (None, folder, Vec::new())
@@ -130,7 +135,8 @@ pub async fn dispatch(
             Some(id) => id,
             None => store::mailbox_by_role(&st.db, rcpt.user.id, folder).await?,
         };
-        store::insert_message(
+        flags.push(flag::INTERNAL.to_string());
+        let m = store::insert_message(
             st,
             rcpt.user.id,
             inbox,
@@ -140,6 +146,9 @@ pub async fn dispatch(
             &d.copy.summary.0,
         )
         .await?;
+        if let Some(p) = &st.push {
+            p.new_mail(rcpt.user.id, folder, &m, &from);
+        }
         delivered_internal += 1;
         crate::autoreply::maybe_reply(
             st,
@@ -154,10 +163,10 @@ pub async fn dispatch(
         .await;
     }
     let mut queued_external = 0;
-    if let Some(ext) = &req.external {
+    for ext in externals(req) {
         let rcpts: Vec<String> = ext.rcpts.iter().map(|r| normalize_address(r)).collect();
         let raw = onyx_crypto::mime::strip_bcc(&ext.raw.0);
-        queued_external = outbound::enqueue(st, Some(user.id), &from, &rcpts, &raw).await?;
+        queued_external += outbound::enqueue(st, Some(user.id), &from, &rcpts, &raw).await?;
     }
     let sent_message = match &req.sent_copy {
         Some(c) => {

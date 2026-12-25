@@ -120,6 +120,23 @@ Mail providers that receive mail claiming to be from your domains send DMARC rep
 
 Catch-all addresses are set per domain by an administrator: in **Administration → DNS records → Catch-all addresses**, or with `onyx-server catchall set example.com alice@example.com`. Mail for an address that does not exist on the domain then goes to that user instead of being refused. Addresses are matched in this order: the exact address (user, alias or masked address), the address without its tag, `postmaster@`/`abuse@` (the first administrator), and then the catch-all. **A deleted masked address is always refused**, even on a catch-all domain, so deleting one still stops its mail. Expect more spam on a catch-all domain, since spammers guess addresses.
 
+## `[keys]`: keys of outside recipients
+
+| Key | Default | Meaning |
+|---|---|---|
+| `proton_lookup` | `true` | Ask Proton's key server for recipients whose domain's mail (MX) is handled by Proton. This covers custom domains at Proton. Other addresses are never sent to Proton. |
+
+The server always asks the recipient's own domain first (Web Key Directory). Answers are kept in memory for an hour, or 10 minutes when no key was found.
+
+## `[push]`: browser notifications
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Let users switch on [notifications](web-client.md#settings) of new mail in their browser. |
+| `allow_private_endpoints` | `false` | Also send to push services on private addresses, by IP address, or without HTTPS. Only for a push service in your own network: users choose the address, so this lets them make the server send requests into it. |
+
+The server connects to the push services directly over HTTPS (port 443), for example `updates.push.services.mozilla.com`, `fcm.googleapis.com` and `web.push.apple.com`. It gives them `postmaster@` your first domain as the contact address. The key that identifies the server is derived from `server.secret`; if that file changes, browsers subscribe again the next time OnyxMail is opened in them.
+
 ## `[limits]`
 
 | Key | Default | Meaning |
@@ -131,6 +148,8 @@ Catch-all addresses are set per domain by an administrator: in **Administration 
 | `retry_days` | `5` | How long undeliverable outbound mail is retried before it bounces. |
 | `max_schedule_days` | `365` | How far ahead a message can be scheduled. |
 | `max_scheduled` | `100` | Messages a user can have waiting to be sent (scheduled, or in the undo delay). |
+| `max_contacts` | `10000` | Contacts per user. |
+| `max_events` | `50000` | Calendar events per user, in all calendars. |
 | `default_quota` | `0` (unlimited) | Storage per user, counting encrypted mail in every folder: a number of bytes or a size such as `"5G"` or `"500M"`. Administrators can give a user their own quota (*Administration → Users*, click the quota under the storage, or `onyx-server user quota ADDR 10G`). |
 
 When a user's quota is used up, the MX and LMTP listeners answer `452 4.2.2 Mailbox full` at `RCPT`, so senders retry for a while (`retry_days` on their side). A message larger than the space left is refused after `DATA` with `552 5.2.2`; over SMTP that refuses it for every recipient of that message, over LMTP only for the full mailbox. The API answers `507 quota_exceeded` to uploads, copies, and sends whose copy would not fit (yours in Sent, or an internal recipient's). Bounces and other notices from the server itself are always delivered.

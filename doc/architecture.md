@@ -19,7 +19,8 @@
 |---|---|
 | `onyx-server` | The server binary: listeners, API, storage, outbound queue, ACME, admin CLI. |
 | `onyx-web` | Leptos (Rust) web client compiled to WebAssembly, embedded in the server binary. |
-| `onyx-bridge` | Local IMAP/SMTP server for desktop clients. |
+| `onyx-bridge` | Local IMAP, SMTP, CardDAV and CalDAV server for other apps. |
+| `onyx-calendar` | iCalendar files, time zones, recurring events and invitations. Shared by the server, the web client and the bridge; no network or cryptography. |
 | `onyx-client` | HTTP client that does all the cryptography (login, decrypting, encrypting, sending). Shared by the web client (wasm32) and the bridge (native). |
 | `onyx-crypto` | OpenPGP via rPGP, Argon2id/HKDF key derivation, key sealing, encrypted message summaries, MIME helpers. Compiles for wasm32. |
 | `onyx-proto` | API request/response types (serde). |
@@ -40,7 +41,7 @@ LMTP takes the same path without step 2.
 The client builds the MIME message and asks `/keys/lookup` how each recipient can be reached:
 
 - **local user** → encrypt to their key and append to their Inbox through `/send` (no plaintext on the server);
-- **external with WKD key** → PGP/MIME, then the outbound queue;
+- **external with a known key** (contact, WKD, Proton, learned) → signed PGP/MIME, then the outbound queue;
 - **external** → plaintext MIME to `/send`. The server seals it with its queue key, DKIM-signs it at delivery, and tries each MX with STARTTLS (or uses the relay). It retries with exponential back-off for `retry_days`, then bounces to the sender (encrypted).
 
 The client also appends a Sent copy encrypted to the sender.

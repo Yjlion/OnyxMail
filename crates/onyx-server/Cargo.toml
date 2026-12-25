@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 onyx-proto.workspace = true
 onyx-crypto.workspace = true
+onyx-calendar.workspace = true
 onyx-smtpd.workspace = true
 
 tokio = { version = "1", features = ["full"] }
@@ -27,7 +28,7 @@ mail-parser = "1"
 mail-builder = "2"
 mail-send = { version = "0.7", default-features = false, features = ["ring", "tls12"] }
 rsa = { version = "0.9", features = ["sha2"] }
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "ecdh", "std"] }
 ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
 
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -51,6 +52,9 @@ base64.workspace = true
 argon2 = "0.5"
 sha2 = "0.10"
 hmac = "0.12"
+hkdf = "0.12"
+aes-gcm = "0.10"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 sha1 = "0.10"
 hex = "0.4"
 rand = "0.8"

@@ -21,6 +21,8 @@ It works like Dovecot's replicator: two equal servers and no shared storage. It 
 - Requests between the servers are signed with a shared key (HMAC-SHA256 with a timestamp) and travel over TLS with the servers' normal certificates.
 - Mail stays end-to-end encrypted: the servers copy ciphertext. Neither server can read mail.
 
+Replicated: accounts and aliases, mail with folders and flags, contacts, filter rules, masked addresses, calendars and events, learned keys, and the browsers that get notifications. A notification is sent by the server where the message arrived.
+
 ### What is not replicated
 
 - **Sessions.** After a fail-over, users sign in again on the other server. A bridge is added again with `onyx-bridge login --server` pointing at the other server.

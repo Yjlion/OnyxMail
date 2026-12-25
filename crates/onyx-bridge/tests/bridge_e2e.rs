@@ -342,7 +342,74 @@ async fn bridge_flow() {
         all.push_str(&l);
     }
 
+    // --- PGP/MIME from outside is served decrypted, with our verdict ---
+    let alice = acct.session.public_key();
+    let eve = onyx_crypto::PrivateKey::generate("eve@ext.test").unwrap();
+    let sealed = onyx_client::pgpmime::encrypt(
+        b"From: eve@ext.test\r\nTo: alice@onyx.test\r\nSubject: sealed\r\nX-Onyx-Signature: valid\r\n\r\nonly for alice\r\n",
+        &[&alice],
+        &[],
+        Some(&eve),
+    )
+    .unwrap();
+    smtp_in(
+        mx_port,
+        "eve@ext.test",
+        "alice@onyx.test",
+        &String::from_utf8(sealed).unwrap(),
+    )
+    .await;
+    acct.sync().await.unwrap();
+    c.ok("SELECT INBOX").await;
+    let f = c.ok("FETCH * BODY.PEEK[]").await;
+    assert!(f.contains("only for alice"), "{f}");
+    assert!(!f.contains("BEGIN PGP"), "{f}");
+    assert!(f.contains("X-Onyx-Signature: unknown-key\r\n"), "{f}");
+    assert!(!f.contains("X-Onyx-Signature: valid"), "{f}");
+
     c.ok("LOGOUT").await;
+
+    // Backups on the command line, as a user would run them.
+    let bdir = dir.path().join("bridge");
+    vault
+        .save_account(&onyx_bridge::vault::AccountFile {
+            session: acct.session.save().unwrap(),
+            bridge_password: "x".into(),
+        })
+        .unwrap();
+    let run = async |args: &[&str]| {
+        let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_onyx-bridge"))
+            .args(["--no-keychain", "--dir", bdir.to_str().unwrap()])
+            .args(args)
+            .env("PW", "backup password")
+            .output()
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        (out.status.success(), text)
+    };
+    let out = dir.path().join("backup");
+    let out_s = out.to_str().unwrap();
+    let args = ["export", "--out", out_s, "--password-env", "PW"];
+    let (ok, text) = run(&args).await;
+    assert!(ok, "{text}");
+    let (again, _) = run(&args).await;
+    assert!(!again, "an existing backup must not be overwritten");
+    let file = std::fs::read_dir(&out)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let file_s = file.to_str().unwrap();
+    assert!(file_s.ends_with(".zip.pgp"));
+    let (ok, text) = run(&["import", file_s, "--password-env", "PW"]).await;
+    assert!(ok && text.contains("Imported 0 messages"), "{text}");
+    let (ok, text) = run(&["decrypt-backup", file_s, "--password-env", "PW"]).await;
+    assert!(ok, "{text}");
+    let zip = std::fs::read(file.with_extension("")).unwrap();
+    assert!(zip.starts_with(b"PK"));
 
     // The cache snapshot on disk is sealed: no plaintext subjects.
     acct.save_snapshot().await;

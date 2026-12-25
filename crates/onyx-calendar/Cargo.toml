@@ -1,0 +1,13 @@
+[package]
+name = "onyx-calendar"
+description = "OnyxMail calendar logic: iCalendar, time zones, recurring events, invitations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# The time zone database is included: browsers and small servers have none.
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+sha2 = "0.10"
+thiserror.workspace = true

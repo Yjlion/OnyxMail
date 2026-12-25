@@ -168,4 +168,13 @@ async fn address_book() {
             .await
             .unwrap()
     );
+
+    // An app that has the current list is told so.
+    let (all, tag) = ann.stored_contacts("").await.unwrap().unwrap();
+    assert!(ann.stored_contacts(&tag).await.unwrap().is_none());
+    ann.save_contact(None, &Contact::new("New", vec![]))
+        .await
+        .unwrap();
+    let (more, _) = ann.stored_contacts(&tag).await.unwrap().unwrap();
+    assert_eq!(more.len(), all.len() + 1);
 }

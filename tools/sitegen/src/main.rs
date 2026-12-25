@@ -24,6 +24,7 @@ const ORDER: &[&str] = &[
     "backup",
     "lmtp",
     "web-client",
+    "calendar",
     "bridge",
     "security",
     "architecture",
@@ -55,8 +56,9 @@ pub fn rewrite_link(url: &str) -> String {
     if url.contains("://") || url.starts_with('#') || url.starts_with("mailto:") {
         return url.to_string();
     }
-    if let Some(rest) = url.strip_prefix("../screenshot/") {
-        return format!("../screenshots/{rest}");
+    // Screenshots are copied to the same place on the site.
+    if url.starts_with("../screenshots/") {
+        return url.to_string();
     }
     if let Some(rest) = url.strip_prefix("../") {
         return format!("{REPO}/blob/main/{rest}");
@@ -109,12 +111,6 @@ pub fn render(markdown: &str) -> String {
                 title,
                 id,
             }),
-            Event::Html(h) | Event::InlineHtml(h) if h.contains("src=\"../screenshot/") => {
-                Event::Html(
-                    h.replace("src=\"../screenshot/", "src=\"../screenshots/")
-                        .into(),
-                )
-            }
             e => e,
         };
         match (&mut heading, ev) {
@@ -251,7 +247,7 @@ fn main() -> Result<()> {
         std::fs::remove_dir_all(&out)?;
     }
     copy_dir(&root.join("site"), &out)?;
-    copy_dir(&root.join("screenshot"), &out.join("screenshots"))?;
+    copy_dir(&root.join("screenshots"), &out.join("screenshots"))?;
     std::fs::copy(
         root.join("crates/onyx-web/static/icon.svg"),
         out.join("icon.svg"),
@@ -284,7 +280,7 @@ mod tests {
         );
         assert_eq!(rewrite_link("README.md"), "index.html");
         assert_eq!(
-            rewrite_link("../screenshot/inbox.png"),
+            rewrite_link("../screenshots/inbox.png"),
             "../screenshots/inbox.png"
         );
         assert_eq!(

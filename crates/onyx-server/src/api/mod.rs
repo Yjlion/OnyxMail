@@ -6,11 +6,16 @@ use crate::state::State;
 
 pub(crate) mod account;
 mod admin;
+mod calendars;
 mod contacts;
 mod external;
 mod keys;
 mod masked;
 mod passkeys;
+mod peer_keys;
+mod push;
+
+pub use keys::KeyCache;
 
 /// WKD hash of a local part (exposed for tests and tooling).
 pub fn wkd_hash_for_tests(local: &str) -> String {
@@ -89,6 +94,28 @@ pub fn router(st: State) -> Router {
         .route("/masked", get(masked::list).post(masked::create))
         .route("/masked/{id}", axum::routing::patch(masked::update))
         .route("/keys/lookup", get(keys::lookup))
+        .route("/calendars", get(calendars::list))
+        .route(
+            "/calendars/{id}",
+            axum::routing::put(calendars::put).delete(calendars::delete),
+        )
+        .route(
+            "/calendars/{id}/events",
+            get(calendars::events).post(calendars::change_events),
+        )
+        .route("/push/key", get(push::key))
+        .route("/push/subscriptions", get(push::list).post(push::subscribe))
+        .route(
+            "/push/subscriptions/{id}",
+            axum::routing::delete(push::remove),
+        )
+        .route("/peer-keys", get(peer_keys::list))
+        .route(
+            "/peer-keys/{tag}",
+            get(peer_keys::get)
+                .put(peer_keys::put)
+                .delete(peer_keys::delete),
+        )
         .route(
             "/mailboxes",
             get(mail::list_mailboxes).post(mail::create_mailbox),

@@ -46,11 +46,16 @@ pub async fn deliver_plaintext(
     auth_results: Option<String>,
     spam: bool,
 ) -> Result<MessageMeta> {
+    let from = mime::from_addresses(&raw).into_iter().next();
     let enc = encrypt_for(user, raw, auth_results).await?;
-    let mailbox =
-        store::mailbox_by_role(&st.db, user.id, if spam { role::SPAM } else { role::INBOX })
-            .await?;
-    store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await
+    let role = if spam { role::SPAM } else { role::INBOX };
+    let mailbox = store::mailbox_by_role(&st.db, user.id, role).await?;
+    let m =
+        store::insert_message(st, user.id, mailbox, &[], now(), &enc.body, &enc.summary).await?;
+    if let Some(p) = &st.push {
+        p.new_mail(user.id, role, &m, &from.unwrap_or_default());
+    }
+    Ok(m)
 }
 
 /// Deliver mail that arrived for `rcpt`: the folder follows the verdict
@@ -87,6 +92,10 @@ pub async fn deliver_for_address(
     };
     let m =
         store::insert_message(st, user.id, mailbox, &flags, now(), &enc.body, &enc.summary).await?;
+    if let Some(p) = &st.push {
+        let from = mime::from_addresses(&raw).into_iter().next();
+        p.new_mail(user.id, role, &m, &from.unwrap_or_default());
+    }
     if role == role::SPAM {
         crate::metrics::IN_SPAM.inc();
     } else {

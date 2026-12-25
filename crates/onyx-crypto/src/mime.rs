@@ -78,6 +78,22 @@ pub fn from_addresses(raw: &[u8]) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Lower-cased addresses from the `To:` and `Cc:` headers.
+pub fn visible_recipients(raw: &[u8]) -> Vec<String> {
+    let Some(m) = MessageParser::new().parse(raw) else {
+        return Vec::new();
+    };
+    [m.to(), m.cc()]
+        .into_iter()
+        .flatten()
+        .flat_map(|l| {
+            l.mailboxes()
+                .filter_map(|m| m.address().map(|a| a.to_lowercase()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Remove `Bcc:` header fields (including folded continuation lines) from a raw message.
 pub fn strip_bcc(raw: &[u8]) -> Vec<u8> {
     let header_end = find_header_end(raw);
@@ -226,7 +242,7 @@ const ENVELOPE: [&str; 10] = [
 
 /// The header fields whose lowercase name passes `keep`, with folding kept
 /// and the closing empty line left out.
-fn select_headers(raw: &[u8], keep: impl Fn(&str) -> bool) -> Vec<u8> {
+pub fn select_headers(raw: &[u8], keep: impl Fn(&str) -> bool) -> Vec<u8> {
     let head = &raw[..find_header_end(raw)];
     let mut out = Vec::new();
     let mut keeping = false;

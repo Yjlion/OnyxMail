@@ -60,6 +60,11 @@ fn paths(name: &str) -> &'static str {
             r#"<path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/>"#
         }
         "plus" => r#"<path d="M12 5v14M5 12h14"/>"#,
+        "pin" => {
+            r#"<path d="M12 21c-4-5-7-8-7-11a7 7 0 0 1 14 0c0 3-3 6-7 11z"/><circle cx="12" cy="10" r="2.5"/>"#
+        }
+        "bell" => r#"<path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z"/><path d="M10 21.5h4"/>"#,
+        "calendar" => r#"<path d="M4 6h16v14H4z"/><path d="M4 10h16M8 3v4M16 3v4"/>"#,
         "clock" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#,
         "check" => r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#,
         "refresh" => {

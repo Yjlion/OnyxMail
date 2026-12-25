@@ -15,6 +15,7 @@ pub async fn info(S(st): S<State>) -> Json<ServerInfo> {
         name: st.cfg.hostname.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
         domains: st.cfg.domains.clone(),
+        features: vec![FEATURE_SPLIT_DELIVERY.into()],
     })
 }
 
@@ -327,6 +328,8 @@ pub async fn change_password(
         .bind(sha256_hex(a.token.as_bytes()))
         .execute(&mut *tx)
         .await?;
+    // Their notifications stop too. The client in use signs up again.
+    crate::items::delete_kind(&mut tx, a.user.id, crate::items::kind::PUSH).await?;
     crate::replication::log_user(&mut tx, a.user.id).await?;
     tx.commit().await?;
     Ok(Json(serde_json::json!({})))

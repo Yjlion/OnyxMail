@@ -13,13 +13,20 @@ wasm = ["onyx-crypto/wasm"]
 [dependencies]
 onyx-proto.workspace = true
 onyx-crypto.workspace = true
+onyx-calendar.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 base64.workspace = true
 mail-builder = { version = "2", default-features = false }
+mail-parser = "1"
 ammonia = "4"
 rand = "0.8"
+hmac = "0.12"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+sha2 = "0.10"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2"] }
@@ -27,3 +34,4 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 js-sys = "0.3"
+gloo-timers = { version = "0.3", features = ["futures"] }

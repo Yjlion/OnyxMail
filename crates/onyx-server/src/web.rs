@@ -31,10 +31,10 @@ pub async fn static_handler(uri: Uri, headers: HeaderMap) -> Response {
         },
     };
     let mime = mime_guess::from_path(&path).first_or_octet_stream();
-    let cache = if path == "index.html" {
-        "no-cache"
-    } else {
+    let cache = if is_hashed(&path) {
         "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
     };
     let accepts_gzip = headers
         .get(header::ACCEPT_ENCODING)
@@ -57,4 +57,28 @@ pub async fn static_handler(uri: Uri, headers: HeaderMap) -> Response {
     );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     resp
+}
+
+/// Whether a file name carries a hash of its content, as `build.sh` gives
+/// everything but the files browsers want under a fixed name (`index.html`,
+/// `sw.js`, the manifest and its icons).
+fn is_hashed(path: &str) -> bool {
+    let stem = path.split('.').next().unwrap_or_default();
+    stem.rsplit_once('-')
+        .is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_hashed_names_are_cached() {
+        for (p, hashed) in [
+            ("onyx_web_bg-0123456789abcdef.wasm", true),
+            ("index.html", false),
+            ("sw.js", false),
+            ("icon-192.png", false),
+        ] {
+            assert_eq!(super::is_hashed(p), hashed, "{p}");
+        }
+    }
 }

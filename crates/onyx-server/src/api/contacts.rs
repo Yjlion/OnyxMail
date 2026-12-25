@@ -1,7 +1,9 @@
 //! Address book and the list of always-accepted senders.
 
 use axum::Json;
-use axum::extract::{Path, State as S};
+use axum::extract::{Path, Query, State as S};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use onyx_proto::{AllowRequest, ContactRequest, StoredContact};
 
 use crate::auth::AuthUser;
@@ -17,8 +19,30 @@ const MAX_SIGNED_CARD: usize = 32 * 1024;
 /// Largest encrypted card (room for a photo or a key).
 const MAX_ENCRYPTED_CARD: usize = 1024 * 1024;
 
-pub async fn list(S(st): S<State>, a: AuthUser) -> Result<Json<Vec<StoredContact>>> {
-    Ok(Json(contacts::list(&st.db, a.user.id).await?))
+#[derive(serde::Deserialize)]
+pub struct ListQuery {
+    /// Only contacts with this address.
+    email: Option<String>,
+}
+
+pub async fn list(
+    S(st): S<State>,
+    a: AuthUser,
+    Query(q): Query<ListQuery>,
+    headers: HeaderMap,
+) -> Result<Response> {
+    if let Some(e) = q.email {
+        let found = contacts::by_email(&st.db, a.user.id, &e).await?;
+        return Ok(Json(found).into_response());
+    }
+    // Read first: a change in between is then seen by the next request.
+    let tag = contacts::version(&st.db, a.user.id).await?;
+    let known = headers.get(header::IF_NONE_MATCH);
+    if known.is_some_and(|k| k.as_bytes() == tag.as_bytes()) {
+        return Ok(StatusCode::NOT_MODIFIED.into_response());
+    }
+    let all = contacts::list(&st.db, a.user.id).await?;
+    Ok(([(header::ETAG, tag)], Json(all)).into_response())
 }
 
 /// Check a card against the owner's key and limits; returns its UID.

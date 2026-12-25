@@ -43,6 +43,7 @@ pub enum Page {
     Settings,
     Admin,
     Contacts,
+    Calendar,
     Scheduled,
     Secure(String),
 }
@@ -124,6 +125,7 @@ pub struct Ctx {
     pub search_state: RwSignal<crate::search::IndexState>,
     /// Bumped whenever the search index changes.
     pub search_rev: RwSignal<u64>,
+    pub cal: crate::calendar::CalState,
 }
 
 impl Ctx {
@@ -150,6 +152,7 @@ impl Ctx {
             masked: RwSignal::new(Vec::new()),
             search_state: RwSignal::new(crate::search::IndexState::Off),
             search_rev: RwSignal::new(0),
+            cal: crate::calendar::CalState::new(),
         }
     }
 
@@ -163,6 +166,7 @@ impl Ctx {
             Route::Settings => Page::Settings,
             Route::Admin => Page::Admin,
             Route::Contacts => Page::Contacts,
+            Route::Calendar => Page::Calendar,
             Route::Scheduled => Page::Scheduled,
             Route::Mail { .. } => Page::Mail,
         }
@@ -240,6 +244,8 @@ impl Ctx {
         crate::masked::reload(*self);
         crate::search::start(*self);
         crate::filters::run_soon(*self);
+        crate::push::renew();
+        crate::calendar::watch_reminders(*self);
         self.open_events();
         if matches!(self.route.get_untracked(), Route::Signup(_) | Route::Login) {
             navigate("#/mail");
@@ -264,6 +270,7 @@ impl Ctx {
         self.contacts.set(Vec::new());
         self.allow_list.set(Vec::new());
         self.masked.set(Vec::new());
+        self.cal.clear();
     }
 
     pub fn logout(&self) {
@@ -273,6 +280,7 @@ impl Ctx {
         navigate("#/login");
         if let Some(s) = s {
             spawn_local(async move {
+                crate::push::sign_out(&s).await;
                 let _ = s.logout().await;
             });
         }

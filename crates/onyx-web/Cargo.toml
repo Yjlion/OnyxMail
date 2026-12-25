@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 onyx-crypto.workspace = true
 mail-parser = "1"
 base64.workspace = true
+sha2 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
 
@@ -25,6 +26,7 @@ onyx-client.workspace = true
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 onyx-client = { workspace = true, features = ["wasm"] }
 onyx-crypto = { workspace = true, features = ["wasm"] }
+onyx-calendar.workspace = true
 onyx-proto.workspace = true
 leptos = { version = "0.8", features = ["csr"] }
 wasm-bindgen = "=0.2.130"
@@ -43,4 +45,8 @@ web-sys = { version = "0.3", features = [
   "NodeList", "PointerEvent", "KeyboardEvent",
   "IdbFactory", "IdbDatabase", "IdbObjectStore", "IdbTransaction", "IdbTransactionMode",
   "IdbRequest", "IdbOpenDbRequest", "DomStringList", "DomException", "Crypto",
+  "SubmitEvent",
+  "ServiceWorkerContainer", "ServiceWorkerRegistration", "PushManager", "PushSubscription",
+  "PushSubscriptionOptionsInit", "PushEncryptionKeyName", "Notification", "NotificationPermission",
+  "Cache", "CacheStorage", "Response", "console",
 ] }

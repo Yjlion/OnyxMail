@@ -17,7 +17,8 @@ OnyxMail is a small, self-hosted mail server that stores mail encrypted with eac
 ## Using it
 
 - [Web client](web-client.md): signing up, reading, writing, settings.
-- [Desktop mail clients with onyx-bridge](bridge.md): Thunderbird, Apple Mail, mutt...
+- [Calendar](calendar.md): events, reminders, invitations, and how they are encrypted.
+- [Desktop and phone apps with onyx-bridge](bridge.md): mail, contacts and calendars in Thunderbird, Apple Mail, DAVx⁵...
 
 ## How it works
 

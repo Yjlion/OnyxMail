@@ -136,7 +136,11 @@ pub fn download(name: &str, ctype: &str, data: &[u8]) {
         a.set_download(name);
         a.click();
     }
-    let _ = web_sys::Url::revoke_object_url(&url);
+    // Some browsers start reading only later, above all for a second file.
+    leptos::task::spawn_local(async move {
+        sleep(60_000).await;
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
 }
 
 /// The `value` of the element an event came from: `<input>`, `<select>` or

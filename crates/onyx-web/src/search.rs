@@ -309,8 +309,8 @@ async fn load(s: &Session) -> Result<Option<Index>, String> {
 
 async fn build_doc(s: &Session, meta: &MessageMeta) -> Option<Doc> {
     let raw = s.fetch_raw(meta.id).await.ok()?;
-    let decrypt = |ct: &[u8]| onyx_crypto::message::decrypt(s.private_key(), ct).ok();
-    let p = crate::message::parse(raw, meta.received_at, &decrypt);
+    let opened = onyx_crypto::pgpmail::open(&raw, Some(s.private_key()), &[]);
+    let p = crate::message::parse(raw, meta.received_at, opened);
     let text = if p.text.trim().is_empty() {
         p.html
             .as_deref()

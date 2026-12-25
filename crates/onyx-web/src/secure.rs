@@ -60,7 +60,7 @@ pub fn SecurePage(token: String) -> impl IntoView {
             match onyx_crypto::message::decrypt_with_password(&pw, &o.ciphertext.0) {
                 Ok(raw) => {
                     password.set(String::new());
-                    stage.set(Stage::Open(Arc::new(parse(raw, 0, &|_| None))));
+                    stage.set(Stage::Open(Arc::new(parse(raw, 0, Default::default()))));
                 }
                 Err(_) => err.set(Some(t("secure.wrong"))),
             }

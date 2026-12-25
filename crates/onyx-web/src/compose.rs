@@ -54,6 +54,11 @@ struct Plan {
     error: Option<String>,
 }
 
+/// Whether nobody would get the message in the clear.
+fn plain_empty(plan: &RwSignal<Plan>, encrypt: bool) -> bool {
+    plan.with(|p| p.plain.is_empty() && (encrypt || p.pgp.is_empty()))
+}
+
 /// Run a rich-text editing command on the focused `contenteditable`.
 fn exec(cmd: &str, value: Option<&str>) {
     let Some(doc) = util::window()
@@ -160,6 +165,8 @@ pub fn Composer() -> impl IntoView {
     let busy = RwSignal::new(false);
     let plan = RwSignal::new(Plan::default());
     // Password protection for recipients outside OnyxMail.
+    // Encrypt to outside recipients whose keys are known.
+    let encrypt = RwSignal::new(true);
     let protect = RwSignal::new(false);
     let protect_pw = RwSignal::new(String::new());
     let protect_pw2 = RwSignal::new(String::new());
@@ -261,26 +268,13 @@ pub fn Composer() -> impl IntoView {
             return;
         }
         spawn_local(async move {
-            let pinned = crate::contacts::pinned_keys(ctx);
-            match s.plan_recipients_with(&rcpts, &pinned).await {
-                Ok(p) => {
-                    let mut pgp: Vec<String> = p
-                        .external_encrypted
-                        .iter()
-                        .map(|(r, _)| r.clone())
-                        .collect();
-                    let mut plain = p.external_plain.clone();
-                    // Mixed external recipients all get the plaintext copy.
-                    if !plain.is_empty() {
-                        plain.append(&mut pgp);
-                    }
-                    plan.set(Plan {
-                        e2e: p.internal.iter().map(|(r, _)| r.clone()).collect(),
-                        pgp,
-                        plain,
-                        error: None,
-                    });
-                }
+            match s.plan_recipients(&rcpts).await {
+                Ok(p) => plan.set(Plan {
+                    e2e: p.internal.into_iter().map(|k| k.0).collect(),
+                    pgp: p.external_encrypted.into_iter().map(|k| k.0).collect(),
+                    plain: p.external_plain,
+                    error: None,
+                }),
                 Err(e) => plan.set(Plan {
                     error: Some(e.to_string()),
                     ..Default::default()
@@ -407,6 +401,9 @@ pub fn Composer() -> impl IntoView {
             None
         };
         let draft = snapshot();
+        let no_encrypt = !encrypt.get_untracked();
+        // What the badges promised must still hold when the mail goes out.
+        let shown_encrypted = plan.with_untracked(|p| p.pgp.clone());
         busy.set(true);
         let old_draft = draft_id.get_untracked();
         spawn_local(async move {
@@ -424,10 +421,13 @@ pub fn Composer() -> impl IntoView {
                 // Let the button state paint before the key derivation.
                 util::sleep(50).await;
             }
-            match s
-                .send_raw_with(&from, &rcpts, &raw, send_at, protection.as_ref())
-                .await
-            {
+            let opts = onyx_client::SendOptions {
+                send_at,
+                protect: protection.as_ref(),
+                no_encrypt,
+                require_encrypted: &shown_encrypted,
+            };
+            match s.send_raw_with(&from, &rcpts, &raw, &opts).await {
                 Ok(r) => {
                     if let Some(id) = old_draft {
                         let _ = s.delete_message(id).await;
@@ -610,6 +610,11 @@ pub fn Composer() -> impl IntoView {
                     if let Some(e) = p.error {
                         return view! { <div class="plan"><span class="badge bad">{e}</span></div> }.into_any();
                     }
+                    let on = encrypt.get();
+                    let has_key = !p.pgp.is_empty();
+                    let (pgp, mut plain) = (p.pgp, p.plain);
+                    let pgp = if on { pgp } else { plain.extend(pgp); Vec::new() };
+                    let mixed = !pgp.is_empty() && !plain.is_empty();
                     view! {
                         <div class="plan">
                             {(!p.e2e.is_empty()).then(|| view! {
@@ -617,13 +622,13 @@ pub fn Composer() -> impl IntoView {
                                     {t("compose.e2e")} {p.e2e.join(", ")}
                                 </span>
                             })}
-                            {(!p.pgp.is_empty()).then(|| view! {
+                            {(!pgp.is_empty()).then(|| view! {
                                 <span class="badge ok" title=t("compose.pgp_title")>
-                                    {t("compose.pgp")} {p.pgp.join(", ")}
+                                    {t("compose.pgp")} {pgp.join(", ")}
                                 </span>
                             })}
-                            {(!p.plain.is_empty()).then(|| {
-                                let plain = p.plain.join(", ");
+                            {(!plain.is_empty()).then(|| {
+                                let plain = plain.join(", ");
                                 view! {
                                     {move || if protect.get() {
                                         view! {
@@ -638,16 +643,27 @@ pub fn Composer() -> impl IntoView {
                                             </span>
                                         }.into_any()
                                     }}
-                                    <label class="check small protect-toggle">
-                                        <input type="checkbox" bind:checked=protect />
-                                        {t("protect.toggle")}
-                                    </label>
                                 }
                             })}
+                            {has_key.then(|| view! {
+                                <label class="check small protect-toggle">
+                                    <input type="checkbox" bind:checked=encrypt />
+                                    {t("compose.encrypt")}
+                                </label>
+                            })}
+                            {(!plain_empty(&plan, on)).then(|| view! {
+                                <label class="check small protect-toggle">
+                                    <input type="checkbox" bind:checked=protect />
+                                    {t("protect.toggle")}
+                                </label>
+                            })}
+                            <Show when=move || mixed && !protect.get()>
+                                <p class="notice small">{t("compose.mixed")}</p>
+                            </Show>
                         </div>
                     }.into_any()
                 }}
-                <Show when=move || protect.get() && plan.with(|p| !p.plain.is_empty())>
+                <Show when=move || protect.get() && !plain_empty(&plan, encrypt.get())>
                     <div class="protect">
                         <p class="muted small">{t("protect.explain")}</p>
                         <div class="protect-grid">

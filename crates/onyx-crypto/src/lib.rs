@@ -9,13 +9,16 @@
 //! * [`keys`]  – OpenPGP key generation / parsing.
 //! * [`message`] – OpenPGP encryption / decryption of mail and summaries.
 //! * [`contact`] – address-book cards: signed public part, encrypted private part.
+//! * [`calendar`] – calendar keys and event cards.
 
+pub mod calendar;
 pub mod contact;
 pub mod kdf;
 pub mod keys;
 pub mod lock;
 pub mod message;
 pub mod mime;
+pub mod pgpmail;
 
 pub use kdf::{DerivedKeys, KdfParams};
 pub use keys::{PrivateKey, PublicKey};

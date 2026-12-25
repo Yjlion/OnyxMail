@@ -59,26 +59,6 @@ pub fn address_list(ctx: Ctx) -> Vec<(String, String)> {
     })
 }
 
-/// OpenPGP keys saved on contacts: (email, key) for each of their addresses.
-pub fn pinned_keys(ctx: Ctx) -> Vec<(String, onyx_crypto::PublicKey)> {
-    ctx.contacts.with_untracked(|cs| {
-        cs.iter()
-            .filter(|c| !c.contact.pgp_key.trim().is_empty())
-            .filter_map(|c| {
-                let k =
-                    onyx_crypto::PublicKey::from_bytes(c.contact.pgp_key.trim().as_bytes()).ok()?;
-                Some(
-                    c.contact
-                        .emails
-                        .iter()
-                        .map(move |e| (e.to_lowercase(), k.clone())),
-                )
-            })
-            .flatten()
-            .collect()
-    })
-}
-
 /// Add an address to the book (as a new contact) and say so.
 pub fn quick_add(ctx: Ctx, from: &str) {
     let email = bare_addr(from);
@@ -317,7 +297,7 @@ fn Editor(entry: Option<ContactEntry>, sel: RwSignal<Option<Sel>>) -> impl IntoV
     let id = entry.as_ref().map(|e| e.id);
     let verified = entry.as_ref().is_none_or(|e| e.verified);
     let c = entry.map(|e| e.contact).unwrap_or_default();
-    let uid = StoredValue::new(c.uid.clone());
+    let old = StoredValue::new(c.clone());
     let name = RwSignal::new(c.name.clone());
     let emails = RwSignal::new(c.emails.join("\n"));
     let phones = RwSignal::new(c.phones.join("\n"));
@@ -344,10 +324,9 @@ fn Editor(entry: Option<ContactEntry>, sel: RwSignal<Option<Sel>>) -> impl IntoV
     };
 
     let collect = move || Contact {
-        uid: if uid.get_value().is_empty() {
-            Contact::new("", vec![]).uid
-        } else {
-            uid.get_value()
+        uid: match old.with_value(|o| o.uid.clone()) {
+            u if u.is_empty() => Contact::new("", vec![]).uid,
+            u => u,
         },
         name: name.get_untracked().trim().to_string(),
         emails: lines(&emails.get_untracked().replace(',', "\n")),
@@ -359,6 +338,9 @@ fn Editor(entry: Option<ContactEntry>, sel: RwSignal<Option<Sel>>) -> impl IntoV
         urls: lines(&urls.get_untracked()),
         note: note.get_untracked().trim().to_string(),
         pgp_key: pgp_key.get_untracked().trim().to_string(),
+        // What an address book app added and this form does not show.
+        extra: old.with_value(|o| o.extra.clone()),
+        href: old.with_value(|o| o.href.clone()),
     };
 
     let save = move |ev: leptos::ev::SubmitEvent| {

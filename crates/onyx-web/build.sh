@@ -48,6 +48,9 @@ cp "$STAGE/boot.js" "$OUT/$BOOT"
 sed -e "s|__JS__|$JS|g" -e "s|__WASM__|$WASM|g" -e "s|__CSS__|$CSS|g" \
     -e "s|__ICON__|$ICON|g" -e "s|__BOOT__|$BOOT|g" static/index.html > "$OUT/index.html"
 
+# Browsers look for these under fixed names (served with "no-cache").
+cp static/sw.js static/manifest.webmanifest static/*.png "$OUT/"
+
 # Pre-compressed copies: the server sends these to clients that accept gzip,
 # so a Raspberry Pi never compresses on the fly.
 for f in "$OUT"/*.wasm "$OUT"/*.js "$OUT"/*.css "$OUT"/*.svg; do

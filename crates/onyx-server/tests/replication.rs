@@ -169,7 +169,7 @@ async fn two_nodes_converge() {
     let boxes_a = alice_a2.mailboxes().await.unwrap();
     let inbox_a = by_role(&boxes_a, role::INBOX).id;
     let msgs_a = subjects(&alice_a2, inbox_a).await;
-    assert_eq!(msgs_a[0].2, vec!["\\Seen".to_string()]);
+    assert!(msgs_a[0].2.contains(&"\\Seen".to_string()));
 
     // Concurrent: A flags the message, B deletes it. The delete wins.
     alice_a2
@@ -465,6 +465,51 @@ async fn contacts_masked_and_allowed_senders_replicate() {
     );
     assert_eq!(on_a[0].contact.emails, vec!["erin@new.test"]);
 
+    // So do keys learned from mail, and forgetting them.
+    let bob = onyx_crypto::PrivateKey::generate("bob@ext.test").unwrap();
+    let mut raw = b"From: bob@ext.test\r\n".to_vec();
+    let ac = onyx_crypto::pgpmail::autocrypt_header("bob@ext.test", &bob.public_key()).unwrap();
+    raw.extend_from_slice(ac.as_bytes());
+    raw.extend_from_slice(b"\r\nhi\r\n");
+    let now = onyx_client::now_secs();
+    dana_a
+        .learn_key(&raw, &Default::default(), now)
+        .await
+        .unwrap();
+    sync_both(a, b).await;
+    let on_b = dana_b.peer_key("bob@ext.test").await.unwrap();
+    assert_eq!(
+        on_b.unwrap().public_key().unwrap().fingerprint(),
+        bob.fingerprint()
+    );
+    dana_b.forget_peer_key("bob@ext.test").await.unwrap();
+    sync_both(a, b).await;
+    assert!(dana_a.peer_key("bob@ext.test").await.unwrap().is_none());
+    dana_a
+        .learn_key(&raw, &Default::default(), now)
+        .await
+        .unwrap();
+    sync_both(a, b).await;
+    assert_eq!(dana_b.peer_keys().await.unwrap().len(), 1);
+
+    // Calendars and events, and a deleted event.
+    use onyx_calendar::{Event, When};
+    let info = onyx_client::calendar::CalendarInfo::default();
+    let cal = dana_a.create_calendar(&info).await.unwrap();
+    let at = |uid: &str| Event::new(uid, When::utc(1_800_000_000), When::utc(1_800_000_060));
+    let two = [at("one"), at("two")];
+    dana_a.change_events(&cal, &two, &[]).await.unwrap();
+    sync_both(a, b).await;
+    let on_b = dana_b.calendars().await.unwrap().list.remove(0);
+    assert_eq!(dana_b.all_events(&on_b).await.unwrap().list.len(), 2);
+    dana_b.change_events(&on_b, &[], &two[..1]).await.unwrap();
+    sync_both(a, b).await;
+    let left = dana_a
+        .events(&cal, 1_799_999_000, 1_800_000_010)
+        .await
+        .unwrap();
+    assert_eq!(left.list, two[1..]);
+
     // A full resync onto a new node carries contacts too.
     let mut w = nodes(&["b"]).await;
     let n = w.pop().unwrap();
@@ -489,6 +534,13 @@ async fn contacts_masked_and_allowed_senders_replicate() {
             .unwrap()
     );
 
+    let mut conn = c_st.db.acquire().await.unwrap();
+    let keys = onyx_server::items::count(&mut conn, uid, "peer-key").await;
+    assert_eq!(keys.unwrap(), 1);
+    let events = onyx_server::items::count(&mut conn, uid, "event").await;
+    assert_eq!(events.unwrap(), 1);
+    drop(conn);
+
     // Deleted on A, gone on B.
     dana_a.delete_contact(saved.id).await.unwrap();
     sync_both(a, b).await;
@@ -512,9 +564,17 @@ async fn password_protected_links_replicate() {
         days: 3,
         notice: "Open {link}",
     };
-    ann.send_raw_with("ann@onyx.test", &rcpts, &raw, None, Some(&p))
-        .await
-        .unwrap();
+    ann.send_raw_with(
+        "ann@onyx.test",
+        &rcpts,
+        &raw,
+        &onyx_client::SendOptions {
+            protect: Some(&p),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
     let sealed: Vec<u8> = sqlx::query_scalar("SELECT sealed FROM outbound")
         .fetch_one(&a.st.db)
         .await

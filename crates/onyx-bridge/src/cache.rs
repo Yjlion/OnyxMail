@@ -4,15 +4,24 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
 
-use onyx_client::Session;
+use onyx_client::{Learned, Session};
 use onyx_crypto::message::Summary;
-use onyx_proto::{Mailbox, MessageMeta};
+use onyx_crypto::pgpmail;
+use onyx_proto::{Mailbox, MessageMeta, flag, role};
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, RwLock, watch};
+use tokio::sync::{Mutex, MutexGuard, RwLock, watch};
 
+use crate::dav::store::Store;
 use crate::vault::Vault;
+
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Msg {
@@ -37,8 +46,16 @@ impl Msg {
     }
 }
 
+/// Bumped when messages are presented differently, so that sizes and headers
+/// remembered from an older version are not used. 1: OpenPGP mail is served
+/// decrypted.
+const FORM: u32 = 1;
+
 #[derive(Default, Serialize, Deserialize)]
 pub struct State {
+    /// How `header` and `raw_size` were made; see [`FORM`].
+    #[serde(default)]
+    pub form: u32,
     pub modseq: i64,
     pub mailboxes: Vec<Mailbox>,
     /// mailbox id -> uid -> message
@@ -134,6 +151,11 @@ pub struct Account {
     sync_lock: Mutex<()>,
     vault: Arc<Vault>,
     dirty: std::sync::atomic::AtomicBool,
+    /// Contacts and calendars, when apps may ask for them.
+    pub dav: RwLock<Store>,
+    dav_on: std::sync::atomic::AtomicBool,
+    dav_dirty: std::sync::atomic::AtomicBool,
+    dav_lock: Mutex<()>,
 }
 
 impl Account {
@@ -153,6 +175,10 @@ impl Account {
             sync_lock: Mutex::new(()),
             vault,
             dirty: false.into(),
+            dav: RwLock::new(Store::new()),
+            dav_on: false.into(),
+            dav_dirty: false.into(),
+            dav_lock: Mutex::new(()),
         })
     }
 
@@ -168,11 +194,20 @@ impl Account {
         let data = vault
             .read_sealed(&vault.cache_path(addr), &Self::label(addr))
             .ok()?;
-        serde_json::from_slice(&data).ok()
+        let mut st: State = serde_json::from_slice(&data).ok()?;
+        if st.form != FORM {
+            st.form = FORM;
+            for m in st.msgs.values_mut().flat_map(|m| m.values_mut()) {
+                m.header = None;
+                m.raw_size = None;
+            }
+        }
+        Some(st)
     }
 
     pub async fn save_snapshot(&self) {
-        if !self.dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        self.save_dav().await;
+        if !self.dirty.swap(false, SeqCst) {
             return;
         }
         let data = {
@@ -190,8 +225,79 @@ impl Account {
         }
     }
 
+    fn dav_label(addr: &str) -> String {
+        format!("dav:{addr}")
+    }
+
+    /// Start keeping contacts and calendars, from the copy on disk if there
+    /// is one.
+    pub async fn enable_dav(&self) {
+        let addr = self.address();
+        let old = self
+            .vault
+            .read_sealed(&self.vault.dav_path(addr), &Self::dav_label(addr))
+            .ok()
+            .and_then(|d| serde_json::from_slice::<Store>(&d).ok())
+            .and_then(Store::resume);
+        if let Some(s) = old {
+            *self.dav.write().await = s;
+        }
+        self.dav_on.store(true, SeqCst);
+    }
+
+    /// Bring contacts and calendars up to date.
+    pub async fn sync_dav(&self) -> onyx_client::Result<()> {
+        if !self.dav_on.load(SeqCst) {
+            return Ok(());
+        }
+        self.sync_dav_locked(&self.lock_dav().await).await
+    }
+
+    /// Held while contacts or calendars change: a sync works on a copy, and
+    /// would undo what happens meanwhile.
+    pub async fn lock_dav(&self) -> MutexGuard<'_, ()> {
+        self.dav_lock.lock().await
+    }
+
+    pub async fn sync_dav_locked(&self, _: &MutexGuard<'_, ()>) -> onyx_client::Result<()> {
+        let modseq = self.session.changes(i64::MAX).await?.modseq;
+        // Work on a copy, so that apps get answers meanwhile.
+        let old = self.dav.read().await;
+        // (The keys of the calendars are not in the copy on disk.)
+        if old.is_loaded() && old.modseq() == modseq && old.is_open() {
+            return Ok(());
+        }
+        let mut new = old.clone();
+        drop(old);
+        new.sync(&self.session, modseq).await?;
+        *self.dav.write().await = new;
+        self.dav_changed();
+        Ok(())
+    }
+
+    /// Have the copy on disk renewed.
+    pub fn dav_changed(&self) {
+        self.dav_dirty.store(true, SeqCst);
+    }
+
+    async fn save_dav(&self) {
+        if !self.dav_dirty.swap(false, SeqCst) {
+            return;
+        }
+        let data = serde_json::to_vec(&*self.dav.read().await);
+        let addr = self.address();
+        let path = self.vault.dav_path(addr);
+        if let Ok(data) = data
+            && let Err(e) = self
+                .vault
+                .write_sealed(&path, &data, &Self::dav_label(addr))
+        {
+            tracing::warn!("saving contacts and calendars: {e}");
+        }
+    }
+
     fn notify(&self) {
-        self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.dirty.store(true, SeqCst);
         self.changed.send_modify(|v| *v += 1);
     }
 
@@ -274,6 +380,7 @@ impl Account {
         let mailboxes = self.session.mailboxes().await?;
         let old = std::mem::take(&mut *self.state.write().await);
         let mut st = State {
+            form: FORM,
             modseq,
             mailboxes: mailboxes.clone(),
             msgs: HashMap::new(),
@@ -308,12 +415,42 @@ impl Account {
         Ok(())
     }
 
+    /// Remember the sender's key for answers, if the message may be trusted
+    /// to carry it (see `Session::learn_key`).
+    async fn learn(&self, id: i64, raw: &[u8], opened: &pgpmail::Opened) {
+        let received_at = {
+            let st = self.state.read().await;
+            let Some((mb, m)) = st.by_id(id) else { return };
+            let role = st.mailbox(mb).and_then(|b| b.role.as_deref());
+            if m.summary.auth_results.as_deref() != Some("pass")
+                || m.has_flag(flag::INTERNAL)
+                || matches!(role, Some(role::SPAM | role::TRASH))
+            {
+                return;
+            }
+            m.received_at
+        };
+        match self.session.learn_key(raw, opened, received_at).await {
+            Ok(Some(Learned::Changed(old))) => tracing::warn!(
+                account = self.address(),
+                "a correspondent uses a new key (the old one was {old})"
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::debug!(account = self.address(), "learning a key: {e}"),
+        }
+    }
+
     /// Decrypted raw message, from cache or server. Also records header/size.
+    /// Mail the sender encrypted or signed with OpenPGP is served decrypted,
+    /// with the result of the signature check in a header.
     pub async fn raw(&self, id: i64) -> onyx_client::Result<Arc<Vec<u8>>> {
         if let Some(b) = self.bodies.lock().unwrap().get(id) {
             return Ok(b);
         }
-        let raw = Arc::new(self.session.fetch_raw(id).await?);
+        let raw = self.session.fetch_raw(id).await?;
+        let opened = self.session.open_mail(&raw).await;
+        self.learn(id, &raw, &opened).await;
+        let raw = Arc::new(pgpmail::plain_form(&raw, &opened));
         self.bodies.lock().unwrap().put(id, raw.clone());
         let header = raw[..onyx_crypto::mime::find_header_end(&raw)].to_vec();
         let mut st = self.state.write().await;
@@ -322,7 +459,7 @@ impl Account {
                 if m.header.is_none() {
                     m.header = Some(header);
                     m.raw_size = Some(raw.len() as u64);
-                    self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+                    self.dirty.store(true, SeqCst);
                 }
                 break;
             }
@@ -348,6 +485,12 @@ impl Account {
         }
     }
 
+    async fn follow_dav(&self) {
+        if let Err(e) = self.sync_dav().await {
+            tracing::warn!(account = self.address(), "contacts and calendars: {e}");
+        }
+    }
+
     /// Background task: follow the server's event stream, syncing on change.
     pub async fn run_sync_loop(self: Arc<Self>) {
         let me = self.clone();
@@ -358,6 +501,7 @@ impl Account {
                     tracing::warn!(account = me.address(), "periodic sync failed: {e}");
                 }
                 me.apply_rules().await;
+                me.follow_dav().await;
                 me.save_snapshot().await;
             }
         });
@@ -387,7 +531,10 @@ impl Account {
                             }
                             if saw_event {
                                 match self.sync().await {
-                                    Ok(()) => self.apply_rules().await,
+                                    Ok(()) => {
+                                        self.apply_rules().await;
+                                        self.follow_dav().await;
+                                    }
                                     Err(e) => {
                                         tracing::warn!(account = self.address(), "sync failed: {e}")
                                     }

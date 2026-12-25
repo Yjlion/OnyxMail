@@ -3,7 +3,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", "doc/**", "screenshot/**", "tools/sitegen/**", "tools/apt-repo.sh", ".github/workflows/pages.yml"]
+    paths: ["site/**", "doc/**", "screenshots/**", "tools/sitegen/**", "tools/apt-repo.sh", ".github/workflows/pages.yml"]
   # Rebuild the APT repository after every release.
   workflow_run:
     workflows: [Release]

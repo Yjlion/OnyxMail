@@ -41,6 +41,10 @@ pub mod flag {
     pub const FLAGGED: &str = "\\Flagged";
     pub const DELETED: &str = "\\Deleted";
     pub const DRAFT: &str = "\\Draft";
+    /// Set by the server on mail from another user of it. Such mail is
+    /// encrypted before the server sees it, so nobody checked its `From:`
+    /// and the sender wrote its summary.
+    pub const INTERNAL: &str = "$OnyxInternal";
 }
 
 /// Base64-encoded bytes.
@@ -203,6 +207,9 @@ pub struct Prefs {
     /// [`prefs::UNDO_SEND`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_send: Option<u32>,
+    /// Attach the account's public key to mail to outside recipients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attach_key: Option<bool>,
 }
 
 pub mod prefs {
@@ -395,8 +402,139 @@ pub struct KeyLookupResponse {
     /// True if the address is hosted on this server (mail is delivered
     /// end-to-end encrypted, no SMTP hop).
     pub internal: bool,
-    /// Where the key came from: "internal", "wkd" or "none".
+    /// Where the key came from: "internal", "wkd", "proton" or "none".
     pub source: String,
+}
+
+/// A correspondent's key the client learned from their mail. The server
+/// cannot tell whose it is: `tag` is a keyed hash of the address and `data`
+/// is encrypted to the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerKeyItem {
+    pub tag: String,
+    pub data: B64,
+}
+
+// ---------- calendars ----------
+
+/// Text the server may read, signed by the user's key (detached).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedCard {
+    pub text: String,
+    pub signature: B64,
+}
+
+/// Text only the calendar's members can read, signed by the author inside
+/// the encryption. The packet holding the session key is separate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedCard {
+    pub key_packet: B64,
+    pub data: B64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarMember {
+    pub email: String,
+    pub permissions: u32,
+    /// The passphrase of the calendar key, encrypted to the member.
+    pub passphrase: B64,
+    /// Signature of the owner over the passphrase and this membership.
+    pub signature: B64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalendarData {
+    /// The calendar's OpenPGP key, locked with the passphrase.
+    pub key: B64,
+    pub members: Vec<CalendarMember>,
+    /// Name and colour.
+    pub details: SealedCard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredCalendar {
+    /// 32 hex digits, chosen by the client.
+    pub id: String,
+    pub data: CalendarData,
+}
+
+/// An event, as `VEVENT` components that together make up the whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventData {
+    /// When it takes place, and how it recurs.
+    pub times: SignedCard,
+    /// Title, description, location, organizer and attendees.
+    pub details: SealedCard,
+    /// Status, and what other programs added.
+    pub notes: SealedCard,
+    /// When to remind the user.
+    pub reminders: SignedCard,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredEvent {
+    pub id: String,
+    /// None once deleted (only when asking for changes).
+    pub data: Option<EventData>,
+    /// Goes up with each change.
+    pub modseq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventsResponse {
+    pub events: Vec<StoredEvent>,
+    /// Pass this as `since` to get later changes.
+    pub modseq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPut {
+    pub id: String,
+    pub data: EventData,
+}
+
+/// Changes that belong together.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventsRequest {
+    #[serde(default)]
+    pub put: Vec<EventPut>,
+    #[serde(default)]
+    pub delete: Vec<String>,
+}
+
+/// Most events in one [`EventsRequest`].
+pub const EVENTS_PER_REQUEST: usize = 100;
+
+// ---------- notifications ----------
+
+/// The key a browser needs to subscribe to notifications.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushKeyResponse {
+    /// Uncompressed P-256 point, base64url. None when the server does not
+    /// offer notifications.
+    pub key: Option<String>,
+}
+
+/// A browser's push subscription, as `PushSubscription.toJSON()` gives it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushSubscribeRequest {
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+    /// Put the sender's address in the notification.
+    #[serde(default)]
+    pub show_sender: bool,
+    /// What the user sees in the list of devices.
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushDevice {
+    pub id: String,
+    pub label: String,
+    pub show_sender: bool,
+    pub created_at: i64,
 }
 
 // ---------- mailboxes ----------
@@ -526,6 +664,11 @@ pub struct SendRequest {
     pub internal: Vec<InternalDelivery>,
     #[serde(default)]
     pub external: Option<ExternalDelivery>,
+    /// The PGP/MIME-encrypted form for the external recipients whose keys
+    /// are known, when others need `external` as well. Servers that accept
+    /// it list [`FEATURE_SPLIT_DELIVERY`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_encrypted: Option<ExternalDelivery>,
     /// Copy for the sender's Sent mailbox, encrypted to the sender.
     pub sent_copy: Option<EncryptedCopy>,
     /// Hold the message until this time (unix seconds) instead of sending
@@ -734,7 +877,13 @@ pub struct ServerInfo {
     pub name: String,
     pub version: String,
     pub domains: Vec<String>,
+    /// Abilities added after 0.4.0, for clients that need to know.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
+
+/// `POST /send` accepts `external` and `external_encrypted` together.
+pub const FEATURE_SPLIT_DELIVERY: &str = "split-delivery";
 
 #[cfg(test)]
 mod tests {

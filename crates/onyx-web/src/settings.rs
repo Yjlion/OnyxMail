@@ -16,6 +16,7 @@ pub fn SettingsPage() -> impl IntoView {
             <StorageCard />
             <AppearanceCard />
             <SearchCard />
+            <crate::push::PushCard />
             <PasswordCard />
             <TwoFactorCard />
             <PasskeysCard />
@@ -24,6 +25,7 @@ pub fn SettingsPage() -> impl IntoView {
             <AliasCard />
             <crate::masked::MaskedCard />
             <FolderCard />
+            <crate::archive::ArchiveCard />
             <KeyCard />
         </section>
     }
@@ -237,6 +239,17 @@ fn AppearanceCard() -> impl IntoView {
                 />
                 {t("settings.compose_html")}
             </label>
+            <label class="check">
+                <input
+                    type="checkbox"
+                    prop:checked=move || ctx.prefs.with(|p| p.attach_key.unwrap_or(false))
+                    on:change=move |ev| {
+                        let on = event_target_checked(&ev);
+                        crate::prefs::update(&ctx, |p| p.attach_key = Some(on));
+                    }
+                />
+                {t("settings.attach_key")}
+            </label>
             <label class="hrow">
                 {t("settings.undo_send")}
                 <select on:change=move |ev| {
@@ -289,6 +302,7 @@ fn PasswordCard() -> impl IntoView {
                     current.set(String::new());
                     new.set(String::new());
                     new2.set(String::new());
+                    crate::push::renew();
                     ctx.info(t("settings.password_changed"));
                 }
                 Err(e) if e.is_unauthorized() => err.set(Some(t("settings.current_wrong").into())),
